@@ -680,6 +680,23 @@ def _governor_admit(
         return None
 
 
+def _declare_answer_model(model: str) -> None:
+    """The turn's answer model declared to the governor at the turn's start (277, G10): the room the models the
+    Mycelium may place on the processor leave free is this model's, and its load takes the card back from them.
+    Nothing is loaded, admitted or held here; anything that fails leaves the turn as it was. Never raises."""
+    if not model or not RESOURCE_GOVERNOR_AVAILABLE or _get_resource_governor is None:
+        return
+    try:
+        governor = _get_resource_governor()
+        if not governor.config.enabled:
+            return
+        note = getattr(governor, "note_answer_model", None)
+        if callable(note):
+            note(model)
+    except Exception as e:
+        logger.debug(f"Answer model declaration failed open: {e}")
+
+
 def _governor_hold_ticket(decision) -> None:
     """Set the thread-local admission ticket (the 4.4 pass-through);
     no-op when the governor or the decision is absent."""
@@ -3405,6 +3422,10 @@ class Executor:
                                    for i in _seen_images}))
             if _seen_images else None
         )
+
+        # The answer model declared (277): the Mycelium's models placed on
+        # the processor leave its room, and its load takes the card back.
+        _declare_answer_model(routing.model)
 
         # Step 1: Refinement (optional)
         refined_question = question

@@ -11,6 +11,48 @@ package costs.
 
 ### Added
 
+- Models placed by what fits on the card (the resource governor,
+  PL1-PL83). Only the bridge and the encoder let their model run on the
+  processor: the Mycelium's encoder (each question, and a pass of at most
+  `vectors.processor_texts` texts, sent one by one) and the bridge that
+  rewrites the question; a model whose whole cost passes
+  `processor.max_cost_gb` (6 GiB) never, and one whose cost cannot be
+  told not for that call. Such a model goes on the card only when it
+  costs at most `processor.card_share` (0.8) of the VRAM free now and,
+  the answer model the turn declared being away, leaves that model the
+  room its load needs (its cost over 0.8); otherwise on the processor
+  (Ollama's `num_gpu` 0) when the RAM above the reserve holds it. When
+  neither holds it beside the resident answer model, it is held (the
+  question goes as typed, the vectors are left out); with the answer
+  model away, as before. The answer model is never placed there and
+  never evicted for such a model: each turn declares it (one user, one
+  answer model at a time), and its load first evicts such models and the
+  background's guests from the card -- itself too when the rule had put
+  it on the processor and the card has room for it, never when the
+  engine left it in RAM -- claiming the room they free and waiting until
+  the engine no longer shows them (about a second when its view cannot be
+  read). A model a caller let run there that the engine shows in RAM
+  alone is told `num_gpu` 0 by every caller of every process, at its
+  context, with Ollama's own thread count and the foreground's residence;
+  a call that names no context gets the resident's, on the card too; the
+  judge and the map's cards follow where it sits; a background call on it
+  waits while an interactive call runs; an embedding pass larger than the
+  processor takes moves it to the card when the card holds it by the same
+  rule, and waits otherwise -- so a pass of more than 32 texts waits
+  while the answer model holds the card; that move, when the engine
+  answers that the load failed, is sent once more without a layer count,
+  within the call's deadline. A permitted model the engine pushed off the
+  card before its expiry goes to the processor until the process
+  restarts. The cost, until the answer model is told its layer count:
+  after each pause, the engine unloads the bridge and the encoder from
+  the processor when it loads the answer model, and the second turn loads
+  them again (~5 to 6 s, measured with the models alone). Only Ollama is
+  told. The times on a card of 8 GB, measured with the models alone (the
+  deep search ~8.3 s with the encoder and the bridge on the processor,
+  ~18 s when they evict the answer model), are owed through the product.
+  `processor.enabled: false` gives back the decisions and the requests
+  made before.
+
 - The Mycelium's network, its first kind of edge
   (`opti_oignon/mycelium/links.py`): a Python file links to another file
   of the same source when one of its parts names, resolved through its

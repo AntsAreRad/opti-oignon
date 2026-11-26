@@ -33,6 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import links
+from . import vectors as vector_seams
 from .chunk import CHUNKER_VERSION, cut, language, module_doc
 from .lexis import subwords
 from .store import StoreBusy, owed_mark
@@ -581,8 +582,10 @@ class Indexer:
             return None if text is None or text is UNKNOWN else text.split("\n")
         return file_lines(root, rel)
 
-    def embed(self, embedder, batch=32):
-        """Vectors for every embedded text that has none under ``embedder``'s encoder (see the module's doc)."""
+    def embed(self, embedder, batch=32, processor_texts=0):
+        """Vectors for every embedded text that has none under ``embedder``'s encoder (see the module's doc). A pass
+        of at most ``processor_texts`` texts may place the encoder on the processor, and sends its texts one by one:
+        a question asked meanwhile waits behind one text at most; a larger pass waits for the card."""
         started = time.perf_counter()
         store, db = self.store, self.store.db
         key = embedder.encoder.key
@@ -591,6 +594,9 @@ class Indexer:
             for embed_sha, text in self._part_texts(key):
                 wanted.setdefault(embed_sha, text)
         todo = sorted(wanted.items(), key=lambda item: (len(item[1]), item[0]))
+        embedder.processor = 0 < len(todo) <= processor_texts and vector_seams._processor_on()
+        if embedder.processor:
+            batch = 1
         # An episode holds numbers: why a pass stopped is said in the log and kept here, never written.
         counts = {"embedded": 0, "refused": 0, "held": False, "missing": False}
         refused = set()     # the texts the engine refused in this pass

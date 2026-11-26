@@ -183,8 +183,10 @@ def load_settings(path=None):
 class Asker:
     """One model, asked through the registry under the governor; ``ask`` gives its text or raises AskError."""
 
-    def __init__(self, model, timeout_s, caller=CALLER):
-        self.model, self.timeout_s, self.caller = model, timeout_s, caller
+    def __init__(self, model, timeout_s, caller=CALLER, processor=False):
+        # ``processor``: the admission may place the model on the processor; the bridge's asker alone says so (the
+        # judge's and the map cards' follow where the resident model sits).
+        self.model, self.timeout_s, self.caller, self.processor = model, timeout_s, caller, processor
 
     def ask(self, prompt, num_predict, system=None, timeout_s=None, stop=None):
         """The model's answer, within ``timeout_s`` (the asker's own when None) for the resolution and the call
@@ -214,7 +216,8 @@ class Asker:
         governor = vectors._governor()
         if governor is not None:
             try:
-                decision = governor.admit(model, caller=self.caller)
+                with vectors._processor(self.processor):    # on the processor when the card cannot hold it
+                    decision = governor.admit(model, caller=self.caller)
             except Exception as exc:  # noqa: BLE001 - an admission that fails sends nothing
                 raise AskError(f"the admission of {model} failed: {exc}") from exc
             if decision is not None and not getattr(decision, "admitted", True):
@@ -258,7 +261,11 @@ class Asker:
 class Bridge:
     def __init__(self, settings, asker=None):
         self.settings = settings
-        self.asker = asker or Asker(settings.model, settings.timeout_s)
+        if asker is None:
+            asker = Asker(settings.model, settings.timeout_s)
+            # The bridge's own asker alone may place its model on the processor (its stand-ins take no flag).
+            asker.processor = True
+        self.asker = asker
         self.silent = {}
         self._kept = OrderedDict()
         self._lock = threading.Lock()

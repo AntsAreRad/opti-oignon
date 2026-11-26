@@ -225,6 +225,33 @@ offload:
   min_gpu_share: 0.0
   ram_reserve_gb: null
 
+# Placement on the processor. Two callers may let their model run on the
+# processor: the Mycelium's encoder (its questions, and a pass of at most
+# vectors.processor_texts texts) and its bridge; a model whose cost passes
+# max_cost_gb, or cannot be told, never. Such a model goes on the card only
+# when it costs at most card_share of the VRAM free now (the engine's own
+# rule, without the margin above) and, the answer model the turn declared
+# being away, leaves that model the room its load needs (its cost over
+# card_share); otherwise on the processor (Ollama's num_gpu 0), when the RAM
+# above the reserve holds it; failing both, held beside the resident answer
+# model, as before when that model is away. The answer model (one at a time:
+# one user) is never placed there: its load first evicts the models placed
+# by this rule and the background's guests on the card -- itself when the
+# rule had put it on the processor and the card has room -- and waits until
+# the engine no longer shows them. Such a model the engine shows in RAM
+# alone, on a machine with a card, is told num_gpu 0 by every caller of
+# every process, keeps the foreground's residence, and a background call on
+# it waits while an interactive call runs; the judge and the map's cards
+# follow where it sits.
+#   card_share  -- 0.0 to 1.0 (Ollama evicts past ~0.8 of the free memory).
+#   max_cost_gb -- GiB, 0.0 or more.
+# Rollback: enabled false gives back the decisions and the requests made
+# before.
+processor:
+  enabled: true
+  card_share: 0.8
+  max_cost_gb: 6.0
+
 # The RAM reserve sized from the machine, when offload.ram_reserve_gb is null:
 # a fraction of the total RAM, held between a floor and a ceiling (the
 # ceiling when the total cannot be read), multiplied by pressure_factor while

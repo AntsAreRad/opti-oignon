@@ -187,6 +187,45 @@ def _with_layers(options: dict | None, decision: Any) -> dict | None:
     return {**(options or {}), "num_gpu": layers}
 
 
+def _placed(decision: Any) -> bool:
+    """Whether an admission placed the model itself (277): on the processor
+    (num_gpu 0) or every layer on the card for a pass (placement "card")."""
+    layers = getattr(decision, "num_gpu", None)
+    return (isinstance(layers, int) and not isinstance(layers, bool) and layers == 0) or (
+        getattr(decision, "placement", None) == "card"
+    )
+
+
+# What the engine answers when a model cannot be loaded (its memory, its
+# runner): the only failure a request without a layer count may follow.
+_LOAD_FAILURES = (
+    "out of memory", "failed to load", "unable to allocate", "cudamalloc", "runner process has terminated",
+    "requires more system memory", "unable to load",
+)
+
+
+def _load_failure(exc: BaseException) -> bool:
+    """Whether ``exc`` is the engine's own answer that the model could not be
+    loaded (a 500 that says so): never a timeout, a refused request, a busy
+    engine or a lost connection."""
+    status = getattr(exc, "status_code", None)
+    if status != 500:
+        return False
+    said = f"{getattr(exc, 'error', '')} {exc}".lower()
+    return any(word in said for word in _LOAD_FAILURES)
+
+
+def _with_resident_ctx(options: dict | None, decision: Any) -> dict | None:
+    """``options`` with the context of the resident a model a caller let run
+    on the processor is (277), on the card or on the processor, when the
+    call names none: Ollama would load the model again at its own default.
+    The caller's dict is never changed."""
+    if not getattr(decision, "resident_ctx", False) or (options and "num_ctx" in options):
+        return options
+    ctx = _admitted_ctx(decision)
+    return options if ctx is None else {**(options or {}), "num_ctx": ctx}
+
+
 def _environment_verify() -> Any:
     """The TLS context httpx itself builds when it trusts the environment,
     or None when the environment names no certificate (``SSL_CERT_FILE``,
@@ -1260,16 +1299,50 @@ class OllamaBackend(InferenceBackend):
     ) -> list[list[float]] | None:
         """The whole batch through one ``embed`` of the client, after one
         admission, told its CPU threads and the model's batch as ``embed``
-        is."""
+        is; for a model the admission placed (277), its layers and its
+        residence too: num_gpu 0 on the processor, every layer on the card
+        for a pass -- sent again without the count when that load fails."""
         if not OLLAMA_AVAILABLE:
             return None
         texts = list(texts)
         if not texts:
             return []
         self._provenance_gate(model)
-        told = _with_threads(self._with_batch(model, None), _governor_admission(model, None))
-        extra = {"options": told} if told else {}
-        result = self._embed_client(timeout).embed(model=model, input=texts, **extra)
+        decision = _governor_admission(model, None)
+        batch = self._with_batch(model, None)
+        placed = _placed(decision)
+        told = _with_threads(_with_layers(batch, decision) if placed else batch, decision)
+        extra: dict[str, Any] = {"options": told} if told else {}
+        residence = getattr(decision, "keep_alive", None)
+        if placed and isinstance(residence, str) and residence:
+            # The residence the admission names for a model it placed (the
+            # foreground's): the engine's own would let it go first.
+            extra["keep_alive"] = residence
+        attempts = [extra]
+        if getattr(decision, "placement", None) == "card" and (told or {}).get("num_gpu"):
+            # A load at every layer that fails falls back to the request
+            # without a layer count, as before the placement (277).
+            bare = {k: v for k, v in told.items() if k != "num_gpu"}
+            retry = {k: v for k, v in extra.items() if k != "options"}
+            attempts.append({**retry, "options": bare} if bare else retry)
+        started = time.monotonic()
+        wait = timeout
+        for attempt, sent in enumerate(attempts):
+            try:
+                result = self._embed_client(wait).embed(model=model, input=texts, **sent)
+                break
+            except Exception as exc:
+                if attempt + 1 == len(attempts) or not _load_failure(exc):
+                    raise
+                if timeout is not None:
+                    # The call's own deadline, never a second one.
+                    wait = timeout - (time.monotonic() - started)
+                    if wait <= 0.0:
+                        raise
+                logger.warning(
+                    "%s: the load with %s layers on the card failed (%s); sent without a layer count",
+                    model, told.get("num_gpu"), exc,
+                )
         vectors = _field(result, "embeddings") or []
         if len(vectors) != len(texts):
             raise ValueError(
@@ -1480,7 +1553,7 @@ class OllamaBackend(InferenceBackend):
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "options": _with_threads(_with_layers(engine_options, decision), decision),
+            "options": _with_threads(_with_layers(_with_resident_ctx(engine_options, decision), decision), decision),
             "keep_alive": keep_alive,
         }
         flag = self._think_flag(model, think)
@@ -1565,7 +1638,7 @@ class OllamaBackend(InferenceBackend):
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "options": _with_threads(_with_layers(engine_options, decision), decision),
+            "options": _with_threads(_with_layers(_with_resident_ctx(engine_options, decision), decision), decision),
             "stream": True,
             "keep_alive": keep_alive,
         }

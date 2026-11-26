@@ -168,7 +168,8 @@ def _vectors(indexer, settings, project_id):
 
     try:
         with place.one_vector_pass():
-            counts = indexer.embed(encoder.Embedder(settings.encoder, settings.timeout_s), settings.batch)
+            counts = indexer.embed(encoder.Embedder(settings.encoder, settings.timeout_s), settings.batch,
+                                   settings.processor_texts)
     except place.AnotherVectorPass:
         return []
     except Exception as exc:  # noqa: BLE001 - what the pass wrote is kept; the next one takes up the rest

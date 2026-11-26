@@ -41,6 +41,8 @@ HEADERS = ("full", "path", "none")
 # are cut down to the text; any other failure stops the pass. A busy engine holds it, as the governor does.
 REFUSED = (400, 413, 422)
 BUSY = (429, 503)
+# The most texts a pass the processor may take can be set to.
+MAX_PROCESSOR_TEXTS = 100000
 
 
 class VectorError(RuntimeError):
@@ -80,6 +82,8 @@ class VectorSettings:
     header: str
     batch: int
     timeout_s: float
+    # A pass of at most this many texts may place the encoder on the processor (sent text by text); 0: never.
+    processor_texts: int = 32
 
 
 class Section:
@@ -136,7 +140,8 @@ def load_settings(path=None):
     batch or timeout that is not a positive number, a header the indexer does not know, a card longer than a store
     keeps."""
     section = Section("vectors", path)
-    section.only("enabled", "encoder", "header", "batch", "timeout_s", "encoders", where="vectors")
+    section.only("enabled", "encoder", "header", "batch", "timeout_s", "encoders", "processor_texts",
+                 where="vectors")
     raw, typed, positive = section.raw, section.typed, section.positive
     name = typed(raw.get("encoder"), (str,), "vectors.encoder")
     cards = typed(raw.get("encoders"), (dict,), "vectors.encoders")
@@ -148,9 +153,14 @@ def load_settings(path=None):
     header = typed(raw.get("header", "full"), (str,), "vectors.header")
     if header not in HEADERS:
         raise VectorError(f"mycelium.yaml: vectors.header is one of {', '.join(HEADERS)}, not {header!r}")
+    processor_texts = typed(raw.get("processor_texts", 32), (int,), "vectors.processor_texts")
+    if not 0 <= processor_texts <= MAX_PROCESSOR_TEXTS:
+        raise VectorError(f"mycelium.yaml: vectors.processor_texts is a count from 0 to {MAX_PROCESSOR_TEXTS}, not "
+                          f"{str(processor_texts)[:40]}")
     settings = VectorSettings(typed(raw.get("enabled", True), (bool,), "vectors.enabled"), encoder, header,
                               positive(raw.get("batch", 32), (int,), "vectors.batch"),
-                              float(positive(raw.get("timeout_s", 120), (int, float), "vectors.timeout_s")))
+                              float(positive(raw.get("timeout_s", 120), (int, float), "vectors.timeout_s")),
+                              processor_texts)
     if len(encoder_value(encoder.key, encoder.card())) > MAX_VALUE:
         # The card is kept in the store's meta, whose values are bounded: refused here, never halfway through a pass.
         raise VectorError(f"mycelium.yaml: the card of {name} (its name and prefixes) is longer than a store keeps")
@@ -222,6 +232,35 @@ def _governor():
         return get_resource_governor()
     except Exception:  # noqa: BLE001 - absence is an answer here
         return None
+
+
+def _processor_on():
+    """Whether the governor places models by what fits the card (its ``processor.enabled``); False with no governor,
+    or one that cannot say: a pass then keeps its batches."""
+    governor = _governor()
+    config = getattr(governor, "config", None)
+    return bool(getattr(config, "enabled", False) and getattr(config, "processor_enabled", False))
+
+
+@contextmanager
+def _processor(allowed, embedding=False):
+    """An admission asked inside may place the encoder, or the bridge's model, on the processor when the card does
+    not hold it beside the answer model, when ``allowed``; ``embedding`` says it is for a pass of the encoder (the
+    governor's ``processor_scope``, reached by the module); a governor that cannot be reached leaves the admission
+    as it is."""
+    scope = None
+    if allowed or embedding:
+        try:
+            from opti_oignon import resource_governor
+
+            scope = resource_governor.processor_scope
+        except Exception:  # noqa: BLE001 - no governor, no scope: the admission is the governor's as before
+            scope = None
+    if scope is None:
+        yield
+        return
+    with scope(bool(allowed), embedding=embedding):
+        yield
 
 
 @contextmanager
@@ -300,6 +339,9 @@ class Embedder:
     def __init__(self, encoder, timeout_s=120.0):
         self.encoder = encoder
         self.timeout_s = timeout_s
+        # Whether this pass's texts may go to the processor (a pass of at most ``processor_texts`` texts, set by
+        # the indexer); a question always may.
+        self.processor = False
 
     def _backend(self):
         try:
@@ -318,7 +360,9 @@ class Embedder:
         if governor is None:
             return None
         try:
-            decision = governor.admit(name, caller=caller, engine=engine)
+            # A pass says it embeds: only a pass of the encoder waits for the card or moves the model to it.
+            with _processor(caller == QUERY_CALLER or self.processor, embedding=caller == CALLER):
+                decision = governor.admit(name, caller=caller, engine=engine)
         except Exception as exc:  # noqa: BLE001 - an admission that fails sends nothing, as the warm-up's
             raise Held(f"the admission of {self.encoder.model} failed: {exc}") from exc
         if decision is not None and not getattr(decision, "admitted", True):

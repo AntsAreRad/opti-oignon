@@ -894,6 +894,17 @@ class GovernorConfig:
     queue_max_bypass: int = 2
     # The background splits a model between VRAM and RAM only when allowed.
     background_allow_split: bool = False
+    # Placement on the processor (277): a model a caller lets run there goes
+    # on the card only when it costs at most ``processor_card_share`` of the
+    # VRAM free now and, the answer model the turn declared being away,
+    # leaves it the room its load needs (its cost over card_share);
+    # otherwise on the processor (num_gpu 0), when the RAM above the reserve
+    # holds it. Off: the decisions and the requests made before.
+    processor_enabled: bool = True
+    processor_card_share: float = 0.8
+    # A model whose cost passes this (GiB), or cannot be told, is never
+    # placed on the processor, whoever asks: the answer model never is.
+    processor_max_cost_gb: float = 6.0
     # The background gate holds every background admission while an
     # interactive call is in flight (an entry held longer than
     # ``background_gate_in_flight_max_s`` is a leak and stops counting), or
@@ -1360,6 +1371,18 @@ def load_config(config_path: str | Path | None = None) -> GovernorConfig:
             )
     elif offload is not None:
         logger.warning("offload is not a mapping; the offload defaults stand")
+
+    processor = raw.get("processor")
+    if isinstance(processor, dict):
+        cfg.processor_enabled = _as_bool(processor.get("enabled"), cfg.processor_enabled)
+        cfg.processor_card_share = _bounded_float(
+            processor, "card_share", cfg.processor_card_share, 0.0, 1.0
+        )
+        cfg.processor_max_cost_gb = _bounded_float(
+            processor, "max_cost_gb", cfg.processor_max_cost_gb, 0.0, None
+        )
+    elif processor is not None:
+        logger.warning("processor is not a mapping; the processor defaults stand")
 
     reserve = raw.get("ram_reserve")
     if isinstance(reserve, dict):
@@ -1933,6 +1956,10 @@ class AdmissionDecision:
     threads: int | None = None
     threads_batch: int | None = None
     threads_source: str | None = None
+    # -- whether the head sends the resident's context to a call that names
+    # none: a model a caller let run on the processor, wherever it is
+    # resident (277); Ollama would load it again at its own default --------
+    resident_ctx: bool = False
     # -- where the CPU computes, as exactly as the governor knows it: "cpu"
     # on a machine with no card, "split:<n>" for a split that puts n layers
     # on the GPU; None where the card holds the model whole, or where a
@@ -1961,9 +1988,14 @@ class AdmissionDecision:
         layers = self.num_gpu
         if isinstance(layers, bool) or not isinstance(layers, int) or layers < 0:
             return None
+        sent = options if isinstance(options, Mapping) else {}
+        if layers == 0 or self.placement == "card":
+            # On the processor (none on the card) or every layer on the card
+            # (277): no KV of the card to price, whatever the parallelism and
+            # the context; a call that names its own count keeps it.
+            return None if "num_gpu" in sent else layers
         if type(self.num_parallel) is not int or self.num_parallel != 1:
             return None
-        sent = options if isinstance(options, Mapping) else {}
         if "num_gpu" in sent:
             return None
         if sent.get("num_ctx") != self.num_ctx:
@@ -2263,6 +2295,69 @@ def ticket_scope(decision: AdmissionDecision | None):
         yield
     finally:
         set_active_ticket(previous)
+
+
+_processor_local = threading.local()
+
+
+@contextmanager
+def processor_scope(allowed: bool = True, embedding: bool = False):
+    """The admissions asked inside may place their model on the processor
+    when ``allowed`` (277): the Mycelium's encoder and its bridge. A thread
+    local, like the ticket, so no caller's signature changes. The answer
+    model the turn declared is never placed there, whoever asks inside.
+    ``embedding`` says the admission is for an embedding pass of the
+    encoder: only such a pass, larger than the processor takes, waits for
+    the card or moves the model to it (G9)."""
+    previous = (getattr(_processor_local, "allowed", False), getattr(_processor_local, "embedding", False))
+    _processor_local.allowed, _processor_local.embedding = bool(allowed), bool(embedding)
+    try:
+        yield
+    finally:
+        _processor_local.allowed, _processor_local.embedding = previous
+
+
+def _processor_asked() -> bool:
+    """Whether the calling thread asks inside a processor scope."""
+    return bool(getattr(_processor_local, "allowed", False))
+
+
+def _processor_embedding() -> bool:
+    """Whether the calling thread asks for an embedding pass of the encoder."""
+    return bool(getattr(_processor_local, "embedding", False))
+
+
+class _ProcessorState:
+    """What placement on the processor keeps between admissions, under the
+    governor's cache lock: the names a caller let run there, the answer
+    model the turn declared, the names moved there for good after the card
+    lost them unordered, the departures the governor ordered, the
+    permitted names last seen on the card with their expiry, and the
+    tickets whose room a take-back claimed before their decision.
+
+    One answer model at a time: the product has one user, whose turns run
+    one after the other; two turns at once would share the last one
+    declared."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+        self.answer: str | None = None
+        self.provisional: set[str] = set()
+        self.forced: set[str] = set()
+        self.ordered: set[str] = set()
+        self.on_card: dict[str, float | None] = {}
+
+
+# How long the answer model waits for a model it evicted to leave the
+# engine's loaded view (the engine answers the unload before it is done),
+# and how often it looks.
+_DEPARTURE_WAIT_S = 10.0
+_DEPARTURE_POLL_S = 0.05
+# How long the wait lasts when the engine's loaded view cannot be read.
+_UNREAD_WAIT_S = 1.0
+# The layer count that puts every layer of a model on the card: Ollama
+# places at most the layers the model has.
+_ALL_LAYERS = 999
 
 
 # ---------------------------------------------------------------------------
@@ -2871,6 +2966,8 @@ class ResourceGovernor:
         # The CPU threads each load was told, [threads, threads_batch, seen],
         # ended the same way as the layer pins.
         self._thread_pins: dict[str, list[Any]] = {}
+        # Placement on the processor (277), under the same lock.
+        self._processor_state = _ProcessorState()
         self._pending_attribution: dict[str, int | None] = {}
         self._refresh_in_flight = False
         self._capacity_warning_emitted = False
@@ -3236,6 +3333,13 @@ class ResourceGovernor:
         """The layer count a split load of ``model`` pinned at ``num_ctx``."""
         with self._cache_lock:
             pin = self._pins.get(model) if model else None
+        if pin is not None and pin[0] == 0:
+            # A load on the processor (277): no layer on the card at any
+            # context -- but the declared answer model's pin is kept only for
+            # its take-back, never told.
+            with self._cache_lock:
+                answer = self._processor_state.answer
+            return None if model == answer else 0
         if pin is None or num_ctx is None or pin[1] != num_ctx:
             return None
         return pin[0]
@@ -4034,6 +4138,7 @@ class ResourceGovernor:
             sources.append("S1")
             self._attribute_pending(loaded)
             self._release_pins(loaded)
+            self._watch_card(loaded)
 
         resident, s2_answered, s3_used, unread = self._read_s2(
             {view.name for view in loaded}
@@ -4623,6 +4728,18 @@ class ResourceGovernor:
           model's output reserve, else the ladder's smallest step. On a
           machine the profile knows has no card it loads into the RAM free
           above the reserve. The foreground prices as before.
+        - Placement on the processor (277): a model asked inside a
+          processor scope, or a name one asked before, of a cost under
+          processor.max_cost_gb, never the answer model the turn declared
+          (note_answer_model), goes on the card only within card_share of
+          the VRAM free now and of the room that model's load needs, else on
+          the processor (num_gpu 0) when the RAM above the reserve holds it,
+          else as before. A model the view shows in RAM alone is told so by
+          every caller, at its context and the foreground's residence, with
+          no thread count, and a background call on it waits for the
+          interactive calls. The answer model's load first takes the card
+          back from such models and from the background's guests. Off: the
+          decisions made before.
         """
         klass = self._config.class_of(caller)
         if klass == _BACKGROUND:
@@ -4632,6 +4749,12 @@ class ResourceGovernor:
                 )
         else:
             decision = self._decide(model, requested_ctx, caller, extra_models, digest, engine, None)
+        with self._cache_lock:
+            claimed = decision.ticket_id in self._processor_state.provisional
+            self._processor_state.provisional.discard(decision.ticket_id)
+        if claimed and not (decision.admitted and decision.load_expected):
+            # The room a take-back claimed goes back when no load follows.
+            self.end_pending_load(decision.ticket_id)
         if decision.admitted and klass == _INTERACTIVE:
             # Held from its admission: the thread that holds the ticket may
             # take it a moment later, and note_held hands it over.
@@ -4639,6 +4762,15 @@ class ResourceGovernor:
             with self._queue_cond:
                 self._live_admitted(now)
                 self._admitted[decision.ticket_id] = (decision, now)
+                beside = [
+                    d.model
+                    for d in self._live_in_flight(now)
+                    if getattr(d, "admission_class", None) == _BACKGROUND and getattr(d, "num_gpu", None) == 0
+                ]
+            for other in beside:
+                # It finishes, bounded by its own timeout; the turn does not
+                # wait for it (277, B).
+                logger.info("%s admitted beside a background call of %s on the processor", model, other)
         return decision
 
     def _decide(
@@ -4657,6 +4789,12 @@ class ResourceGovernor:
         ticket_id = uuid.uuid4().hex[:12]
         klass = self._config.class_of(caller)
         background = klass == _BACKGROUND
+        # Placement on the processor (277): asked inside a processor scope,
+        # or a name a scope asked before; never the declared answer model.
+        processor_on = bool(self._config.enabled and self._config.processor_enabled)
+        asked = processor_on and _processor_asked()
+        embedding = processor_on and _processor_embedding()
+        permitted = processor_on and self._processor_permitted(model, asked)
         pending = view[1] if view is not None else []
         # A model loads once, however many callers asked for it: each model
         # counts once, at the most any of its loads adds.
@@ -4735,8 +4873,16 @@ class ResourceGovernor:
                 self._record_admission(decision)
                 return decision
 
+        if processor_on and not background:
+            # The answer model's load takes the card back first (277).
+            self._take_card_back(model, ticket_id)
+
         snapshot = self.get_snapshot_fast()
         provenance = list(snapshot.sources)
+        if background and processor_on and self._on_processor(model, snapshot) and self._interactive_in_flight():
+            # A background call on the processor waits for the interactive
+            # calls (277, G6), the background gate on or off.
+            return self._processor_hold(model, ticket_id, caller, requested_ctx, klass)
 
         # The pressure signal rides every admission; a
         # soft-or-worse level fills the decision's keep_alive override
@@ -4766,6 +4912,9 @@ class ResourceGovernor:
         resident_view = next(
             (v for v in snapshot.loaded if v.name == model and v.resident), None
         )
+        with self._cache_lock:
+            is_answer = model == self._processor_state.answer
+        on_processor = processor_on and not is_answer and self._on_processor(model, snapshot)
         loaded_names = {v.name for v in snapshot.loaded if v.resident}
         already_loaded = resident_view is not None
         load_expected = not already_loaded
@@ -4805,7 +4954,13 @@ class ResourceGovernor:
             else:
                 extras_unknown = True
 
-        effective_ctx = self._clamp_ctx(model, requested_ctx)
+        asked_ctx = requested_ctx
+        if permitted and requested_ctx is None and not already_loaded:
+            # Told no context, a permitted model loads at the one its callers
+            # asked last, the largest of them (277, G4): another would load
+            # it again for the next caller.
+            asked_ctx = self._declared_ctx(model)
+        effective_ctx = self._clamp_ctx(model, asked_ctx)
 
         # The model's geometry and KV coefficient, resolved once for every
         # candidate below (an engine is asked at most once per decision); a
@@ -4871,6 +5026,18 @@ class ResourceGovernor:
             if told is not None and told[0] is not None:
                 held.threads, held.threads_batch, held.threads_source = told[0], told[1], "pinned"
                 held.placement = told[2]
+            if on_processor:
+                # On the processor, as the loaded view shows it (any process
+                # may have loaded it): num_gpu 0 and Ollama's own thread
+                # count, the same for every caller of every process (277).
+                held.num_gpu, held.placement = 0, "cpu"
+                held.threads = held.threads_batch = held.threads_source = None
+            if permitted or on_processor:
+                held.resident_ctx = True
+            if (permitted or on_processor) and held.keep_alive is None:
+                # A permitted model keeps the foreground's residence from
+                # every caller (277, G5).
+                held.keep_alive = self._residence()
             if background and held.keep_alive is None:
                 # The engine keeps a model for the keep-alive of the last call
                 # that ended on it: a background call on a load the background
@@ -4925,6 +5092,22 @@ class ResourceGovernor:
             self._record_admission(refused)
             return refused
 
+        if (
+            processor_on
+            and background
+            and embedding
+            and not asked
+            and already_loaded
+            and on_processor
+            and not extras_pending
+        ):
+            # A pass larger than the processor takes (277, G9): the model the
+            # processor holds moves to the card with all its layers when the
+            # card holds it without evicting anything; else the pass waits.
+            return self._processor_to_card(
+                model, snapshot, provenance, ticket_id, caller, requested_ctx, klass, engine,
+                engine_name, (_full_weights() or 0.0) + _kv(loaded_ctx), loaded_ctx, pending_vram, view,
+            )
         if holds and (effective_ctx is None or effective_ctx <= loaded_ctx):
             if not extras_pending:
                 return _holds_decision("admit", "fits_resident")
@@ -5072,7 +5255,7 @@ class ResourceGovernor:
         # memory instead. The background evicts nothing.
         evictable = 0.0 if background else sum(
             size
-            for name, _idle, size in self._evictable_candidates(snapshot)
+            for name, _idle, size in self._evictable_candidates(snapshot, model)
             if name != model
         )
         # The background also leaves what the loads not yet seen will take.
@@ -5202,6 +5385,75 @@ class ResourceGovernor:
                 return None
             return gpu, ram, cost, None, None
 
+        if (
+            permitted
+            and engine_name == "ollama"
+            and not extras_pending
+            and (not already_loaded or (reload and on_processor))
+            and not (background and embedding and not asked)
+        ):
+            # Placement on the processor (277, G2), by the engine's own rule
+            # (no margin of the governor's): on the card when the model costs
+            # at most card_share of the VRAM free now and, the declared answer
+            # model away, leaves it the room its load needs (its cost over
+            # card_share; the whole card when its cost cannot be told; the
+            # background reserves nothing for an absent one); otherwise on the
+            # processor when the RAM holds it.
+            cost_now = _cost(effective_ctx)
+            free = budget_unconditional + self._vram_margin_gb(snapshot)
+            need = 0.0 if background else self._answer_need_gb(snapshot, model)
+            with self._cache_lock:
+                forced = model in self._processor_state.forced
+            share = self._config.processor_card_share
+            on_card = not forced and cost_now <= share * free and cost_now <= free - need
+            if not on_card:
+                ram_free = self._processor_ram_gb(snapshot)
+                if ram_free is not None and cost_now <= ram_free + ram_credit - pending_ram:
+                    if background and self._interactive_in_flight():
+                        return self._processor_hold(model, ticket_id, caller, requested_ctx, klass)
+                    placed = AdmissionDecision(
+                        admitted=True,
+                        model=model,
+                        num_ctx=effective_ctx,
+                        num_gpu=0,
+                        keep_alive=ka_override or self._residence(),
+                        action="admit",
+                        reason="placed_on_processor+ctx_quantized" if _dyn_applied else "placed_on_processor",
+                        provenance=provenance,
+                        ticket_id=ticket_id,
+                        caller=caller,
+                        requested_ctx=requested_ctx,
+                        load_expected=True,
+                        engine=engine_name,
+                        num_parallel=self._ollama_sequences(),
+                        cost_gb=round(cost_now, 3),
+                        credit_gb=round(credit, 3),
+                        admission_class=klass,
+                    )
+                    placed.gpu_share, placed.gpu_layers = 0.0, 0
+                    placed.vram_cost_gb, placed.ram_cost_gb = 0.0, round(cost_now, 3)
+                    # No thread count: Ollama's default, the same in every
+                    # process, the one the measure used.
+                    placed.placement = "cpu"
+                    if not self._claim_load(placed, view, 0.0, max(0.0, cost_now - ram_credit), loading_extras):
+                        return _refuse("background_pending_changed")
+                    logger.info("%s placed on the processor: %.2f GiB, %.2f GiB free on the card, %.2f GiB kept "
+                                "for the answer model", model, cost_now, free, need)
+                    self._record_admission(placed)
+                    return placed
+                with self._cache_lock:
+                    answer = self._processor_state.answer
+                if answer and any(v.name == answer and v.resident for v in snapshot.loaded):
+                    # Never a split the engine would place itself beside the
+                    # resident answer model, which its default may evict: held
+                    # (the bridge leaves the question as typed, the encoder's
+                    # stage is left out), until the room comes back.
+                    logger.info(
+                        "%s fits neither the card's room nor the processor's RAM beside %s: held", model, answer
+                    )
+                    return _refuse("processor_held_no_room")
+                logger.info("%s fits neither the card's room nor the processor's RAM: placed as before", model)
+
         candidates: list[int | None] = [effective_ctx]
         floor = self._config.ctx_floor.get(caller)
         # Without a KV cache a shorter context costs no less: no ladder.
@@ -5313,6 +5565,8 @@ class ResourceGovernor:
             if already_loaded and not reload and decision.num_gpu is None:
                 # The resident model stays as its split load placed it.
                 decision.num_gpu = self.pinned_layers(model, ctx)
+            if permitted and decision.keep_alive is None:
+                decision.keep_alive = self._residence()
             # A split computes its RAM share on the CPU.
             _carry_threads(decision, placement is not None)
             if placement is not None:
@@ -5512,7 +5766,7 @@ class ResourceGovernor:
         )
 
     def _evictable_candidates(
-        self, snapshot: ResourceSnapshot
+        self, snapshot: ResourceSnapshot, for_model: str | None = None
     ) -> list[tuple[str, float, float]]:
         """(name, idle_s, size_gb) for every eviction candidate, in the
         Section 5 eviction order: first every resident only the background
@@ -5528,6 +5782,11 @@ class ResourceGovernor:
         coerced or computed counts as NOT evictable (conservative) -- except
         a resident of the background, which needs no idle time and counts
         as idle for none when it has none.
+
+        ``for_model`` names who asks: a model a caller let run on the
+        processor never evicts the answer model the turn declared (277). A
+        model resident on the processor alone frees nothing on the card and
+        is never one.
         """
         with self._queue_cond:
             busy = {d.model for d in self._live_in_flight(self._clock())}
@@ -5536,6 +5795,12 @@ class ResourceGovernor:
                 for name, (owner, _seen) in self._owners.items()
                 if owner == _BACKGROUND and name not in busy
             }
+        spared: str | None = None
+        if for_model is not None and self._config.processor_enabled:
+            with self._cache_lock:
+                state = self._processor_state
+                if for_model in state.names:
+                    spared = state.answer
         threshold = self._config.idle_evict_threshold_s
         keep_alive_s = _parse_duration_s(
             getattr(self._warmup, "keep_alive", None)
@@ -5544,7 +5809,7 @@ class ResourceGovernor:
         first: list[tuple[str, float, float]] = []
         candidates: list[tuple[str, float, float]] = []
         for view in snapshot.loaded:
-            if view.size_vram_bytes <= 0:
+            if view.size_vram_bytes <= 0 or view.name == spared:
                 continue
             expires = _coerce_epoch_s(view.expires_at)
             idle_s = (
@@ -5594,6 +5859,8 @@ class ResourceGovernor:
                 continue
             try:
                 if unload(model):
+                    with self._cache_lock:
+                        self._processor_state.ordered.add(model)
                     self.invalidate_on_evict(model)
                     self._audit_eviction_async(
                         model, trigger, ticket_id, needed_gb
@@ -5664,7 +5931,7 @@ class ResourceGovernor:
             if needed <= 0.0:
                 return
             freed = 0.0
-            for name, _idle, size_gb in self._evictable_candidates(snapshot):
+            for name, _idle, size_gb in self._evictable_candidates(snapshot, decision.model):
                 if name == decision.model:
                     continue
                 if self.evict_model(
@@ -6160,6 +6427,385 @@ class ResourceGovernor:
                 for load in loads
             ]
 
+    # -- placement on the processor (277) -------------------------------------
+
+    def note_answer_model(self, model: str | None) -> None:
+        """The turn declares its answer model (277, G10): kept as the model
+        whose room the permitted models leave free and which takes the card
+        back when it loads; never permitted itself. A processor pin it had
+        (the rule put it there before) is no longer told to any call
+        (pinned_layers): it stays only for the take-back, which unloads the
+        model when the card has room for it. Loads nothing. One at a time
+        (_ProcessorState)."""
+        if not model or not self._config.enabled or not self._config.processor_enabled:
+            return
+        with self._cache_lock:
+            state = self._processor_state
+            state.answer = model
+            state.names.discard(model)
+
+    def _processor_permitted(self, model: str, asked: bool) -> bool:
+        """Whether ``model`` may be placed on the processor: asked inside a
+        processor scope (the name is kept), or a name a scope asked before;
+        never the answer model the turn declared, nor a model whose cost
+        passes processor.max_cost_gb or cannot be told (A)."""
+        with self._cache_lock:
+            state = self._processor_state
+            if model == state.answer:
+                return False
+            if not asked:
+                return model in state.names
+        cost = self._whole_cost_gb(model)
+        if cost is None:
+            # Unknown this time: this call is not permitted; a name declared
+            # before keeps its permission.
+            return False
+        fits = 0.0 < cost <= self._config.processor_max_cost_gb
+        with self._cache_lock:
+            if fits:
+                state.names.add(model)
+            else:
+                state.names.discard(model)
+        return fits
+
+    def _whole_cost_gb(self, model: str) -> float | None:
+        """The model's whole cost, never the VRAM part of a split: the
+        operator's figure, else what the engine says the resident holds in
+        all (its size), else the estimate unless it is that observed VRAM
+        part; None when none can be told."""
+        override = self.resolve_weights_override(model)
+        if override is not None:
+            return override
+        snapshot = self.get_snapshot_fast()
+        whole = next((v.size_bytes for v in snapshot.loaded if v.name == model and v.size_bytes > 0), None)
+        if whole is not None:
+            return whole / _BYTES_PER_GIB
+        estimate, basis = self.estimate_model_vram_gb(model)
+        return None if basis == "observed" else estimate
+
+    def _last_interactive_ctx(self, model: str) -> int | None:
+        """The context the interactive class was last admitted at for
+        ``model``, from the decisions ring; None when none is recorded."""
+        try:
+            rows = self._store.recent_decisions(self._config.decisions_ring_size)
+        except Exception as exc:
+            logger.debug("Decisions ring unreadable for an answer context: %s", exc)
+            return None
+        for row in rows:
+            ctx = row.get("admitted_ctx")
+            if row.get("model") != model or row.get("decision") not in ("admit", "downsize"):
+                continue
+            if isinstance(ctx, int) and ctx > 0 and self._config.class_of(row.get("caller")) == _INTERACTIVE:
+                return ctx
+        return None
+
+    def _declared_ctx(self, model: str) -> int | None:
+        """The context a permitted model is loaded at when the call names none
+        (277, G4): the largest, over its callers, of the LATEST context each
+        one asked for it (the ring's requested_ctx), so a caller that asks
+        less brings it down; a context the governor gave a call that asked
+        none is no request. None when no caller asked one."""
+        try:
+            rows = self._store.recent_decisions(self._config.decisions_ring_size)
+        except Exception as exc:
+            logger.debug("Decisions ring unreadable for a declared context: %s", exc)
+            return None
+        latest: dict[str, int] = {}
+        for row in rows:
+            ctx = row.get("requested_ctx")
+            caller = row.get("caller")
+            if row.get("model") != model or caller in latest:
+                continue
+            if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+                latest[caller] = ctx
+        return max(latest.values()) if latest else None
+
+    def _residence(self) -> str | None:
+        """The residence the foreground gives its loads (the warm-up's)."""
+        residence = getattr(self._warmup, "keep_alive", None)
+        return residence if isinstance(residence, str) and residence.strip() else None
+
+    def _answer_need_gb(self, snapshot: Any, model: str) -> float:
+        """The VRAM the declared answer model needs free for its load when it
+        is not resident: its cost at its last interactive context over
+        card_share (the engine's own rule); infinite when its cost cannot be
+        told; nothing when it is resident, absent, or ``model`` itself."""
+        with self._cache_lock:
+            answer = self._processor_state.answer
+        if not answer or answer == model:
+            return 0.0
+        if any(v.name == answer and v.resident for v in snapshot.loaded):
+            return 0.0
+        try:
+            cost = self._load_cost_gb(answer, self._last_interactive_ctx(answer), snapshot)
+        except Exception as exc:
+            logger.debug("Answer model cost unreadable for its room: %s", exc)
+            return math.inf
+        share = self._config.processor_card_share
+        if not cost or cost <= 0.0 or share <= 0.0:
+            return math.inf
+        return cost / share
+
+    def _take_card_back(self, model: str, ticket_id: str) -> None:
+        """The declared answer model's load, when the card does not hold it,
+        first evicts the permitted models and the background's guests the
+        card holds -- and itself when the 277 rule put it on the processor
+        (its pin of 0 layers) and the card then has room for its split --
+        each until the engine's view no longer shows it; the room this frees
+        is claimed for the load first, so no background load takes it during
+        the wait; the admission then prices on the card they left (277). Any
+        other model, or Ollama's own placement in RAM, takes nothing back."""
+        with self._cache_lock:
+            state = self._processor_state
+            if model != state.answer:
+                return
+            names = set(state.names)
+            pin = self._pins.get(model)
+        snapshot = self.get_snapshot_fast()
+        if snapshot.capacity_gb is None or getattr(snapshot, "cards_absent", False):
+            return
+        own = next((v for v in snapshot.loaded if v.name == model and v.resident), None)
+        if own is not None and own.size_vram_bytes > 0:
+            return
+        with self._queue_cond:
+            guests = {name for name, (owner, _seen) in self._owners.items() if owner == _BACKGROUND}
+        others = [
+            v
+            for v in snapshot.loaded
+            if v.resident and v.size_vram_bytes > 0 and v.name != model and (v.name in names or v.name in guests)
+        ]
+        targets = [v.name for v in others]
+        freed = sum(v.size_vram_gb for v in others)
+        if own is not None and pin is not None and pin[0] == 0:
+            room = (
+                snapshot.capacity_gb
+                - snapshot.vram_in_use_gb
+                - (getattr(snapshot, "vram_others_gb", 0.0) or 0.0)
+                - self._vram_margin_gb(snapshot)
+                + freed
+            )
+            if room > 0.0:
+                targets.append(model)
+        if not targets:
+            return
+        with self._queue_cond:
+            self._pending_version[0] += 1
+            self._pending_loads[ticket_id] = _PendingLoad(
+                model=model,
+                num_ctx=None,
+                vram_gb=freed,
+                ram_gb=0.0,
+                extras=(),
+                admission_class=_INTERACTIVE,
+                since=self._clock(),
+            )
+        with self._cache_lock:
+            state.provisional.add(ticket_id)
+        for name in targets:
+            if self.evict_model(name, trigger="answer_model_load", ticket_id=ticket_id):
+                self._await_departure(name)
+
+    def _processor_ram_gb(self, snapshot: Any) -> float | None:
+        """The RAM a model on the processor may take: MemAvailable less the
+        reserve; None when the RAM cannot be read."""
+        ram_mb = getattr(snapshot, "ram_available_mb", 0.0) or 0.0
+        if ram_mb <= 0.0:
+            return None
+        return ram_mb / 1024.0 - self.effective_ram_reserve_gb(snapshot)
+
+    def _interactive_in_flight(self) -> bool:
+        with self._queue_cond:
+            live = self._live_in_flight(self._clock())
+        return any(getattr(d, "admission_class", None) == _INTERACTIVE for d in live)
+
+    def _on_processor(self, model: str, snapshot: Any = None) -> bool:
+        """Whether ``model`` sits on the processor: this governor loaded it
+        there and it is still pinned, or, for a name a caller let run there,
+        the loaded view shows it in RAM alone (a size, none of it on the
+        card) on a machine with a card -- whichever process loaded it. A
+        model never permitted that the engine put in RAM is not told so."""
+        with self._cache_lock:
+            pin = self._pins.get(model)
+            permitted = model in self._processor_state.names
+        if pin is not None and pin[0] == 0:
+            return True
+        if not permitted:
+            return False
+        if snapshot is None or snapshot.capacity_gb is None or getattr(snapshot, "cards_absent", False):
+            return False
+        return any(v.name == model and v.size_vram_bytes <= 0 and v.size_bytes > 0 for v in snapshot.loaded)
+
+    def _watch_card(self, loaded: list[LoadedModelView]) -> None:
+        """A permitted model the loaded view showed on the card and shows no
+        more, before its expiry, by no departure the governor ordered (its
+        eviction, a move to the processor), was pushed out by the engine:
+        its name goes to the processor until the process restarts (277,
+        G8), said in the log."""
+        if not self._config.processor_enabled:
+            return
+        now = time.time()
+        seen = {view.name: view for view in loaded if view.resident}
+        lost: list[str] = []
+        with self._cache_lock:
+            state = self._processor_state
+            for name, expires in list(state.on_card.items()):
+                view = seen.get(name)
+                if view is not None and view.size_vram_bytes > 0:
+                    continue
+                del state.on_card[name]
+                if view is not None:
+                    continue
+                if name in state.ordered:
+                    state.ordered.discard(name)
+                    continue
+                if expires is None or expires <= now:
+                    continue
+                state.forced.add(name)
+                lost.append(name)
+            for name, view in seen.items():
+                if name in state.names and view.size_vram_bytes > 0:
+                    state.on_card[name] = _coerce_epoch_s(view.expires_at)
+        for name in lost:
+            logger.warning(
+                "%s left the card before its expiry, by no eviction of the governor: placed on the processor from "
+                "now on",
+                name,
+            )
+
+    def _await_departure(self, model: str) -> bool:
+        """Wait until the engine's loaded view no longer shows ``model``
+        (the engine answers an unload before it is done), at most
+        _DEPARTURE_WAIT_S; True when it left."""
+        started = time.monotonic()
+        deadline = started + _DEPARTURE_WAIT_S
+        while True:
+            views, answered = self._read_s1()
+            if answered and not any(v.name == model and v.resident for v in views):
+                return True
+            if not answered and time.monotonic() >= started + _UNREAD_WAIT_S:
+                logger.info("%s evicted, but the engine's loaded view cannot be read: waited %.0f s", model,
+                            _UNREAD_WAIT_S)
+                return False
+            if time.monotonic() >= deadline:
+                logger.info("%s still shown loaded %.0f s after its eviction", model, _DEPARTURE_WAIT_S)
+                return False
+            time.sleep(_DEPARTURE_POLL_S)
+
+    def _processor_hold(
+        self, model: str, ticket_id: str, caller: str, requested_ctx: int | None, klass: str
+    ) -> AdmissionDecision:
+        """A background call that would compute on the processor while an
+        interactive call runs waits for it (277, G6), whether the background
+        gate is on or off; a wait lifts it."""
+        held = AdmissionDecision(
+            admitted=False,
+            model=model,
+            num_ctx=None,
+            action="refuse",
+            reason="background_held:processor_interactive",
+            ticket_id=ticket_id,
+            caller=caller,
+            requested_ctx=requested_ctx,
+            admission_class=klass,
+            held_by="processor_interactive",
+        )
+        self._record_admission(held)
+        return held
+
+    def _processor_to_card(
+        self,
+        model: str,
+        snapshot: Any,
+        provenance: list[str],
+        ticket_id: str,
+        caller: str,
+        requested_ctx: int | None,
+        klass: str,
+        engine: str | None,
+        engine_name: str | None,
+        cost: float,
+        loaded_ctx: int | None,
+        pending_vram: float,
+        view: tuple[int, list[_PendingLoad]] | None,
+    ) -> AdmissionDecision:
+        """The pass larger than the processor takes, on a model the
+        processor holds (277, G9): every layer told to the card when it costs
+        at most card_share of the VRAM free now (the background evicts nothing
+        and reserves nothing for an absent answer model); otherwise refused by
+        a reason a wait lifts."""
+        capacity = snapshot.capacity_gb
+        free = None
+        if capacity is not None:
+            # The engine's own rule: card_share of the VRAM free now, no margin.
+            free = (
+                capacity
+                - snapshot.vram_in_use_gb
+                - (getattr(snapshot, "vram_others_gb", 0.0) or 0.0)
+                - pending_vram
+            )
+        if free is None or cost > self._config.processor_card_share * free:
+            refused = AdmissionDecision(
+                admitted=False,
+                model=model,
+                num_ctx=None,
+                action="refuse",
+                reason="processor_index_waits_card",
+                provenance=provenance,
+                ticket_id=ticket_id,
+                caller=caller,
+                requested_ctx=requested_ctx,
+                engine=engine_name,
+                cost_gb=round(cost, 3),
+                admission_class=klass,
+            )
+            self._record_admission(refused)
+            return refused
+        table = None
+        try:
+            table = self.tensor_table(model, engine=engine)
+        except Exception as exc:
+            logger.debug("No tensor table for %s's move to the card: %s", model, exc)
+        blocks = getattr(table, "blocks", None)
+        layers = len(blocks) + 1 if blocks else _ALL_LAYERS
+        moved = AdmissionDecision(
+            admitted=True,
+            model=model,
+            num_ctx=loaded_ctx,
+            num_gpu=layers,
+            keep_alive=self._residence(),
+            action="admit",
+            reason="processor_to_card",
+            provenance=provenance,
+            ticket_id=ticket_id,
+            caller=caller,
+            requested_ctx=requested_ctx,
+            load_expected=True,
+            engine=engine_name,
+            num_parallel=self._ollama_sequences(),
+            cost_gb=round(cost, 3),
+            admission_class=klass,
+        )
+        moved.placement = "card"
+        if not self._claim_load(moved, view, max(0.0, cost), 0.0, []):
+            refused = AdmissionDecision(
+                admitted=False,
+                model=model,
+                num_ctx=None,
+                action="refuse",
+                reason="background_pending_changed",
+                provenance=provenance,
+                ticket_id=ticket_id,
+                caller=caller,
+                requested_ctx=requested_ctx,
+                engine=engine_name,
+                admission_class=klass,
+            )
+            self._record_admission(refused)
+            return refused
+        logger.info("%s moves from the processor to the card for a pass larger than the processor takes", model)
+        self._record_admission(moved)
+        return moved
+
     def _background_ctx(self, model: str) -> int | None:
         """The context a background load told none is priced and loaded at:
         the one the interactive class was last admitted at for ``model`` (the
@@ -6442,6 +7088,7 @@ _LIVE_STATE = (
     "_cache_lock",
     "_pins",
     "_thread_pins",
+    "_processor_state",
     "_pending_attribution",
     "_refusal_events",
     "_shared",

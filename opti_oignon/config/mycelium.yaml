@@ -19,6 +19,10 @@ vectors:
   header: full
   # Texts per request, the shortest first.
   batch: 32
+  # A pass of at most this many texts (an edit's few parts) may run the
+  # encoder on the processor while the card holds the answer model, its texts
+  # sent one by one; a larger pass waits for the card. 0: never.
+  processor_texts: 32
   timeout_s: 120
   encoders:
     embeddinggemma-2:

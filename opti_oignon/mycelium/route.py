@@ -228,7 +228,8 @@ def _vectors(indexer, settings):
         return 0
     try:
         with place.one_vector_pass():
-            counts = indexer.embed(vectors.Embedder(settings.encoder, settings.timeout_s), settings.batch)
+            counts = indexer.embed(vectors.Embedder(settings.encoder, settings.timeout_s), settings.batch,
+                                   settings.processor_texts)
     except place.AnotherVectorPass as exc:
         _say(f"[!] {exc}")
         return 0
