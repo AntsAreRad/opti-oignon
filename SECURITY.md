@@ -294,7 +294,14 @@ chat turn reads its store, the public and private sources only, never a
 secret one; a store that cannot be read gives no passage, and the
 knowledge base never answers in its place. The bridge that translates a
 turn's question is made for that search alone and keeps no question past
-it.
+it. The vectors are J3 v4's (`oo-j3v4`), a model on this machine made
+from a local GGUF file whose sha256 `mycelium.yaml` gives; nothing
+downloads it, and pinning it under MP-01 is the owner's step (Bulbe
+refuses it until then). The value head that orders a search's files is
+numbers shipped with the package (`opti_oignon/mycelium/value_head.json`,
+learned from a public benchmark), no text of anyone's. A walk of a folder
+that is not a git repository lists `.github` and no other dot-folder or
+dotfile; the rules of secrets hold inside it.
 
 The model provenance seal covers the `llama_cpp` backend at load and,
 since MP-01 was closed, the Ollama backend (the default) at every

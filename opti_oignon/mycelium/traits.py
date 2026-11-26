@@ -266,7 +266,12 @@ def _file_order(ranked, file_of):
 def rows(searcher, query, depth=DEPTH) -> Candidates:
     """The candidate files of ``query`` (the fused list's files, in its order, ``depth`` at most), each as (source,
     path), and a row of ``TRAITS`` for each, as floats."""
-    listed = searcher.lists(query)
+    return rows_of(searcher, searcher.lists(query), depth)
+
+
+def rows_of(searcher, listed, depth=DEPTH) -> Candidates:
+    """``rows`` of the lists a search already holds (``Searcher.lists``'s ``Listed``: the search that applies the
+    value head asks its stages once); its silences start from the lists' own."""
     silent = dict(listed.silent)
     order, fused, _why = fuse(listed.lists)
     late = searcher.stop is not None and searcher.stop.is_set()

@@ -51,6 +51,9 @@ MAX_BYTES = 14000       # the whole answer, under the agent loop's 16384 bytes o
 MAX_LINES = 200         # the whole answer, under the agent loop's 256 lines of an observation (obs_max_lines)
 MAX_LINE_CHARS = 400    # a longer line (minified code, a data line) is cut and said
 MAX_NAMED = 20          # citations named past the bound, at most
+# Silences the answer keeps from the model, logged by their key alone: why the value head stood aside says nothing
+# of the passages (a stage that was itself silent says so under its own name).
+QUIET = ("value",)
 MAX_QUERY = 2000
 ROUTE = "python -m opti_oignon mycelium index CORPUS FOLDER"
 NO_WORKSPACE = ("No workspace is bound to this run, so no Mycelium corpus is searched. The owner indexes a folder with "
@@ -243,9 +246,10 @@ def _searcher(store, names):
     from .rerank import Reranker
     from .rerank import load_settings as rerank_settings
     from .search import Searcher
+    from .value import shipped_head
 
     return Searcher(store, allow=ALLOW, bridge=_settings_or_none(bridge_settings, Bridge),
-                    reranker=_settings_or_none(rerank_settings, Reranker), sources=names)
+                    reranker=_settings_or_none(rerank_settings, Reranker), sources=names, head=shipped_head())
 
 
 def _count(value):
@@ -315,16 +319,21 @@ def _shown(line):
 
 
 def render(searcher, found, judged, shown=None):
-    """The tool's answer: the judge's verdict when it found none, the silences, then the widened passages while the
-    answer has room (MAX_BYTES, MAX_LINES in all, every head and the closing line counted): a passage that does not fit
-    gives its first lines that do, a passage of which no line fits is named and the next ones tried, and once a
-    passage is cut the others are named. The lines given are offered to ``shown`` (``gate.Shown``), as they were read,
-    for the citation gate: they count once the agent loop says the model was given them (``Shown.delivered``)."""
+    """The tool's answer: the judge's verdict when it found none, the silences (``QUIET``'s logged, not shown), then
+    the widened passages while the answer has room (MAX_BYTES, MAX_LINES in all, every head and the closing line
+    counted): a passage that does not fit gives its first lines that do, a passage of which no line fits is named and
+    the next ones tried, and once a passage is cut the others are named. The lines given are offered to ``shown``
+    (``gate.Shown``), as they were read, for the citation gate: they count once the agent loop says the model was given
+    them (``Shown.delivered``)."""
     out = []
     if judged is False:
         out.append(JUDGED_NONE)
-    if found.silent:
-        said = "; ".join(f"{k}: {v}" for k, v in sorted(found.silent.items()))
+    quiet = sorted(set(found.silent) & set(QUIET))
+    if quiet:
+        logger.info("mycelium: stages left out of the agent's search: %s", ", ".join(quiet))
+    shown_silent = {k: v for k, v in found.silent.items() if k not in QUIET}
+    if shown_silent:
+        said = "; ".join(f"{k}: {v}" for k, v in sorted(shown_silent.items()))
         out.append("Stages left out of this search: " + said[:1000])
     if not found.hits:
         out.append("No passage of the corpus matches this search.")

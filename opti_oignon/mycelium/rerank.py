@@ -3,7 +3,8 @@
 Each of the first ``depth`` passages is shown to the model as a document (its path, its lines, at most
 ``max_chars`` of its text), with the question, in the judge's instruction of the Qwen3-Reranker card; one token is
 read as a word: "yes" (or "oui"), "no" (or "non"), anything else unknown. The passages it says answer come first,
-then the unknown, then the others, each group in the order the fusion gave it; the passages beyond ``depth`` follow
+then the unknown, then the others, each group in the order the search gave it (the fusion's, or the value head's);
+the passages beyond ``depth`` follow
 as they came. Each judged passage carries its verdict, and ``found`` says whether the first one is a "yes": False
 only when every passage judged says no (then no passage answers, and the search can say so rather than hand on the
 nearest), None when one could not be judged or the search gives passages past the depth. The judges of a search

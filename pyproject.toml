@@ -1409,6 +1409,22 @@ fail_under = 0
 # assertions, the cut's count the passages sent. They stay in the tree
 # word for word.
 #
+# mv13 of tests/test_mycelium_vector_contracts.py, mb11 of
+# tests/test_mycelium_bridge_contracts.py, mo5 and mo9 of
+# tests/test_mycelium_route_contracts.py, and si1 and si2 of
+# tests/test_turn_stop_and_index_contracts.py pinned the Mycelium's shipped
+# settings: EmbeddingGemma 2 (768) as the encoder, and the bridge's rewrite
+# on (a second question, a fourth list). Block 277b ships J3 v4 (oo-j3v4,
+# 2 560) and the rewrite off: vb12 and vb8 of
+# tests/test_mycelium_value_search_contracts.py keep mv13's and mb11's
+# other assertions, and vb21, vb22, vb23 and vb24 of
+# tests/test_mycelium_shipped_turn_contracts.py keep mo9, si1, si2 and mo5
+# under the new settings (mo5's engine, named for EmbeddingGemma 2, is never
+# asked under oo-j3v4 whatever the lock does). my5 and my11 of
+# tests/test_mycelium_agent_contracts.py sized the agent's answer bound
+# against silences that said the rewrite's (85 bytes): vb27 and vb28 keep
+# them with each bound 85 bytes lower. They stay in the tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -1919,4 +1935,12 @@ addopts = """
     --deselect=tests/test_mycelium_cards_contracts.py::test_ca8_reading_writes_nothing
     --deselect=tests/test_mycelium_cards_contracts.py::test_ca9_two_openers_of_a_schema_1_store_move_it_once
     --deselect=tests/test_mycelium_map_contracts.py::test_ma5_the_tool_declared
+    --deselect=tests/test_mycelium_vector_contracts.py::test_mv13_the_settings_come_from_mycelium_yaml_and_the_card_fits_the_store
+    --deselect=tests/test_mycelium_bridge_contracts.py::test_mb11_the_bridge_and_the_reranker_settings_are_read_strictly
+    --deselect=tests/test_mycelium_route_contracts.py::test_mo9_the_routes_vector_pass
+    --deselect=tests/test_mycelium_route_contracts.py::test_mo5_one_vector_pass_at_a_time
+    --deselect=tests/test_mycelium_agent_contracts.py::test_my5_passages_as_the_recipe_widened_them
+    --deselect=tests/test_mycelium_agent_contracts.py::test_my11_a_passage_too_long_is_cut_not_dropped
+    --deselect=tests/test_turn_stop_and_index_contracts.py::test_si1_the_deadline_stops_the_calls
+    --deselect=tests/test_turn_stop_and_index_contracts.py::test_si2_within_its_deadline_unchanged
 """

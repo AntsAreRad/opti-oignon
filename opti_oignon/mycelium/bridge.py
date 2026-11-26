@@ -1,5 +1,5 @@
-"""Words for the full text, from a local model: a French question put into English, any question put into the
-words its code would use.
+"""Words for the full text, from a local model: a French question put into English, and -- with ``rewrite``, off as
+shipped (the value head was learned without it) -- any question put into the words its code would use.
 
 The full text and the symbol table match words, so a French question finds little in an English repository, and a
 question in a person's words little in a code base's; the vectors read meaning in any language and take the

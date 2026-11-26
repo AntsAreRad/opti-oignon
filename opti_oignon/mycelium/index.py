@@ -48,6 +48,9 @@ logger = logging.getLogger(__name__)
 
 SKIP_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".woff", ".woff2", ".ttf", ".zip", ".gz", ".pdf",
                  ".bin", ".so", ".jar", ".keystore", ".db", ".sqlite", ".myc", ".npy", ".pyc", ".lock")
+# The dot-folders a walk lists all the same (a repository's own tooling: its workflows and scripts); every other one,
+# and every dotfile, is skipped. The rules of secrets hold inside them as anywhere.
+ALLOWED_HIDDEN = {".github"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "data", "build", "dist", ".svelte-kit",
              "target", ".mypy_cache", ".pytest_cache", ".ruff_cache"}
 MAX_BYTES = 2_000_000
@@ -101,7 +104,8 @@ def repository_top(root):
 def listing(root):
     """The source's files, relative paths: what git tracks under it when it is (in) a repository that tracks
     something there (an index that cannot be read is refused by name, ``tracked.IndexUnreadable``), else a walk
-    that skips dotfiles and dot-folders; never a ``data/``, never a file named for a secret. A root that cannot be
+    that skips dotfiles and dot-folders, ``ALLOWED_HIDDEN`` aside; never a ``data/``, never a file named for a
+    secret. A root that cannot be
     listed is refused by name (``RootUnreadable``)."""
     return listing_and_blind(root)[0]
 
@@ -135,7 +139,7 @@ def listing_and_blind(root):
                 blind.append(str(Path(error.filename).relative_to(root)))
 
         for base, dirs, names in os.walk(root, onerror=unread):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and (not d.startswith(".") or d in ALLOWED_HIDDEN))
             for name in sorted(names):
                 if not name.startswith("."):
                     paths.append(str((Path(base) / name).relative_to(root)))

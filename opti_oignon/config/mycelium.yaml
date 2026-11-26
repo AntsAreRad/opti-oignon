@@ -11,9 +11,17 @@
 # vectors in use until every part has one under the new. A store with no
 # encoder in use takes the first that covers some part and lacks none but
 # the texts the engine refused (counted, and left out of the dense stage).
+#
+# oo-j3v4 is J3 v4, a 4B encoder taught to read a repository's code and
+# documentation (2 560 dimensions; its question's instruction ends without a
+# space). Its weights are a local GGUF file (sha256
+# 0d0851d1746268158ebd0142771649c2d3fa024b7c58e08a4670d75997c8760c); the
+# name is made once with `ollama create oo-j3v4 -f Modelfile`, the Modelfile
+# holding three lines: `FROM <the GGUF's path>`, `TEMPLATE {{ .Prompt }}` and
+# `PARAMETER num_ctx 1024`. Nothing here downloads it.
 vectors:
   enabled: true
-  encoder: embeddinggemma-2
+  encoder: oo-j3v4
   # What a part is embedded with above its lines: "full" (its path, its kind
   # and symbol, a Python module's first sentence), "path", or "none".
   header: full
@@ -25,10 +33,11 @@ vectors:
   processor_texts: 32
   timeout_s: 120
   encoders:
-    embeddinggemma-2:
-      dim: 768
-      query_prefix: "task: code retrieval | query: "
-      text_prefix: "title: none | text: "
+    oo-j3v4:
+      dim: 2560
+      query_prefix: "Instruct: Given a question about a software repository, retrieve the code or
+        documentation that answers it\nQuery:"
+      text_prefix: ""
     qwen3-embedding:0.6b:
       dim: 1024
       query_prefix: "Instruct: Given a question about a software repository, retrieve the code or
@@ -38,22 +47,32 @@ vectors:
 # The bridge: words for the full text, by a local model asked through the
 # inference registry as interactive work. A French question is put into
 # English for the symbol table and the full text (the vectors read the
-# question as typed); any question is also put into the words its code would
-# use, for a second full-text list. The model is asked only when it runs on
-# this machine, each call given up at timeout_s; a model away, held, failing
-# or hung leaves the question as typed.
+# question as typed); with rewrite, any question is also put into the words
+# its code would use, for a second full-text list (off: measured, it added
+# nothing to the three lists, and the value head was learned without it).
+# The model is asked only when it runs on this machine, each call given up at
+# timeout_s; a model away, held, failing or hung leaves the question as typed.
 bridge:
   model: qwen3.5:4b
   translate: true
-  rewrite: true
+  rewrite: false
   timeout_s: 30
   # Questions kept with their words, the oldest dropped first.
   cache: 256
 
+# The value head: the files of a search ordered by what their traits say
+# (opti_oignon/mycelium/value_head.json, learned on the search's own rows of
+# SWE-bench Lite under oo-j3v4). Applied only when the store reads oo-j3v4
+# whole and the search has its three lists; otherwise the fused order stands,
+# said. enabled: false keeps the fused order always.
+value:
+  enabled: true
+
 # The reranker: the first passages of a search judged "yes" or "no" by a local
 # model (one token), those it says answer the question put first, each group
-# in its fused order. Off for the search before every turn; asked by the
-# model's own search tool, where it also says when no passage answers.
+# in the order the search gave it. Off for the search before every turn;
+# asked by the model's own search tool, where it also says when no passage
+# answers.
 # depth is at most 100, parallel at most 16, max_chars at most 20000.
 rerank:
   model: qwen3.5:4b

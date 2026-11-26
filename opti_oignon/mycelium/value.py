@@ -16,9 +16,18 @@ module's shape; this module does otherwise, in numpy, and stays the reference th
 refuses is refused here, by name, before either engine is asked: rows, labels, a strength within its bounds, each
 trait finite and within ``MAX_ABS``. A head neither engine can learn from rows it admits -- one that does not settle
 within ``MAX_STEPS`` steps, a step's system an engine cannot solve -- is refused after, in the same words whichever
-engine was asked (the engine's own reason after them)."""
+engine was asked (the engine's own reason after them).
+
+The head the search applies is shipped with the package beside this module (``SHIPPED``), in an envelope that names
+what its traits were read under -- the encoder's whole card, its name included, and the header the texts were
+embedded with -- and where it was learned (``Shipped``); ``shipped_head`` reads it when ``mycelium.yaml`` turns it on
+(``value.enabled``), and refuses by name an envelope of another shape (``Refused``): the search then keeps its fused
+order, said."""
+import json
 import math
+from collections import namedtuple
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 # New-module safety rule: any change this module drives through the system
 # must checkpoint first. Hardcoded, never overridable.
@@ -250,3 +259,74 @@ def order(head: Head, rows) -> list:
     """The rows' indices, the highest logit first; rows of equal logits in the order they came."""
     logits = scores(head, rows)
     return sorted(range(len(logits)), key=lambda i: -logits[i])
+
+
+# The envelope of the head the search applies, shipped with the package; its shape.
+SHIPPED = Path(__file__).resolve().parent / "value_head.json"
+ENVELOPE_FORMAT = 1
+CARD_KEYS = ("model", "dim", "query_prefix", "text_prefix")
+# A shipped head that cannot be read: why, said by the search that would have applied it.
+Refused = namedtuple("Refused", "why")
+
+
+@dataclass(frozen=True)
+class Shipped:
+    """A head and what its traits were read under: ``card``, the encoder's card (``vectors.Encoder.card``: its model's
+    name, its dimension, its prefixes), which the store's active encoder must be, whole; ``header``, what each
+    source's texts were embedded with (``vectors.header``); ``provenance``, where it was learned (said, never read)."""
+    card: dict
+    header: str
+    provenance: dict
+    head: Head
+
+
+def _text(value) -> bool:
+    return isinstance(value, str)
+
+
+def from_envelope(raw) -> Shipped:
+    """The shipped head an envelope holds; an envelope of another shape -- another format, a key more or less, a card
+    whose name is empty, whose dimension is no positive whole number or whose prefixes are not texts, an empty header,
+    a provenance that is not names and texts -- or a head's record ``Head.from_record`` refuses, refused by name."""
+    if (not isinstance(raw, dict) or type(raw.get("format")) is not int or raw["format"] != ENVELOPE_FORMAT
+            or set(raw) != {"format", "card", "header", "provenance", "head"}):
+        raise ValueError("a shipped value head's envelope of another shape")
+    card = raw["card"]
+    if (not isinstance(card, dict) or set(card) != set(CARD_KEYS) or not _text(card["model"])
+            or not card["model"].strip() or type(card["dim"]) is not int or card["dim"] <= 0
+            or not _text(card["query_prefix"]) or not _text(card["text_prefix"])):
+        raise ValueError("a shipped value head's envelope names no encoder card")
+    if not _text(raw["header"]) or not raw["header"]:
+        raise ValueError("a shipped value head's envelope names no header")
+    provenance = raw["provenance"]
+    if not isinstance(provenance, dict) or not all(_text(k) and _text(v) for k, v in provenance.items()):
+        raise ValueError("a shipped value head's provenance is not names and texts")
+    return Shipped(card=dict(card), header=raw["header"], provenance=dict(provenance),
+                   head=Head.from_record(raw["head"]))
+
+
+def load_settings(path=None) -> bool:
+    """Whether ``mycelium.yaml`` turns the shipped head on (``value.enabled``), refused by name (ValueError) when
+    malformed: a key no code reads, a flag that is not one."""
+    from .vectors import Section
+
+    section = Section("value", path, error=ValueError)
+    section.only("enabled", where="value")
+    return section.typed(section.raw.get("enabled", True), (bool,), "value.enabled")
+
+
+def shipped_head(path=None, settings=None):
+    """The head the search applies: ``Shipped`` when ``mycelium.yaml`` turns it on and its envelope (``path``, else
+    ``SHIPPED``) reads; None when the settings turn it off; ``Refused`` (why) when the settings or the envelope cannot
+    be read. Never raises."""
+    try:
+        if not load_settings(settings):
+            return None
+    except ValueError as exc:
+        return Refused(f"the value head's settings are refused ({exc})")
+    try:
+        with open(path or SHIPPED, encoding="utf-8") as handle:
+            raw = json.load(handle)
+        return from_envelope(raw)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return Refused(f"the shipped value head cannot be read ({type(exc).__name__}: {str(exc)[:200]})")

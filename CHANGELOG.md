@@ -11,6 +11,28 @@ package costs.
 
 ### Added
 
+- The Mycelium's value head orders a search's files (block 277b,
+  `opti_oignon/mycelium/value_head.json`, the `value` section of
+  `opti_oignon/config/mycelium.yaml`, on as shipped; contracts VB1-VB20).
+  The files of the fused list's first parts, forty at most, are read as
+  their traits and ordered by the head; the first twenty passages are
+  sorted by their file's place in that order (a file named by its source
+  and its path), a passage of a file that is no candidate after them, the
+  others left as they came; the reranker, when a search asks it, judges
+  that order, and the cut to k comes after it. The head was learned on the
+  search's own rows of the 272 instances of SWE-bench Lite, each
+  repository indexed whole by the Mycelium and encoded by J3 v4, the
+  kind_* and test traits held at 0 (a test file is not pushed down). It is
+  applied only when the store reads oo-j3v4 whole (its name and its card),
+  each source's texts embedded under the full header, the search asking
+  its three lists (no rewritten list) with its vectors and its traits
+  whole; otherwise the fused order stands and the search says why
+  (`value`). A head that cannot be read is refused by name, said by each
+  search. Under the head the search asks its stages once: one question
+  vector, one full-text query; it applies the head only to vectors read
+  under the card the head names (VB26). The agent's tool keeps why the
+  head stood aside out of its answer and logs it by its key alone, as the
+  turn does (VB25). `value.enabled: false` keeps the fused order.
 - Models placed by what fits on the card (the resource governor,
   PL1-PL83). Only the bridge and the encoder let their model run on the
   processor: the Mycelium's encoder (each question, and a pass of at most
@@ -116,9 +138,9 @@ package costs.
   without holding the interpreter's lock; the numpy reference does
   otherwise and is the one the core is held to, within 1e-9. A
   strength or a trait beyond its bounds, and a head that does not
-  settle, are refused by name, the same whichever engine learns. Nothing
-  uses the head yet: the traits of a real store and the project's own
-  learning come next. Contracts VH1-VH9.
+  settle, are refused by name, the same whichever engine learns. The
+  search orders its files by the head shipped with the package (block
+  277b, above). Contracts VH1-VH9.
 - The onion journal's turns keep the facts of their project's context
   too: the source of the passages kept, their number and what the turn
   said, as the other paths keep them; a retrieval the journal's window
@@ -397,7 +419,8 @@ package costs.
   without it) and in the log, once per project and reason; the web
   interface does not show it yet. The search reads the public and
   private sources, never a secret one, in both modes; it keeps the bridge
-  (the question in English and rewritten) and the judge when their
+  (the question in English; rewritten too while its settings say so, off
+  as shipped since block 277b) and the judge when their
   settings are read; the question's vector waits 5 s at most, the whole
   search 10 s from the store's opening, past which the lexical stages
   alone answer -- the full search then runs to its end on its own thread,
@@ -621,13 +644,15 @@ package costs.
   cannot start hands its admission back. A model's reasoning is never taken
   for its answer. A French question, told by its words (not by a word of
   code, an acronym or a loanword's accents), is put into English for the
-  symbol table and the full text, the vectors reading it as typed; any
-  question is also put into the words its code would use, for a second
-  full-text list. The reranker judges the first passages of a search, as
+  symbol table and the full text, the vectors reading it as typed; with
+  `rewrite` on (off as shipped since block 277b), any question is also
+  put into the words its code would use, for a second full-text list.
+  The reranker judges the first passages of a search, as
   deep as its depth before the cut to k, all within its timeout, each shown
   as a bounded document from a source that still says it, one token asked
   and read as a word (yes or oui, no or non): those it says answer come
-  first, each group in its fused order. Whether a passage answers is True
+  first, each group in the order the search gave it (the value head's
+  since block 277b). Whether a passage answers is True
   only when the first was judged to, False only when every passage given
   was judged and says no, and unknown otherwise; a passage's text can move
   it to the head and have the judge say it answers, nothing more. A model
@@ -639,8 +664,9 @@ package costs.
 - The Mycelium's second layer: vectors (`opti_oignon/mycelium/vectors.py`,
   the `vectors` section of `opti_oignon/config/mycelium.yaml`). Only the
   owner's route calls it (above). A vector pass asks the encoder the
-  settings name (EmbeddingGemma 2 as shipped, with the prefixes its model
-  card asks for) only through the inference registry, each batch admitted
+  settings name (J3 v4 as shipped since block 277b, EmbeddingGemma 2
+  before it, with the prefixes its model card asks for) only through the
+  inference registry, each batch admitted
   by the resource governor as background work and sent under that
   admission; the question is admitted as interactive work. A text is
   embedded once, however many parts share it, and a pass with nothing to
@@ -687,7 +713,8 @@ package costs.
   size and time only when the time is older than the pass before. A root
   or a folder that cannot be listed, or a root that lists nothing where
   its source held files, never empties the source; one pass at a time
-  writes a store. A walk skips dotfiles and the files of secrets (keys,
+  writes a store. A walk skips dotfiles, dot-folders (`.github` aside
+  since block 277b) and the files of secrets (keys,
   credentials, Terraform states and variables, key folders), and so do the
   paths a caller names. A source keeps its sensitivity until another is
   named, and a search filters each source's sensitivity inside each
@@ -2811,6 +2838,26 @@ package costs.
 
 ### Changed
 
+- The Mycelium's encoder is J3 v4 (`oo-j3v4`: 2 560 dimensions, its
+  question's instruction ending without a space), in place of
+  EmbeddingGemma 2 (block 277b, VB10, VB12). Its weights are a local GGUF
+  file (its sha256 in `mycelium.yaml`); the name is made once with
+  `ollama create oo-j3v4` from a Modelfile of three lines (`FROM` the
+  GGUF, `TEMPLATE {{ .Prompt }}`, `PARAMETER num_ctx 1024`), and nothing
+  downloads it. Pinning it (MP-01) is the owner's step: in Bulbe a model
+  that is not pinned is refused, in Daily it is served with a warning. A
+  store built under EmbeddingGemma 2 keeps its vector search with its own
+  card until J3 v4 covers every part, its order the fused one meanwhile,
+  said; that first pass under J3 v4 waits for the card as any large pass.
+- The bridge no longer rewrites a question for a fourth full-text list as
+  shipped (`bridge.rewrite: false`, block 277b, VB8): measured, the fourth
+  list added nothing to the three, and the value head was learned without
+  it. A French question is still put into English for the words.
+- A walk lists `.github` (block 277b, VB9): a repository's workflows and
+  scripts. Every other dot-folder and every dotfile are still skipped,
+  and the rules of secrets hold inside it. A folder that is a git
+  repository was already listed from what git tracks, dot-folders
+  included.
 - A project's Mycelium pass no longer holds every project's writes
   (BACKLOG 253 b): it held the lock of all the projects' writes for its
   whole length (ten files of 1 MB: about 9 s), so adding or deleting a

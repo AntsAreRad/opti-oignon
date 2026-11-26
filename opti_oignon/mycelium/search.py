@@ -5,10 +5,16 @@ table (exact, free); the full-text index (FTS5, bm25 over the path, the text, th
 what the code says to a person -- raised, logged, printed), a part of the tests keeping a share of its bm25 only (a
 test's name is a sentence that holds the words of any question); and the vectors of the active encoder (exact
 cosine over the matrix, held while the store's generation holds). With a bridge, the first two are asked the
-question in English when it is French, and the full text is asked a second time with the words the question's code
-would use (a fourth list, ``rewritten``); without one, ``lexical_query`` is what the first two are asked; the
-vectors are asked the question as it was typed. A search may ask the reranker to judge its first passages, read
-from the fused list as deep as the reranker judges, then cut to k. A stage that cannot answer -- no encoder active,
+question in English when it is French, and -- when its settings say ``rewrite`` (off as shipped) -- the full text is
+asked a second time with the words the question's code would use (a fourth list, ``rewritten``); without one,
+``lexical_query`` is what the first two are asked; the vectors are asked the question as it was typed. With a value
+head (``value.Shipped``, the one ``mycelium.yaml`` turns on), the files of the fused list's first parts are ordered by
+it (``traits.rows_of`` of this search's own lists, asked once; ``value.order``) and the first ``POOL`` passages are
+sorted by their file's place in that order, the others left as they came; it is applied only to the three lists it
+was learned under, the store's active encoder the card it names, whole, and each source's texts embedded under its
+header -- otherwise, or when the vectors or the traits are silent, the passages keep their fused order and
+``silent["value"]`` says why. A search may ask the reranker to judge its first passages, read from that order as deep
+as the reranker judges, then cut to k. A stage that cannot answer -- no encoder active,
 the engine missing, the governor holding the question, the bridge's or the reranker's model away -- is silent, and
 the search says why with its passages (``find``: ``Found(hits, silent)``, the silences its own; ``search`` gives the
 passages and keeps the last silences on the searcher): the search answers by the others. Every stage reads only the
@@ -31,6 +37,8 @@ checkpoint_before_apply = True
 
 K = 60
 DEPTH = 100
+# The passages a value head sorts by its order of their files: as many as it was measured on.
+POOL = 20
 MAX_DEFINITIONS = 6
 DOCUMENTS = "documents:"
 
@@ -52,6 +60,14 @@ def fuse(lists):
     return sorted(fused, key=lambda i: (-fused[i], i)), fused, why
 
 
+def _by_head(hits, ranks, pool=POOL):
+    """The first ``pool`` passages sorted (stable) by their file's rank in a value head's order (``ranks``: (source,
+    path) -> rank; two sources may hold one path), a passage of a file that is no candidate after them; the others as
+    they came."""
+    last = len(ranks)
+    return sorted(hits[:pool], key=lambda hit: ranks.get((hit["source"], hit["path"]), last)) + hits[pool:]
+
+
 def _top(scored, n):
     import numpy as np
 
@@ -67,13 +83,14 @@ class Searcher:
     TESTS_KEEP = 0.7
 
     def __init__(self, store, allow=("public", "private"), lexical_query=None, timeout_s=120.0, bridge=None,
-                 reranker=None, readers=None, sources=None, stop=None):
+                 reranker=None, readers=None, sources=None, stop=None, head=None):
         """``bridge`` (``bridge.Bridge``) gives the words-matching lists their English and a second, rewritten,
         full-text list; ``reranker`` (``rerank.Reranker``) judges the first passages when a search asks it;
         ``readers`` read a source of documents (``Indexer.readers``); ``sources``, when given, the names of the only
         sources every stage and every citation read back may read (the agent's tool: those of the run's workspace);
         ``stop`` (a ``threading.Event``), once set, leaves out the stages that would call the encoder or the judge
-        (a chat turn past its deadline), said."""
+        (a chat turn past its deadline), said; ``head`` (``value.shipped_head``: a ``value.Shipped``, or a
+        ``value.Refused`` said by each search), the value head that orders the files of a search of every stage."""
         if bridge is not None and lexical_query is not None:
             raise ValueError("a searcher takes a bridge or a lexical_query, not both: the bridge gives the words")
         self.store = store
@@ -83,6 +100,7 @@ class Searcher:
         self.timeout_s = timeout_s
         self.bridge, self.reranker, self.readers = bridge, reranker, readers
         self.stop = stop
+        self.head = head
         self.silent = {}
         self._searching = threading.local()     # the silences of the search this thread runs (``find``)
 
@@ -173,6 +191,7 @@ class Searcher:
             silent["dense"] = f"a pass holds the store past {self.timeout_s:g} s: the vectors are left out"
             return None
         active, ids, matrix = held
+        self._searching.read = active       # the encoder of the vectors scored: the value head checks it is its own
         if active is None:
             silent["dense"] = "no encoder is active: no vector pass has completed"
             return None
@@ -245,19 +264,91 @@ class Searcher:
                 lists["dense"] = self.dense(query)
         return worded, lists, scores
 
+    def _head_plan(self, stages, silent):
+        """The value head this search applies, or None: none given, a search the caller asked without every stage, or
+        one it may not apply, said in ``silent["value"]`` -- refused, another set of traits, the bridge's rewritten
+        list on, no encoder active or another one than the card it names (its name included), a source's texts
+        embedded under another header."""
+        if self.head is None or not set(STAGES) <= set(stages):
+            return None
+        from . import value
+        from .traits import TRAITS
+
+        kept = "the passages keep their fused order"
+        if isinstance(self.head, value.Refused):
+            silent["value"] = f"{self.head.why}: {kept}"
+            return None
+        shipped = self.head
+        if tuple(shipped.head.traits) != TRAITS:
+            silent["value"] = f"the value head reads other traits than the search gives: {kept}"
+            return None
+        if getattr(getattr(self.bridge, "settings", None), "rewrite", False):
+            silent["value"] = f"the bridge's rewritten list is on, and the value head was learned under three: {kept}"
+            return None
+        active = self.store.active_encoder()
+        if active is None or active["card"] != shipped.card:
+            now = "no encoder" if active is None else f"the encoder {active['key']}"
+            silent["value"] = (f"the store reads {now}, not {shipped.card['model']} whose vectors the value head was "
+                               f"learned with: {kept}")
+            return None
+        allowed, values = self._filter()
+        # Read straight from the meta table: SW10 counts every Store.meta reference as a write site, and this reads.
+        headers = dict(self.store.db.execute("SELECT key, value FROM meta WHERE key LIKE 'header:%'"))
+        for (source_id,) in self.store.db.execute(
+                f"SELECT DISTINCT s.id FROM source s JOIN file f ON f.source = s.id WHERE {allowed}", values):
+            if headers.get(f"header:{source_id}") != shipped.header:
+                silent["value"] = (f"a source's texts are embedded under another header than {shipped.header!r}, "
+                                   f"the value head's: {kept}")
+                return None
+        return shipped
+
+    def _head_ranks(self, shipped, listed, silent):
+        """{(source, path): rank} of the candidate files in the value head's order, or None, said: the vectors or the
+        traits silent, a fourth list, a row the head cannot score."""
+        from . import traits, value
+
+        kept = "the passages keep their fused order"
+        if "dense" in silent or "rewritten" in listed.lists:
+            silent["value"] = f"the value head reads the three lists, the vectors' among them: {kept}"
+            return None
+        read = getattr(self._searching, "read", None)
+        if read is None or read["card"] != shipped.card:
+            now = "no encoder" if read is None else f"the encoder {read['key']}"
+            silent["value"] = f"the vectors were read under {now}, not {shipped.card['model']}: {kept}"
+            return None
+        found = traits.rows_of(self, listed, traits.DEPTH)
+        if "traits" in found.silent:
+            silent["traits"] = found.silent["traits"]
+            silent["value"] = f"the candidates' traits are not whole: {kept}"
+            return None
+        try:
+            ranked = value.order(shipped.head, found.rows)
+        except ValueError as exc:
+            silent["value"] = f"{exc}: {kept}"
+            return None
+        return {tuple(found.files[i]): place for place, i in enumerate(ranked)}
+
     def _find(self, query, k, stages, rerank, silent):
-        _worded, lists, _scores = self._lists(query, stages, silent)
+        self._searching.read = None
+        shipped = self._head_plan(stages, silent) if k > 0 else None
+        worded, lists, scores = self._lists(query, stages, silent, whole=shipped is not None)
         order, fused, why = fuse(lists)
+        ranks = None
+        if shipped is not None:
+            ranks = self._head_ranks(shipped, Listed(worded, lists, scores, silent), silent)
         # A part gone since the index was read gives no citation: the next ones take its place, k at most -- or as
-        # many as the reranker judges, before the cut to k.
+        # many as the reranker judges, before the cut to k; under a value head, POOL at least, sorted by it.
         judging = rerank and self.reranker is not None
         if rerank and self.reranker is None:
-            silent["rerank"] = "no reranker: the passages keep their fused order"
+            silent["rerank"] = "no reranker: the passages keep their order"
         want = 0 if k <= 0 else max(k, self.reranker.settings.depth if judging else 0)
-        cited = (self.cite(part_id, fused[part_id], why[part_id]) for part_id in order[:want * 4])
-        hits = list(itertools.islice((c for c in cited if c is not None), want))
+        need = want if ranks is None else max(want, POOL)
+        cited = (self.cite(part_id, fused[part_id], why[part_id]) for part_id in order[:need * 4])
+        hits = list(itertools.islice((c for c in cited if c is not None), need))
+        if ranks is not None:
+            hits = _by_head(hits, ranks)[:want]
         if judging and hits and self.stop is not None and self.stop.is_set():
-            silent["rerank"] = "the search's deadline passed: the passages keep their fused order"
+            silent["rerank"] = "the search's deadline passed: the passages keep their order"
         elif judging and hits:
             hits = self.reranker(query, hits, self.read, silent)
         return Found(hits[:max(0, k)], silent)

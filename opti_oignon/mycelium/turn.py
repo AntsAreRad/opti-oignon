@@ -15,8 +15,9 @@ project context comes from:
   lines and their state now (fresh, modified, gone).
 
 The search reads the ``public`` and ``private`` sources, never a ``secret`` one, in every mode. It keeps the bridge
-(the question in English and rewritten) and the judge when their settings are read. The question's vector waits
-``VECTOR_S`` at most; the whole search ``DEADLINE_S``, counted from the store's opening: past it, a search of the
+(the question in English; rewritten too when its settings say so, off as shipped), the judge and the value head
+(``value.shipped_head``: the files of the search ordered by it) when their settings are read. The question's vector
+waits ``VECTOR_S`` at most; the whole search ``DEADLINE_S``, counted from the store's opening: past it, a search of the
 lexical stages alone (names and full text, no bridge, no vector, no judge) answers, said, and the first one ends on
 its own thread, closing its own store -- stopped (263): from the deadline on it sends nothing more to the model or the
 encoder (the bridge's and the judge's next questions refused, the vector and the judging stages left out), a call
@@ -76,6 +77,13 @@ def _reranker():
     from .rerank import Reranker, load_settings
 
     return _settings_or_none(load_settings, Reranker)
+
+
+def _head():
+    """The value head the search applies: None when its settings turn it off; a refusal the search says."""
+    from .value import shipped_head
+
+    return shipped_head()
 
 
 def _unreadable(project_id, why):
@@ -153,7 +161,8 @@ def _search(corpus, query, k, lexical, stop=None):
                 for model in (bridge, reranker):
                     if model is not None:
                         model.asker = _Stopping(model.asker, stop)
-            searcher = Searcher(store, allow=ALLOW, timeout_s=VECTOR_S, bridge=bridge, reranker=reranker, stop=stop)
+            searcher = Searcher(store, allow=ALLOW, timeout_s=VECTOR_S, bridge=bridge, reranker=reranker, stop=stop,
+                                head=_head())
             found = searcher.find(query, k, rerank=reranker is not None)
         out = []
         for span in widened(searcher, found.hits):
