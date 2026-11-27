@@ -4308,6 +4308,27 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- Plugins and sandbox commands start again whatever the desktop runs
+  (block 277c, PN1-PN18). RLIMIT_NPROC counts every task of the real user,
+  system-wide, and was installed as an absolute cap of 4096 (plugins.yaml
+  max_processes, sandbox.yaml limit_nproc): once the desktop ran more
+  tasks than that (a browser, a mail client, a chat client and a few
+  terminals did), bubblewrap could not make its namespaces and no plugin
+  or sandbox command started. The server now counts the real user's tasks
+  just before a launch (the threads of each process whose real uid is
+  the user's) and installs that count plus a room: process_room (256)
+  for a plugin worker, nproc_room (2048) for a sandbox command, each 16 to
+  8192, never above the hard limit in place. The room is not reserved: a
+  task of the user born after the launch eats it, so a fork past it fails
+  in the middle of the work (EAGAIN) rather than at the start. A count
+  that cannot be had -- /proc unreadable, the server in a pid namespace,
+  a hard limit that leaves less than 16 -- refuses the launch by name
+  (cannot count the user's processes). The cgroup backend's TasksMax is
+  nproc_room. The old keys max_processes and limit_nproc are no longer
+  read: a warning says their value is NOT applied and names the new key.
+  The sandbox's hook bounds each limit by the hard limit in place, as the
+  plugins' does. The sandbox's status and its settings strip show the
+  room above the user's tasks instead of a cap.
 - A turn whose request never left no longer says the passages of its
   project's context. A turn composes its project's context early, and
   several of its ends come after it with nothing sent: the onion window

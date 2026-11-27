@@ -586,6 +586,12 @@ class PluginSubprocessManager:
         # Setup plugin logger
         plugin_log = setup_plugin_logger(plugin_name, self._log_dir)
 
+        # The user's tasks counted now, just before the launch: the worker's processes are a room above them.
+        try:
+            limits = plugin_isolation.with_room(limits)
+        except plugin_isolation.PluginIsolationError as exc:
+            raise plugin_isolation.PluginIsolationError(f"Plugin '{plugin_name}' not started: {exc}") from exc
+
         # The worker inherits one end of a socket pair: no socket file, no
         # folder shared with it, nothing another process could connect to.
         host_end, worker_end = socket.socketpair()

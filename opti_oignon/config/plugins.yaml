@@ -71,13 +71,20 @@ subprocess:
   # ask for less (the lower value wins), never for more; the processes and
   # the file size are the server's alone. The server installs them before
   # the worker executes, and the worker refuses to serve without them.
-  # Out-of-range values are clamped, never switched off. max_processes
-  # counts every process of the user (RLIMIT_NPROC), so it stays coarse.
+  # Out-of-range values are clamped, never switched off.
+  # process_room is the tasks a worker may add above the user's tasks
+  # counted at its launch (16 .. 8192): RLIMIT_NPROC counts every task of
+  # the real user, system-wide, so the server installs that count plus the
+  # room. The room is not reserved: a task of the user born after the
+  # launch (the desktop, another plugin) eats it, and the worker then
+  # fails in the middle of its work (EAGAIN) rather than at its start. A
+  # count that cannot be had refuses the launch by name. The old key
+  # max_processes, an absolute cap, is no longer read.
   limit_ceilings:
     cpu_time_seconds: 30
     memory_bytes: 268435456          # 256 MiB of address space
     max_file_descriptors: 64
-    max_processes: 4096
+    process_room: 256
     max_file_size_bytes: 268435456   # 256 MiB per written file
 
   # Plugin log capture

@@ -415,7 +415,14 @@ seccomp is required, the launch is refused), resource caps via rlimits or a
 transient cgroup scope (memory, process count, file size, CPU seconds, no
 core dumps), a tmpfs size cap, a cleared environment, and read-only system
 binds. If bwrap is unavailable, strict mode refuses execution rather than
-falling back to the host.
+falling back to the host. The process count is a room, not an absolute
+cap: RLIMIT_NPROC counts every task of the user, system-wide, so the
+sandbox counts them just before a command and installs that count plus
+`nproc_room` (2048); the room is not reserved, and a task of the user born
+after the launch eats it (a fork past it fails with EAGAIN). A count that
+cannot be had -- `/proc` unreadable, the server in a pid namespace, a hard
+limit that leaves less than 16 -- refuses the command by name. The cgroup
+scope's `TasksMax`, which counts its own tasks alone, is the room itself.
 
 The backend's own children start without the platform's secrets. The
 application's entry takes the key file's passphrase and the master key
@@ -464,7 +471,9 @@ Plugin subprocess isolation runs each plugin in a separate process with
 HMAC-signed JSON-RPC IPC over a socket pair the worker inherits, resource
 limits the server installs before the worker starts (CPU, memory, file
 descriptors, processes, file size; the worker refuses to serve without
-them), and stdout/stderr capture. Whenever the sandbox runs under
+them; the processes are the user's tasks counted at the launch plus
+`process_room`, 256, a room that is not reserved, as the sandbox's), and
+stdout/stderr capture. Whenever the sandbox runs under
 bubblewrap, so does each worker: no network unless the manifest declares
 `network_outbound`, and a filesystem holding only the interpreter, the
 plugin's folder (read-only) and, for a plugin that may write, its private

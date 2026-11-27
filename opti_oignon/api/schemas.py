@@ -1463,10 +1463,12 @@ class SandboxStatusResponse(BaseModel):
     # fail-secure False when the gate is unavailable) -- the SyncPanel
     # bulbe_disabled precedent -- plus the configured caps, read-only, for
     # the per-workspace settings strip. All additive with safe defaults.
+    # nproc_room: the tasks a command may add above the user's tasks counted
+    # at its launch (a room, not an absolute cap on the processes).
     network_allowed: bool = False
     command_timeout_default: int | None = None
     limit_memory_bytes: int | None = None
-    limit_nproc: int | None = None
+    nproc_room: int | None = None
     limit_cpu_seconds: int | None = None
     disk_soft_limit_bytes: int | None = None
 

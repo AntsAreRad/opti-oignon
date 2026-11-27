@@ -1425,6 +1425,15 @@ fail_under = 0
 # against silences that said the rewrite's (85 bytes): vb27 and vb28 keep
 # them with each bound 85 bytes lower. They stay in the tree word for word.
 #
+# pb6 of tests/test_plugin_bwrap_isolation_contracts.py pinned a plugin
+# worker's processes under an absolute 4096, and eg1 of
+# tests/test_sandbox_egress_gate_contracts.py read the sandbox's status
+# through a stand-in configuration naming limit_nproc alone. Block 277c
+# makes the processes a room above the user's tasks counted at the launch
+# (process_room, nproc_room): pn16 and pn17 of
+# tests/test_process_room_contracts.py keep both contracts' assertions under
+# the room. They stay in the tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -1943,4 +1952,6 @@ addopts = """
     --deselect=tests/test_mycelium_agent_contracts.py::test_my11_a_passage_too_long_is_cut_not_dropped
     --deselect=tests/test_turn_stop_and_index_contracts.py::test_si1_the_deadline_stops_the_calls
     --deselect=tests/test_turn_stop_and_index_contracts.py::test_si2_within_its_deadline_unchanged
+    --deselect=tests/test_plugin_bwrap_isolation_contracts.py::test_pb6_the_worker_runs_under_the_lower_of_manifest_and_ceiling
+    --deselect=tests/test_sandbox_egress_gate_contracts.py::test_eg1_status_network_answer_is_fail_secure
 """

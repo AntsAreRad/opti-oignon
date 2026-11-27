@@ -22,7 +22,13 @@ The posture follows the sandbox:
 A sandbox whose state cannot be read gives ``blocked``. The limits are the
 server's: a manifest asks, the ceilings in config/plugins.yaml cap, and the
 launcher installs them on the process before it executes, never above the
-hard limits the server itself has.
+hard limits the server itself has. The processes are a room, not a cap:
+RLIMIT_NPROC counts every task of the real user, system-wide, so the
+launcher counts them just before it starts the worker and installs that
+count plus ``process_room`` (``with_room``). The room is not reserved: a
+task of the user born after the launch -- the desktop, another plugin --
+eats it, and a fork past it fails with EAGAIN. A count that cannot be had
+refuses the launch by name.
 
 Importing this module has no side effect. The sandbox manager, whose import
 builds its singleton, is reached only when a posture is resolved.
@@ -36,7 +42,7 @@ import os
 import resource
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 
@@ -72,6 +78,10 @@ _DEFAULT_CONFIG_PATH = Path(__file__).parent / "config" / "plugins.yaml"
 
 class PluginIsolationError(Exception):
     """A plugin's worker cannot be started inside the walls it needs."""
+
+
+class TaskCountError(PluginIsolationError):
+    """The real user's tasks cannot be counted, or the hard limit leaves no room above them: nothing is launched."""
 
 
 @dataclass(frozen=True)
@@ -348,8 +358,12 @@ class ProcessLimits:
     cpu_time_seconds: int = 30
     memory_bytes: int = 256 * 1024 ** 2
     max_file_descriptors: int = 64
-    max_processes: int = 4096
+    # RLIMIT_NPROC as installed: the real user's tasks at the launch plus process_room (``with_room``); 0 until then,
+    # and a launch whose processes were never counted is refused (``limits_preexec``).
+    max_processes: int = 0
     max_file_size_bytes: int = 256 * 1024 ** 2
+    # How many tasks the worker may add above the user's tasks counted at its launch.
+    process_room: int = 256
 
 
 # Configured ceilings are clamped into these ranges, never switched off.
@@ -357,9 +371,13 @@ _CEILING_BOUNDS = {
     "cpu_time_seconds": (1, 86400),
     "memory_bytes": (64 * 1024 ** 2, 16 * 1024 ** 3),
     "max_file_descriptors": (16, 65536),
-    "max_processes": (16, 8192),
     "max_file_size_bytes": (1024 ** 2, 16 * 1024 ** 3),
+    "process_room": (16, 8192),
 }
+# The least room a launch is given: under it, a hard limit already in place refuses the launch.
+ROOM_MIN = 16
+# A key the ceilings no longer read: its value is not applied, and the warning names the key that took its place.
+_RENAMED = {"max_processes": "process_room"}
 
 # What a manifest may ask for; the processes and the file size are the server's.
 _ASKABLE = ("cpu_time_seconds", "memory_bytes", "max_file_descriptors")
@@ -392,6 +410,11 @@ def load_ceilings(path: Path | None = None) -> ProcessLimits:
             logger.warning("Plugin limit ceiling %s is not an integer: using %d", name, getattr(defaults, name))
             value = getattr(defaults, name)
         values[name] = min(max(value, low), high)
+    for old, new in _RENAMED.items():
+        if old in section:
+            logger.warning(
+                "plugins.yaml: subprocess.limit_ceilings.%s (%r) is no longer read and is NOT applied: a plugin's "
+                "processes are a room above the user's tasks, %s (%d)", old, section[old], new, values[new])
     return ProcessLimits(**values)
 
 
@@ -405,7 +428,67 @@ def effective_limits(requested: Any, ceilings: ProcessLimits) -> ProcessLimits:
             values[name] = ceiling
         else:
             values[name] = min(int(asked), ceiling)
-    return ProcessLimits(**values)
+    return ProcessLimits(**values, process_room=ceilings.process_room)
+
+
+def _user_tasks(proc: str = "/proc") -> int:
+    """The tasks of this process's real user, system-wide, as RLIMIT_NPROC counts them: the threads of every
+    process whose real uid is ours (``Threads`` of ``<proc>/<pid>/status``; a process gone meanwhile skipped).
+    Refused by name (``TaskCountError``) when ``proc`` cannot be listed, when this process's own status cannot be
+    read, or when this process runs in a pid namespace (``NSpid`` of more than one field): ``proc`` would not show
+    the user's tasks elsewhere, and the count would be too low. Read again at each launch, never kept."""
+    uid = os.getuid()
+    try:
+        own = Path(proc, "self", "status").read_text(encoding="utf-8", errors="replace")
+        names = os.listdir(proc)
+    except OSError as exc:
+        raise TaskCountError(f"cannot count the user's processes: {proc} cannot be read ({exc})") from exc
+    for line in own.splitlines():
+        if line.startswith("NSpid:") and len(line.split()) > 2:
+            raise TaskCountError("cannot count the user's processes: this process runs in a pid namespace, whose "
+                                 f"{proc} does not show the user's tasks elsewhere")
+    total = 0
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            text = Path(proc, name, "status").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue        # gone meanwhile, or another user's that this one may not read
+        real, threads = None, 0
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                fields = line.split()
+                real = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
+            elif line.startswith("Threads:"):
+                fields = line.split()
+                threads = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0
+        if real == uid:
+            total += threads
+    return total
+
+
+def _hard_nproc() -> int | None:
+    """The hard RLIMIT_NPROC in place, None when there is none."""
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    return None if hard == resource.RLIM_INFINITY else hard
+
+
+def nproc_cap(room: int) -> int:
+    """RLIMIT_NPROC for a launch now: the real user's tasks counted (``_user_tasks``) plus ``room``, never above the
+    hard limit in place; refused by name (``TaskCountError``) when the tasks cannot be counted or the hard limit
+    leaves less than ``ROOM_MIN`` above them."""
+    count = _user_tasks()
+    hard = _hard_nproc()
+    if hard is not None and hard - count < ROOM_MIN:
+        raise TaskCountError(f"the hard limit of the user's processes in place ({hard}) leaves less than "
+                             f"{ROOM_MIN} above the {count} tasks the user runs")
+    return count + room if hard is None else min(count + room, hard)
+
+
+def with_room(limits: ProcessLimits) -> ProcessLimits:
+    """``limits`` with RLIMIT_NPROC counted now: the user's tasks plus ``process_room`` (``nproc_cap``)."""
+    return replace(limits, max_processes=nproc_cap(limits.process_room))
 
 
 def limits_env(limits: ProcessLimits) -> dict[str, str]:
@@ -420,9 +503,14 @@ def limits_preexec(limits: ProcessLimits) -> Callable[[], None]:
     inherit the limits. A limit never goes above the hard limit the server
     already has; any failure aborts the launch. Like the sandbox's hook, it
     only calls getrlimit and setrlimit, safe after fork in a threaded server.
-    RLIMIT_NPROC counts the processes of the real user, so it is a coarse
-    guard; a cgroup would account a plugin's processes exactly.
+    RLIMIT_NPROC counts every task of the real user, system-wide: the value
+    is the count taken in the parent just before the launch plus the room
+    (``with_room``), so the worker may add that many tasks, less what the
+    user's other tasks born meanwhile take. A limit never counted (0) is
+    refused here, in the parent, before anything is launched.
     """
+    if limits.max_processes < 1:
+        raise PluginIsolationError("the plugin's processes were never counted: nothing launched")
     pairs = [(rid, int(getattr(limits, name))) for name, rid, _variable in _RLIMITS]
 
     def _apply() -> None:

@@ -52,14 +52,25 @@ audit_db_path: sandbox_audit.db
 #                     preexec hook) or "cgroup" (a transient systemd --user
 #                     scope when systemd-run is available, rlimit otherwise)
 #   limit_memory_bytes  RLIMIT_AS, per process.  Range 64 MiB .. 16 GiB
-#   limit_nproc         RLIMIT_NPROC, per real uid.  Range 16 .. 8192
+#   nproc_room          the tasks a command may add above the user's tasks
+#                       counted at its launch.  Range 16 .. 8192.  The
+#                       rlimit backend installs RLIMIT_NPROC (which counts
+#                       every task of the real user, system-wide) at that
+#                       count plus the room; the room is not reserved: a
+#                       task of the user born after the launch eats it, and
+#                       a command then fails in the middle of its work
+#                       (EAGAIN). A count that cannot be had refuses the
+#                       command by name. The cgroup backend's TasksMax, which
+#                       counts the scope's own tasks alone, is the room.
+#                       The old key limit_nproc, an absolute cap, is no
+#                       longer read.
 #   limit_fsize_bytes   RLIMIT_FSIZE, per file.  Range 1 MiB .. 16 GiB
 #   limit_cpu_seconds   RLIMIT_CPU, CPU-seconds.  Range 5 .. 86400
 #   tmpfs_size_bytes    --size cap on the /tmp tmpfs.  Range 1 MiB .. 8 GiB
 limits_enabled: true
 resource_backend: rlimit
 limit_memory_bytes: 2147483648
-limit_nproc: 4096
+nproc_room: 2048
 limit_fsize_bytes: 1073741824
 limit_cpu_seconds: 300
 tmpfs_size_bytes: 268435456

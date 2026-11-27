@@ -107,7 +107,7 @@
 			<span class="strip-item">
 				<Icon name="cpu" size={14} />
 				caps: mem {formatBytes(status?.limit_memory_bytes)},
-				{status?.limit_nproc ?? 'n/a'} procs,
+				room: {status?.nproc_room ?? 'n/a'} tasks,
 				cpu {status?.limit_cpu_seconds ?? 'n/a'} s,
 				disk {formatBytes(status?.disk_soft_limit_bytes)}
 			</span>

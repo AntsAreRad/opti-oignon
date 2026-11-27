@@ -343,7 +343,7 @@ def get_sandbox_status() -> dict:
         network_allowed=network_allowed,
         command_timeout_default=cfg.command_timeout,
         limit_memory_bytes=cfg.limit_memory_bytes,
-        limit_nproc=cfg.limit_nproc,
+        nproc_room=cfg.nproc_room,
         limit_cpu_seconds=cfg.limit_cpu_seconds,
         disk_soft_limit_bytes=cfg.disk_soft_limit_bytes,
     )

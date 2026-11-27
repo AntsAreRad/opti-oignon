@@ -260,9 +260,11 @@ _CONFIG_PATH = os.path.join(
 _CAP_MEMORY_BYTES_DEFAULT = 2 * 1024 ** 3      # 2 GiB (RLIMIT_AS, per process)
 _CAP_MEMORY_BYTES_MIN = 64 * 1024 ** 2         # 64 MiB
 _CAP_MEMORY_BYTES_MAX = 16 * 1024 ** 3         # 16 GiB
-_CAP_NPROC_DEFAULT = 4096                       # RLIMIT_NPROC (per real uid)
-_CAP_NPROC_MIN = 16
-_CAP_NPROC_MAX = 8192
+# The tasks a command may add above the real user's tasks counted at its launch (RLIMIT_NPROC counts every task of
+# the real user, system-wide; the cgroup backend's TasksMax counts the scope's own).
+_NPROC_ROOM_DEFAULT = 2048
+_NPROC_ROOM_MIN = 16
+_NPROC_ROOM_MAX = 8192
 _CAP_FSIZE_BYTES_DEFAULT = 1 * 1024 ** 3       # 1 GiB (RLIMIT_FSIZE, per file)
 _CAP_FSIZE_BYTES_MIN = 1 * 1024 ** 2           # 1 MiB
 _CAP_FSIZE_BYTES_MAX = 16 * 1024 ** 3          # 16 GiB
@@ -697,10 +699,14 @@ class SandboxConfig:
     # per-uid NPROC semantics). "cgroup" wraps the launch in a transient
     # systemd --user scope (stronger aggregate accounting) when systemd-run is
     # available, and falls back to rlimit otherwise -- it never disables caps.
+    # nproc_room is the tasks a command may add above the real user's tasks
+    # counted at its launch (RLIMIT_NPROC counts all of them; the room is not
+    # reserved: the user's tasks born meanwhile eat it); the cgroup backend's
+    # TasksMax, which counts the scope's tasks alone, is the room itself.
     limits_enabled: bool = True
     resource_backend: str = "rlimit"
     limit_memory_bytes: int = _CAP_MEMORY_BYTES_DEFAULT
-    limit_nproc: int = _CAP_NPROC_DEFAULT
+    nproc_room: int = _NPROC_ROOM_DEFAULT
     limit_fsize_bytes: int = _CAP_FSIZE_BYTES_DEFAULT
     limit_cpu_seconds: int = _CAP_CPU_SECONDS_DEFAULT
     tmpfs_size_bytes: int = _CAP_TMPFS_BYTES_DEFAULT
@@ -753,8 +759,14 @@ class SandboxConfig:
         self.limit_memory_bytes = _clamp(
             self.limit_memory_bytes, _CAP_MEMORY_BYTES_MIN, _CAP_MEMORY_BYTES_MAX
         )
-        self.limit_nproc = _clamp(
-            self.limit_nproc, _CAP_NPROC_MIN, _CAP_NPROC_MAX
+        if isinstance(self.nproc_room, bool) or not isinstance(self.nproc_room, int):
+            logger.warning(
+                "sandbox.yaml: nproc_room is not an integer (%r): using %d",
+                self.nproc_room, _NPROC_ROOM_DEFAULT,
+            )
+            self.nproc_room = _NPROC_ROOM_DEFAULT
+        self.nproc_room = _clamp(
+            self.nproc_room, _NPROC_ROOM_MIN, _NPROC_ROOM_MAX
         )
         self.limit_fsize_bytes = _clamp(
             self.limit_fsize_bytes, _CAP_FSIZE_BYTES_MIN, _CAP_FSIZE_BYTES_MAX
@@ -842,7 +854,7 @@ def _load_config() -> SandboxConfig:
                 limit_memory_bytes=raw.get(
                     "limit_memory_bytes", _CAP_MEMORY_BYTES_DEFAULT
                 ),
-                limit_nproc=raw.get("limit_nproc", _CAP_NPROC_DEFAULT),
+                nproc_room=raw.get("nproc_room", _NPROC_ROOM_DEFAULT),
                 limit_fsize_bytes=raw.get(
                     "limit_fsize_bytes", _CAP_FSIZE_BYTES_DEFAULT
                 ),
@@ -882,6 +894,11 @@ def _load_config() -> SandboxConfig:
                     "provision_timeout_seconds", _PROVISION_TIMEOUT_DEFAULT
                 ),
             )
+            if "limit_nproc" in raw:
+                logger.warning(
+                    "sandbox.yaml: limit_nproc (%r) is no longer read and is NOT applied: a command's processes "
+                    "are a room above the user's tasks, nproc_room (%d)", raw["limit_nproc"], cfg.nproc_room,
+                )
     except Exception as exc:
         logger.warning("Failed to load sandbox config: %s", exc)
 
@@ -2325,31 +2342,100 @@ def _build_bwrap_command(
 # Resource caps
 # ---------------------------------------------------------------------------
 
+class TaskCountError(RuntimeError):
+    """The real user's tasks cannot be counted, or the hard limit leaves no room above them: nothing is launched."""
+
+
+def _user_tasks(proc: str = "/proc") -> int:
+    """The tasks of this process's real user, system-wide, as RLIMIT_NPROC counts them: the threads of every
+    process whose real uid is ours (``Threads`` of ``<proc>/<pid>/status``; a process gone meanwhile skipped).
+    Refused by name (``TaskCountError``) when ``proc`` cannot be listed, when this process's own status cannot be
+    read, or when this process runs in a pid namespace (``NSpid`` of more than one field): ``proc`` would not show
+    the user's tasks elsewhere, and the count would be too low. Read again at each launch, never kept. The plugins'
+    launcher has the same reader (``plugin_isolation._user_tasks``): this module imports nothing more at a launch."""
+    uid = os.getuid()
+    try:
+        with open(os.path.join(proc, "self", "status"), encoding="utf-8", errors="replace") as fh:
+            own = fh.read()
+        names = os.listdir(proc)
+    except OSError as exc:
+        raise TaskCountError(f"cannot count the user's processes: {proc} cannot be read ({exc})") from exc
+    for line in own.splitlines():
+        if line.startswith("NSpid:") and len(line.split()) > 2:
+            raise TaskCountError("cannot count the user's processes: this process runs in a pid namespace, whose "
+                                 f"{proc} does not show the user's tasks elsewhere")
+    total = 0
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, "status"), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue        # gone meanwhile, or another user's that this one may not read
+        real, threads = None, 0
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                fields = line.split()
+                real = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
+            elif line.startswith("Threads:"):
+                fields = line.split()
+                threads = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0
+        if real == uid:
+            total += threads
+    return total
+
+
+def _hard_nproc():
+    """The hard RLIMIT_NPROC in place, None when there is none."""
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    return None if hard == resource.RLIM_INFINITY else hard
+
+
+def nproc_cap(room: int) -> int:
+    """RLIMIT_NPROC for a launch now: the real user's tasks counted (``_user_tasks``) plus ``room``, never above the
+    hard limit in place; refused by name (``TaskCountError``) when the tasks cannot be counted or the hard limit
+    leaves less than the least room (16) above them."""
+    count = _user_tasks()
+    hard = _hard_nproc()
+    if hard is not None and hard - count < _NPROC_ROOM_MIN:
+        raise TaskCountError(f"the hard limit of the user's processes in place ({hard}) leaves less than "
+                             f"{_NPROC_ROOM_MIN} above the {count} tasks the user runs")
+    return count + room if hard is None else min(count + room, hard)
+
+
 def _make_rlimit_preexec(config: SandboxConfig):
     """Build a preexec hook that installs RLIMIT_* on the bwrap process tree.
 
     The returned callable runs in the forked child between fork and exec, so
     the limits are inherited by bwrap and the bash it spawns. It only calls
-    resource.setrlimit (no allocation, no logging, no locks), which keeps it
-    safe to run after fork in a threaded server.
+    resource.getrlimit and resource.setrlimit (no allocation, no logging, no
+    locks), which keeps it safe to run after fork in a threaded server; each
+    limit is bounded by the hard limit already in place, as the plugins' hook
+    does.
 
     Honest limits of this mechanism: RLIMIT_AS bounds address space PER
     PROCESS, not the aggregate of the tree (a fork bomb is bounded by
-    RLIMIT_NPROC instead). RLIMIT_NPROC counts processes of the real uid
-    system-wide, so it is a coarse guard on a single-user host. The cgroup
-    backend is the stronger aggregate accounting where a systemd --user
-    session exists.
+    RLIMIT_NPROC instead). RLIMIT_NPROC counts every task of the real uid
+    system-wide, so its value is the user's tasks counted here, in the
+    parent, just before the launch, plus nproc_room (``nproc_cap``: refused by
+    name, ``TaskCountError``, when they cannot be counted). The room is not
+    reserved: the user's tasks born after the launch eat it, and a fork past
+    it fails with EAGAIN. The cgroup backend is the stronger aggregate
+    accounting where a systemd --user session exists.
     """
-    mem = int(config.limit_memory_bytes)
-    nproc = int(config.limit_nproc)
-    fsize = int(config.limit_fsize_bytes)
-    cpu = int(config.limit_cpu_seconds)
+    pairs = (
+        (resource.RLIMIT_AS, int(config.limit_memory_bytes)),
+        (resource.RLIMIT_NPROC, nproc_cap(int(config.nproc_room))),
+        (resource.RLIMIT_FSIZE, int(config.limit_fsize_bytes)),
+        (resource.RLIMIT_CPU, int(config.limit_cpu_seconds)),
+    )
 
     def _apply() -> None:
-        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-        resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+        for rid, value in pairs:
+            hard = resource.getrlimit(rid)[1]
+            target = value if hard == resource.RLIM_INFINITY else min(value, hard)
+            resource.setrlimit(rid, (target, target))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     return _apply
@@ -2369,13 +2455,15 @@ def _systemd_run_prefix(config: SandboxConfig) -> list[str]:
     """Build the transient systemd --user scope prefix for the cgroup backend.
 
     Bounds memory and PID count via cgroup accounting (MemoryMax, TasksMax).
-    CPU in this path is bounded by the wall-clock timeout; RLIMIT_CPU is the
-    rlimit backend's CPU bound.
+    TasksMax counts the scope's own tasks alone: it is nproc_room itself, a
+    budget the scope keeps whatever the user's other tasks do. CPU in this
+    path is bounded by the wall-clock timeout; RLIMIT_CPU is the rlimit
+    backend's CPU bound.
     """
     return [
         "systemd-run", "--user", "--scope", "--quiet",
         "-p", f"MemoryMax={int(config.limit_memory_bytes)}",
-        "-p", f"TasksMax={int(config.limit_nproc)}",
+        "-p", f"TasksMax={int(config.nproc_room)}",
         "--",
     ]
 
@@ -5053,7 +5141,17 @@ class SandboxManager:
                 ):
                     argv = _systemd_run_prefix(config) + argv
                 else:
-                    preexec = _make_rlimit_preexec(config)
+                    try:
+                        preexec = _make_rlimit_preexec(config)
+                    except TaskCountError as exc:
+                        logger.warning("SECURITY: sandbox command refused: %s", exc)
+                        return CommandResult(
+                            stderr=f"Command refused: {exc}",
+                            blocked=True,
+                            block_reason=str(exc),
+                            return_code=-1,
+                            isolation_backend="bwrap",
+                        )
 
             pass_fds = (seccomp_fd,) if seccomp_fd is not None else ()
             proc = self._spawn_tracked(

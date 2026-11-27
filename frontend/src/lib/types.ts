@@ -1441,11 +1441,13 @@ export interface SandboxStatusResponse {
 	max_sessions: number;
 	/** Live egress-gate answer (true only in Daily; the
 	 * SyncPanel bulbe_disabled precedent, fail-secure false) plus the
-	 * configured caps, read-only, for the settings strip. */
+	 * configured caps, read-only, for the settings strip; nproc_room is the
+	 * tasks a command may add above the user's tasks at its launch, a room
+	 * and not an absolute cap. */
 	network_allowed?: boolean;
 	command_timeout_default?: number | null;
 	limit_memory_bytes?: number | null;
-	limit_nproc?: number | null;
+	nproc_room?: number | null;
 	limit_cpu_seconds?: number | null;
 	disk_soft_limit_bytes?: number | null;
 }
