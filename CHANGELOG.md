@@ -11,6 +11,46 @@ package costs.
 
 ### Added
 
+- A long pasted or attached text document is reduced to excerpts
+  instead of refusing the turn (block 279b, `opti_oignon/memory/peels.py`
+  and `librarian.py`; contracts PX1-PX25). A text document over its share
+  of the window, at the rung the turn takes without it, no longer raises
+  the rung nor refuses the turn: it takes its share and the shares of the
+  tail's kinds the turn does not bring (rag, web, tool), which the memory
+  then does not borrow -- about 2 000 tokens at the 16 384 rung; in a
+  project turn that brings its retrieval, 0.4 of the tail, about 1 228
+  tokens, less than the 1 536 of the document's share at 32 768: a
+  document of 1 229 to 1 536 tokens that climbed whole to 32 768 is now
+  cut at 16 384. A document is laid whole when that room holds it, else
+  its parts of 400 to 500 characters -- cut where a sentence ends in
+  prose, between whole lines in code and logs -- that the words the user
+  typed find best (the in-memory BM25 of the onion's anchors, the words
+  typed alone, never a rewrite), in the document's order, `[...]` between
+  two that are not neighbours, under a line: `Excerpts of the pasted
+  document: N of M parts shown; the rest is kept word for word in this
+  conversation.` (an attached document is named). With no word typed, or
+  none in common, its first parts and its last. Several documents fill
+  the room smallest first: each whole up to an equal share, the rest to
+  the larger ones. A tool turn's documents take what its room for the
+  transcript leaves, refused only when even their lines do not fit. The
+  turns after it lay the turn as it was shown -- one the process did not
+  see planned (a restart, an older conversation) is reduced again by the
+  same rule at the conversation's rung -- and its words stay whole in the
+  conversation and the Cellar. The turn says it in a status line the
+  loader shows, `N of M parts of the pasted document shown`, during the
+  answer only. Not measured: the parts' form and their choice by the
+  words typed; a French question on an English paste finds little but
+  identifiers (the stemmer is English) and falls back often. Images over
+  every rung, and words typed over their cap, are still refused; a
+  document that holds its share is laid as before.
+- [SECURITY] The memory's facts are encoded only by an engine on this
+  machine (block 279b, `opti_oignon/memory/vector_store.py`): the turn's
+  question and a fact written are never sent to an embedding backend
+  that forwards its requests, or one that cannot say where it runs; then
+  no vector, said, and the facts are recalled by their keywords and
+  category. The turn's facts question is given 5 s to be encoded
+  (`facts_query_deadline_s` in `opti_oignon/config/memory.yaml`); past
+  them, the same, said, and no other encoding starts while it runs.
 - The deep search (block 278, `opti_oignon/mycelium/deep.py`, the
   `deep` section of `opti_oignon/config/mycelium.yaml`; contracts
   DP1-DP31). The answer model chooses, among the value head's first 30

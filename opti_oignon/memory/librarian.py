@@ -799,6 +799,10 @@ class OnionState:
         # declares it: beside the turn, never in what the turn is, so a
         # lineage first read now takes no turn back.
         self.lineage = {}
+        # A user turn shown otherwise than its words -- its text documents reduced to excerpts (279b) -- by the
+        # digest of its words: the pieces it was laid as, until the mirror takes the turn into the Flesh with them.
+        # In memory: a state read again keeps them (``_current``).
+        self.shown = {}
         # The record of the last window a journal laid for the conversation,
         # what the next one is compared with: in memory, never persisted.
         self.journal = None
@@ -908,6 +912,9 @@ class OnionState:
                     logger.warning("turn %s mirrored as legacy: %s", turn["turn_id"], defect)
                 if lineage is not None:
                     self.lineage[turn["turn_id"]] = lineage
+                shown = self.shown.pop(_shown_key(text), None) if role == "user" else None
+                if shown is not None:
+                    turn["shown"] = shown
                 self.flesh.append(turn)
                 added.append(turn["turn_id"])
             self._known = (ids[:start] + tuple(added), known[:start] + [entry[-1] for entry in incoming[start:]])
@@ -915,6 +922,14 @@ class OnionState:
         _counted("mirror", "taken_back", taken)
         _counted("mirror", "superseded", superseded)
         return len(added) + taken
+
+    def note_shown(self, text, pieces):
+        """A user turn of ``text`` laid as ``pieces`` -- its documents reduced to excerpts (279b): kept until the
+        mirror takes the turn into the Flesh, which lays it so from then on, its words kept whole beside them. Held
+        under ``lock``; the eight last at most."""
+        self.shown[_shown_key(text)] = [[str(kind), str(piece)] for kind, piece in pieces]
+        while len(self.shown) > 8:
+            self.shown.pop(next(iter(self.shown)))
 
     def _standing(self):
         """The receipts not superseded, then the ids and digests of every turn mirrored now, and how many lie under receipts.
@@ -1073,6 +1088,7 @@ def _current(conversation_id, state, config):
             _watermark.pop(conversation_id, None)
         else:
             loaded.journal, loaded.folded, loaded.unanswered = state.journal, set(state.folded), set(state.unanswered)
+            loaded.shown = dict(state.shown)
             loaded.lock, loaded.slot = state.lock, state.slot
             _states[conversation_id] = loaded
             _watermark[conversation_id] = len(loaded.flesh.turns())
@@ -2492,6 +2508,10 @@ class Plan:
 
     rung: int = 0
     refusal: object = None
+    # Each text document the plan reduced to excerpts (279b): ``(kind, name, shown, total, fell)`` -- pasted or
+    # attached, its name ("" when it has none), its parts shown, all its parts, and whether no word typed chose them
+    # (its first and last parts shown).
+    excerpts: tuple = ()
     _held: object = field(default=None, repr=False, compare=False)
 
 
@@ -2597,6 +2617,10 @@ class _Held:
     tools: int = 0
     tool_room: int = 0
     result_cap: int = 0
+    # What holds the turn's documents in place of their share (279b: theirs and the shares they borrow), or None,
+    # and the kinds whose shares they borrow: the memory's as if the turn brought them.
+    document_share: object = None
+    borrowed: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
@@ -2633,6 +2657,12 @@ def _turn_pieces(turn):
     text = str(turn.get("text", "") or "")
     if str(turn.get("role", "") or "") != "user":
         return (("bare", text),)
+    shown = turn.get("shown")
+    if isinstance(shown, list) and shown and all(
+            isinstance(piece, list) and len(piece) == 2 and piece[0] in ("bare", "file") and isinstance(piece[1], str)
+            for piece in shown):
+        # A turn whose documents were reduced (279b) is laid as it was shown: its excerpts, never its whole paste.
+        return tuple((kind, piece) for kind, piece in shown)
     origin, segments = turn.get("origin", "legacy"), turn.get("declared", turn.get("segments", []))
     if _origin_defect("user", origin, segments, len(text)) is not None:
         origin, segments = "legacy", []
@@ -2647,6 +2677,186 @@ def _turn_pieces(turn):
     if at < len(text):
         pieces.append(("bare", text[at:]))
     return tuple(pieces)
+
+
+def _shown_key(text):
+    """The key a user turn's shown form is kept under: the digest of its words as the store keeps them."""
+    from .probes import storable
+
+    return _digest_text("user", storable(text))
+
+
+def _typed_words(turn):
+    """The words the user typed in a turn, the query its documents' excerpts are chosen by (279b): the parts its
+    segments label ``typed`` -- all of a typed turn that bounds none -- and never a rewrite, a paste or a file."""
+    from .probes import _origin_defect
+
+    text = str(turn.get("text", "") or "")
+    origin, segments = turn.get("origin", "legacy"), turn.get("declared", turn.get("segments", []))
+    if _origin_defect("user", origin, segments, len(text)) is not None:
+        return ""
+    if not segments:
+        return text if origin == "typed" else ""
+    return " ".join(text[start:stop] for start, stop, label in sorted(segments, key=lambda segment: segment[0])
+                    if label == "typed")
+
+
+# The line the executor writes before a document it attaches: ``Document provided:`` and its name when it has one.
+_ATTACHED = "Document provided:"
+
+
+def _document_named(before):
+    """``(kind, name)`` of a document by the line just before it in the turn: the executor's ``Document provided:``
+    and its name, ``attached`` (the name "" when it has none); anything else, ``pasted``."""
+    if before.endswith("\n"):
+        line = before[:-1].rpartition("\n")[2]
+        if line == _ATTACHED:
+            return "attached", ""
+        if line.startswith(_ATTACHED + " ") and line[len(_ATTACHED) + 1:]:
+            return "attached", line[len(_ATTACHED) + 1:]
+    return "pasted", ""
+
+
+def _called(kind, name):
+    """What the excerpts' line calls a document."""
+    if kind == "pasted":
+        return "the pasted document"
+    return f"the document {name}" if name else "the attached document"
+
+
+def _rooms(sizes, room):
+    """Each document's room within ``room``, filled smallest first: a document stays whole up to an equal share of
+    what is left, and the rest goes to the larger ones, each its equal share of it. ``sizes``: its count by place."""
+    rooms, left = {}, room
+    places = sorted(sizes, key=lambda place: (sizes[place], place))
+    for done, place in enumerate(places):
+        share = left // (len(places) - done)
+        rooms[place] = min(sizes[place], share)
+        left -= rooms[place]
+    return rooms
+
+
+def _reduced_documents(pieces, room, counted, wrap, query):
+    """``(pieces, documents, excerpts)``: a turn's pieces with its text documents reduced to excerpts so that all
+    hold ``room`` tokens together -- each whole up to an equal share of what is left, the rest to the larger ones
+    (``_rooms``); their count as the turn's documents are counted (each in its file envelope); and for each
+    document reduced, ``(kind, name, shown, total, fell)``. A document reduced opens with its line
+    (``peels.excerpt_line``), then its parts the words typed (``query``) find best, in its order
+    (``peels.choose_excerpts``). Documents that hold the room whole are kept as they are, their pieces untouched."""
+    from .composer import _part, _rendered
+    from .peels import anchor_ranker, choose_excerpts, excerpt_body, excerpt_line
+
+    def cost(text):
+        rendered = _rendered([("file", text)], wrap)
+        return _part("tail", rendered[0][1], "tail", counted)[2] if rendered else 0
+
+    merged = []
+    for kind, text in pieces:
+        if not str(text):
+            continue
+        if merged and merged[-1][0] == kind:
+            merged[-1] = (kind, merged[-1][1] + str(text))
+        else:
+            merged.append((kind, str(text)))
+    files = [place for place, (kind, _text) in enumerate(merged) if kind == "file"]
+    sizes = {place: cost(merged[place][1]) for place in files}
+    whole = sum(sizes.values())
+    if whole <= room:
+        return tuple(pieces), whole, ()
+    rank, excerpts, documents, rooms = anchor_ranker(), [], 0, _rooms(sizes, room)
+    for place in files:
+        text, share = merged[place][1], rooms[place]
+        if sizes[place] <= share:
+            documents += sizes[place]
+            continue
+        kind, name = _document_named(merged[place - 1][1] if place and merged[place - 1][0] == "bare" else "")
+        what = _called(kind, name)
+
+        def fits(chosen, parts, text=text, share=share, what=what):
+            return cost(excerpt_line(what, len(chosen), len(parts)) + "\n" + excerpt_body(text, parts, chosen)) <= share
+
+        chosen, parts, fell = choose_excerpts(text, query, fits, rank)
+        shown = excerpt_line(what, len(chosen), len(parts)) + "\n" + excerpt_body(text, parts, chosen)
+        merged[place] = ("file", shown)
+        excerpts.append((kind, name, len(chosen), len(parts), fell))
+        documents += cost(shown)
+    return tuple(merged), documents, tuple(excerpts)
+
+
+def _shown_again(state, before, sticky, shares, counted, wrap):
+    """The user turns the mirror took into the Flesh without the form they were shown in -- a process that restarted
+    between their plan and their mirror, or a conversation older than 279b -- whose text documents pass what the
+    conversation's own rung lends them: reduced by the same rule, at that rung, the room of a turn that brings no
+    retrieval, no web and no tool, by their own words typed. Held under the state's lock."""
+    from .composer import TAIL_KINDS
+
+    room = int((shares.get("document", 0) + sum(shares.get(kind, 0) for kind in TAIL_KINDS[1:])) * sticky.tail)
+    for turn in state.flesh.turns():
+        if str(turn.get("turn_id", "")) in before or turn.get("role") != "user" or "shown" in turn:
+            continue
+        pieces = _turn_pieces(turn)
+        if not any(kind == "file" for kind, _text in pieces):
+            continue
+        reduced, _documents, excerpts = _reduced_documents(pieces, room, counted, wrap, _typed_words(turn))
+        if excerpts:
+            state.flesh.show(turn.get("turn_id"), [[kind, piece] for kind, piece in reduced])
+
+
+def _documents_rung(asked, system, pinned, charge, shares, counted, held):
+    """``((rung, refusal), turn, documents, document share, kinds borrowed, excerpts)`` for a turn and its
+    documents (279b).
+
+    A turn whose documents hold their share at the rung it would take
+    without them, or that brings none, is planned as before, to the bit. A
+    text document over that share climbs no rung: the turn stays at that
+    rung, and its documents take their share and the shares of the tail's
+    kinds the turn does not bring (rag, web, tool), as the memory borrows
+    them -- whole when they hold that room, else reduced to excerpts that do
+    (``_reduced_documents``) -- and the turn is checked again at that rung,
+    its images, its tools and a tool turn's room included -- a tool turn's
+    documents are reduced to what that room leaves too, refused only when
+    even their lines do not fit. A layer other than the documents that no
+    rung holds is refused as before: images over every rung are still
+    refused ``document``. The kinds whose shares the documents borrow are
+    the memory's as if the turn brought them: it borrows none of them
+    again. Not measured.
+    """
+    from .composer import _CORE_HEADER, TAIL_KINDS, _defang, _part, at_rung, prompt_cap
+
+    def rung_of(documents, **at):
+        return _rung(asked.budgets, asked.model_window, system, pinned, asked.words, documents, charge, shares,
+                     counted, _CORE_HEADER, _defang, tools=asked.tools, held=held, **at)
+
+    whole = rung_of(asked.documents)
+    kept = (whole, asked.turn, asked.documents, None, frozenset(), ())
+    if not asked.documents:
+        return kept
+    bare = rung_of(0)
+    rung, refusal = bare
+    if refusal is not None:
+        # Another layer no rung holds: refused as before -- by that layer, where the documents over every rung
+        # would have been named first.
+        named = whole[1] is not None and whole[1].motive == "document" and whole[1].figures[:1] == (asked.documents,)
+        return (bare if named else whole, asked.turn, asked.documents, None, frozenset(), ())
+    budget = asked.budgets.at(rung)
+    own = shares.get("document", 0)
+    if asked.documents <= int(own * budget.tail):
+        return kept
+    borrowed = frozenset(kind for kind in TAIL_KINDS[1:] if kind not in asked.brought)
+    share = own + sum(shares.get(kind, 0) for kind in borrowed)
+    room = int(share * budget.tail)
+    if held is not None:
+        # A tool turn: what never gives must fit what the rung leaves past the room its transcript holds back.
+        tool_room, margin, floor, overhead = held
+        root, text = pinned
+        core = _part("core", f"{_CORE_HEADER.format(root=str(root)[:16])}\n{_defang(text)}", "core", counted)[2] \
+            if str(text) else 0
+        cap = prompt_cap(budget, rung - at_rung(tool_room, rung, asked.budgets.home), margin, floor)
+        room = min(room, cap - (system + core + asked.words + charge + asked.tools + overhead))
+    pieces, label = asked.turn
+    reduced, documents, excerpts = _reduced_documents(pieces, max(room, 0), counted, asked.wrap, asked.typed)
+    return (rung_of(documents, only=rung, document_share=share), (reduced, label), documents, share, borrowed,
+            excerpts)
 
 
 def _digest_text(*parts):
@@ -2836,7 +3046,7 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
         withdrawn=frozenset(withdrawn or ()), recalled=tuple(recalled or ()), model_window=model_window,
         counted=counted, wrap=wrap, budgets=budgets, journal=journal, ladder=ladder, unheld=unheld,
         tooled=bool(schemas), tools=max((_part("tools", text, "tools", counted)[2] for text in schemas), default=0),
-        gate=gate, brought=frozenset(source[0] for source in sources),
+        gate=gate, brought=frozenset(source[0] for source in sources), typed=_typed_words(current),
     )
     cost = _turn_cost(counted, wrap, journal.message_overhead)
     sticky = _sticky(budgets, model_window)
@@ -2845,10 +3055,15 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
         read = _read(None, asked)
     else:
         with state.lock:
+            before = {str(turn.get("turn_id", "")) for turn in state.flesh.turns()}
             mirrored = state.mirror(messages) if messages else 0
+            if mirrored and sticky is not None:
+                _shown_again(state, before, sticky, journal.shares(), counted, wrap)
             if sticky is not None and not unheld:
                 caught = _catch_up_if_free(state, sticky, cost, journal, gate, ladder)
             read = _read(state, asked)
+            if not isinstance(read, Refusal) and read["excerpts"]:
+                state.note_shown(current["text"], read["turn"][0])
         if mirrored or any(caught):
             try:
                 _save_state(conversation_id, state, config)
@@ -2857,18 +3072,19 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
                 return Plan(refusal=Refusal("store"))
     if isinstance(read, Refusal):
         return Plan(refusal=read)
-    return Plan(rung=read["rung"], _held=_Held(
+    return Plan(rung=read["rung"], excerpts=read["excerpts"], _held=_Held(
         conversation=conversation_id, prev=read["prev"], model=model, rung=read["rung"], count=counted, wrap=wrap,
         budget=read["budget"], overhead=journal.message_overhead, margin=journal.margin, floor=journal.answer_floor,
         shares=journal.shares(), images=images, image_tokens=journal.image_tokens,
         system=asked.system, pinned=read["pinned"], region=read["region"], digest=read["digest"],
         laid_turns=read["laid_turns"],
-        tail=tuple(read["memory"]) + tuple(sources), trimmed=read["trimmed"], copies=read["copies"], turn=asked.turn,
+        tail=tuple(read["memory"]) + tuple(sources), trimmed=read["trimmed"], copies=read["copies"], turn=read["turn"],
         causes=read["causes"],
         raw=read["raw"], budgets=budgets, digests=read["digests"], gate=gate, ladder=ladder, cost=cost,
         sticky=sticky, mark=journal.burst_mark, catch_up=(journal.catch_up_reach, journal.catch_up_steps),
         lineage=read["lineage"], withdrawn=asked.withdrawn, tooled=asked.tooled, tools=asked.tools,
-        tool_room=journal.tool_room if asked.tooled else 0, result_cap=journal.tool_result_cap if asked.tooled else 0))
+        tool_room=journal.tool_room if asked.tooled else 0, result_cap=journal.tool_result_cap if asked.tooled else 0,
+        document_share=read["document_share"], borrowed=read["borrowed"]))
 
 
 @dataclass(frozen=True)
@@ -2895,13 +3111,15 @@ class _Asked:
     tools: int = 0
     gate: object = None
     brought: frozenset = frozenset()
+    # The words the user typed (``_typed_words``): what a document's excerpts are chosen by.
+    typed: str = ""
 
 
 def _read(state, asked):
     """What the composition needs of the conversation's state, read under its lock, or the refusal of the plan."""
     import copy
 
-    from .composer import _CORE_HEADER, _defang, _part, fit_kind, idle_room, memory_room
+    from .composer import _part, fit_kind, idle_room, memory_room
     from .peels import (
         PeelTree,
         anchor_ranker,
@@ -2943,12 +3161,14 @@ def _read(state, asked):
     # the whole Flesh cap cannot hold them.
     charge = asked.images * asked.journal.image_tokens
     journal = asked.journal
-    rung, refusal = _rung(asked.budgets, asked.model_window, system, pinned, asked.words, asked.documents, charge,
-                          shares, counted, _CORE_HEADER, _defang, tools=asked.tools,
-                          held=(journal.tool_room, journal.margin, journal.answer_floor,
-                                journal.message_overhead * (len(asked.system) + 2)) if asked.tooled else None)
+    (rung, refusal), turn, documents, document_share, borrowed, excerpts = _documents_rung(
+        asked, system, pinned, charge, shares, counted,
+        (journal.tool_room, journal.margin, journal.answer_floor,
+         journal.message_overhead * (len(asked.system) + 2)) if asked.tooled else None)
     if refusal is not None:
         return refusal
+    # The turn as it is laid: its documents reduced to excerpts when they were (279b).
+    asked = replace(asked, turn=turn, documents=documents, brought=asked.brought | borrowed)
     budget = asked.budgets.at(rung)
     # A Flesh over its cap at the rung, or over what the turn's images leave of it, is laid over a shadow when the
     # window is composed: the turns as stored are kept for it.
@@ -3038,6 +3258,7 @@ def _read(state, asked):
             trimmed = sum(1 for index, item in enumerate(memory) if index not in kept and item[1] not in originals)
             memory = [memory[index] for index in kept]
     return {"rung": rung, "budget": budget, "prev": state.journal if state is not None else None, "pinned": pinned,
+            "turn": asked.turn, "document_share": document_share, "borrowed": borrowed, "excerpts": excerpts,
             "region": region, "digest": digest, "laid_turns": laid_turns, "memory": memory, "trimmed": trimmed,
             "copies": copies,
             "causes": tuple(sorted(causes.items())), "raw": raw, "digests": digests,
@@ -3045,7 +3266,7 @@ def _read(state, asked):
 
 
 def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents, image_charge, shares, counted, header,
-          defang, tools=0, held=None):
+          defang, tools=0, held=None, only=None, document_share=None):
     """The rung a turn is planned at, or the refusal of the first layer no rung within the model's window holds.
 
     The sticky rung is the largest within ``home_rung`` and the model's
@@ -3059,7 +3280,10 @@ def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents,
     and its schemas) passes what the rung's context leaves once that room,
     held to the rung in proportion, and the answer's floor are kept. Images
     no rung within the model's window makes room for are refused
-    ``document``; schemas, or a room for the transcript, ``tools``.
+    ``document``; schemas, or a room for the transcript, ``tools``. With
+    ``only``, that rung alone is tried; ``document_share`` holds the
+    documents in place of their share (279b: theirs and the shares they
+    borrow).
     """
     from .composer import _part, at_rung, over_cap, prompt_cap
 
@@ -3068,6 +3292,9 @@ def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents,
     if not sticky:
         return 0, Refusal("model", (model_window,) if type(model_window) is int else ())
     ceiling = [rung for rung in budgets.rungs if not model_window or rung <= model_window]
+    if only is not None:
+        ceiling = [only]
+    share = shares.get("document", 0) if document_share is None else document_share
     root, text = pinned
     core_tokens = _part("core", f"{header.format(root=str(root)[:16])}\n{defang(text)}", "core", counted)[2] \
         if str(text) else 0
@@ -3077,7 +3304,7 @@ def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents,
             continue
         last = over_cap(budgets.at(rung), (("system", system_tokens), ("core", core_tokens), ("turn", words_tokens),
                                            ("document", documents), ("images", image_charge), ("tools", tools)),
-                        shares.get("document", 0), image_charge)
+                        share, image_charge)
         if last is None and held is not None:
             # A tool turn's window is composed holding back the room its transcript takes: what never gives must
             # fit what the rung leaves past it, or the window would be refused its count once admitted.
@@ -3517,7 +3744,8 @@ def _laid(held, cap, budget, digest, rung, sent):
                                    tail=sources, turn=held.turn, budget=budget, count=held.count,
                                    overhead=held.overhead, wrap=held.wrap, shares=held.shares, prompt_cap=cap,
                                    tail_room=room, images=held.images, image_tokens=held.image_tokens,
-                                   fold=fold, tools=held.tools, lend=lending[0] if lend is None else lend), None
+                                   fold=fold, tools=held.tools, lend=lending[0] if lend is None else lend,
+                                   document_share=held.document_share, borrowed=held.borrowed), None
         except BudgetError as exc:
             if exc.motive == "flesh" and len(exc.figures) == 2 and turns and exc.figures[0] > exc.figures[1]:
                 # The Flesh as laid can pass the sum of its turns -- a header neutralized across a joint: it gives
@@ -3571,7 +3799,8 @@ def _laid(held, cap, budget, digest, rung, sent):
     # The memory's borrowed room gives way next: the most of it the window holds with the Flesh as planned, found
     # by halving once the window holds it with none, within what its items take (``memory_wants``: from there on it
     # lays all of them) -- the most where a count only grows as text is added.
-    own, whole = memory_room(budget, held.shares, {item[0] for item in held.tail if item[0] in TAIL_KINDS[1:]},
+    own, whole = memory_room(budget, held.shares,
+                             {item[0] for item in held.tail if item[0] in TAIL_KINDS[1:]} | held.borrowed,
                              held.region, held.count,
                              idle_room(budget, held.system, held.pinned, held.turn, held.count, held.wrap))
     wants = min(whole - own, memory_wants(sources, own, held.wrap, held.count, fold)) if whole > own else 0

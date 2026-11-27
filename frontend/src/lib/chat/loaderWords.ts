@@ -37,6 +37,12 @@ export const WORDS: Record<string, string> = {
 		'Project context: the search ran past {s} s, names and full text answered, {files} left to the knowledge base',
 	project_left_out: 'Project context left out: no room in the window',
 	project_withheld: 'Project context withheld: nothing could wrap it as data, no project passage',
+	excerpts_pasted: '{shown} of {total} parts of the pasted document shown',
+	excerpts_attached: '{shown} of {total} parts of the attached document shown',
+	excerpts_named: '{shown} of {total} parts of {name} shown',
+	excerpts_pasted_fell: '{shown} of {total} parts of the pasted document shown, its first and last',
+	excerpts_attached_fell: '{shown} of {total} parts of the attached document shown, its first and last',
+	excerpts_named_fell: '{shown} of {total} parts of {name} shown, its first and last',
 	count_file: '1 file',
 	count_files: '{n} files',
 	count_passage: '1 passage',
@@ -240,6 +246,13 @@ export function projectFactsLines(facts: unknown): Line[] {
 	return lines;
 }
 
+/** A document's parts shown, of all its parts, and an attached one's name: its file's, no word of the table. */
+function counts(m: RegExpMatchArray): Values {
+	const values: Values = { shown: Number(m[1]), total: Number(m[2]) };
+	if (m[3] !== undefined) values.name = m[3];
+	return values;
+}
+
 /**
  * The server's statuses the table says, by their fixed openings. The runner's
  * own step line is not among them: the terminal reads it, the loader does not.
@@ -277,6 +290,16 @@ const STATUSES: readonly [RegExp, string, ((match: RegExpMatchArray) => Values)?
 		'project_left_out',
 	],
 	[/^\[!\] Project context withheld: the untrusted-data wrapper is unavailable$/, 'project_withheld'],
+	[/^\[!\] Excerpts: (\d+) of (\d+) parts shown, pasted$/, 'excerpts_pasted', (m) => counts(m)],
+	[/^\[!\] Excerpts: (\d+) of (\d+) parts shown, attached$/, 'excerpts_attached', (m) => counts(m)],
+	[/^\[!\] Excerpts: (\d+) of (\d+) parts shown, attached: (.+)$/, 'excerpts_named', (m) => counts(m)],
+	[/^\[!\] Excerpts: (\d+) of (\d+) parts shown, first and last, pasted$/, 'excerpts_pasted_fell', (m) => counts(m)],
+	[/^\[!\] Excerpts: (\d+) of (\d+) parts shown, first and last, attached$/, 'excerpts_attached_fell', (m) => counts(m)],
+	[
+		/^\[!\] Excerpts: (\d+) of (\d+) parts shown, first and last, attached: (.+)$/,
+		'excerpts_named_fell',
+		(m) => counts(m),
+	],
 	[/^\[>\] (?:Archive retrieval|Optimizer|Multi-turn):/, 'fitting'],
 	[/^\[(?:CACHE|SEMANTIC|CACHE-X)\]/, 'cache'],
 	[/^\[!\] Ollama offline -- request not sent/, 'offline'],

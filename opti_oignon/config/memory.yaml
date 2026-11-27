@@ -5,3 +5,8 @@
 # for good: its row deleted and overwritten, and the paired devices told.
 # A whole number from 1 to 3650; any other value keeps the default below.
 trash_days: 30
+
+# Seconds the turn's facts question is given to be encoded: past them the
+# facts are recalled without their vector signal (keywords and category
+# only), said in the log. A number from 0.1 to 60; any other value keeps 5.
+facts_query_deadline_s: 5

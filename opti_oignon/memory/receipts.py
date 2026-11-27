@@ -297,6 +297,15 @@ class Flesh:
     def turns(self):
         return [dict(t) for t in self._turns]
 
+    def show(self, turn_id, shown):
+        """Lay the turn ``turn_id`` as ``shown`` -- its pieces, its documents reduced to excerpts (279b) -- its words
+        kept whole beside them; whether it is here."""
+        for turn in self._turns:
+            if turn.get("turn_id") == turn_id:
+                turn["shown"] = [list(piece) for piece in shown]
+                return True
+        return False
+
     def tokens(self, estimate):
         return sum(estimate(str(t.get("text", ""))) for t in self._turns)
 

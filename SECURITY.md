@@ -17,6 +17,11 @@ Local-first is a security feature. All LLM inference, RAG indexing,
 embedding generation, and data storage happen on the user's hardware.
 No data leaves the machine unless the user explicitly enables optional
 web search (which itself passes through PII sanitization).
+The memory's facts are encoded only by an engine on this machine: the
+turn's question and a fact written are never sent to an embedding
+backend that forwards its requests, or one that cannot say where it
+runs; then the facts are recalled without their vectors, by keywords
+and category.
 
 
 ## Threat Model

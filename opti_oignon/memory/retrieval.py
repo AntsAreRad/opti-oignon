@@ -23,7 +23,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,13 @@ CATEGORY_WEIGHT = 0.1
 VECTOR_TOP_K = 10
 DEFAULT_TOP_N = 5
 MEMORY_TOKEN_BUDGET = 512
+# A question is encoded within this many seconds (``memory.yaml`` ``facts_query_deadline_s``, from 0.1 to 60): past
+# it the facts are recalled without their vector signal, said (279b).
+FACTS_QUERY_DEADLINE_S = 5.0
+_CONFIG = Path(__file__).resolve().parent.parent / "config" / "memory.yaml"
+# A question's encoding given up that still runs: no other is started while it does.
+_late: list[threading.Thread] = []
+_late_lock = threading.Lock()
 
 # Token estimation reused from context_window.py, with an identical fallback so
 # the module behaves the same when context_window is not importable.
@@ -149,6 +158,25 @@ class DualLayerMemory:
     total_active: int
 
 
+def facts_query_deadline_s(path: str | Path | None = None) -> float:
+    """The seconds a question's encoding is given (``memory.yaml`` ``facts_query_deadline_s``); a file that does not
+    read, or a value that is no number from 0.1 to 60, keeps FACTS_QUERY_DEADLINE_S, said."""
+    try:
+        import yaml
+
+        raw = yaml.safe_load(Path(path or _CONFIG).read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - the default stands
+        logger.warning("memory: configuration unreadable (%s); the question's deadline stays %g s", exc,
+                       FACTS_QUERY_DEADLINE_S)
+        return FACTS_QUERY_DEADLINE_S
+    value = raw.get("facts_query_deadline_s", FACTS_QUERY_DEADLINE_S) if isinstance(raw, dict) else None
+    if type(value) in (int, float) and 0.1 <= value <= 60:
+        return float(value)
+    logger.warning("memory: facts_query_deadline_s %r is not a number of seconds from 0.1 to 60; %g s kept", value,
+                   FACTS_QUERY_DEADLINE_S)
+    return FACTS_QUERY_DEADLINE_S
+
+
 class MemoryRetriever:
     """Hybrid retriever over the canonical store and the vector layer."""
 
@@ -169,6 +197,36 @@ class MemoryRetriever:
         self._category_weight = category_weight
         self._vector_top_k = vector_top_k
         self._said_blind = False
+
+    def _embed_query(self, query: str) -> list[float] | None:
+        """The question's vector within its deadline (``facts_query_deadline_s``), on a thread of its own; None past
+        it, or while a question's encoding given up still runs, said: the facts are then recalled without their
+        vector signal. What the encoder raises is raised, as before."""
+        seconds = facts_query_deadline_s()
+        with _late_lock:
+            if any(thread.is_alive() for thread in _late):
+                logger.warning("memory recall without its vector signal: a question's encoding given up still runs")
+                return None
+        result: dict[str, Any] = {}
+
+        def encode() -> None:
+            try:
+                result["vector"] = self._vector.embed(query)
+            except Exception as exc:  # noqa: BLE001 - raised on the caller's thread below
+                result["error"] = exc
+
+        thread = threading.Thread(target=encode, name="memory-question-encoding", daemon=True)
+        thread.start()
+        thread.join(seconds)
+        if thread.is_alive():
+            with _late_lock:
+                _late[:] = [thread]
+            logger.warning("memory recall without its vector signal: the question's encoding passed its deadline "
+                           "of %g s", seconds)
+            return None
+        if "error" in result:
+            raise result["error"]
+        return result.get("vector")
 
     def analyze_query(self, query: str) -> QueryAnalysis:
         return QueryAnalysis(
@@ -201,7 +259,7 @@ class MemoryRetriever:
 
         embedding = query_embedding
         if embedding is None:
-            embedding = self._vector.embed(query)
+            embedding = self._embed_query(query)
 
         similarity_by_id: dict[str, float] = {}
         measured = embedding is not None

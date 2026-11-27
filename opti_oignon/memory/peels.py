@@ -2074,6 +2074,123 @@ def anchor_ranker():
     return anchor_bm25 if _FTS5[0] else None
 
 
+# A text document of a turn over its room is shown as excerpts (block 279b): its parts, 400 to 500 characters, cut
+# where a sentence ends in prose and between whole lines in code and logs; a sentence or a line longer than 500 cut
+# at 500 at its last blank, else at 500. The form is not measured.
+EXCERPT_LOW, EXCERPT_HIGH = 400, 500
+# Code and logs: at least three lines that are not blank, averaging under this many characters.
+_LINES_AT = 120
+_SENTENCE_END = re.compile(r"[.!?][\"')\]]*\s+|\n\s*\n")
+EXCERPT_GAP = "\n[...]\n"
+
+
+def _long_cut(start, end, text):
+    """``[start, end)`` in pieces of EXCERPT_HIGH characters at most, each cut after its last blank, else at
+    EXCERPT_HIGH."""
+    cuts = []
+    while end - start > EXCERPT_HIGH:
+        window = text[start:start + EXCERPT_HIGH]
+        blank = max(window.rfind(" "), window.rfind("\t"), window.rfind("\n"))
+        stop = start + (blank + 1 if blank > 0 else EXCERPT_HIGH)
+        cuts.append((start, stop))
+        start = stop
+    if end > start:
+        cuts.append((start, end))
+    return cuts
+
+
+def _excerpt_units(text):
+    """``(start, end)`` of each unit a part is made of, in order, covering ``text``: its lines for code and logs (at
+    least three lines not blank, averaging under ``_LINES_AT`` characters), its sentences for prose; a unit over
+    EXCERPT_HIGH cut (``_long_cut``)."""
+    lines = text.splitlines(keepends=True)
+    full = [line for line in lines if line.strip()]
+    if len(full) >= 3 and sum(len(line.rstrip("\r\n")) for line in full) < _LINES_AT * len(full):
+        bounds, at = [], 0
+        for line in lines:
+            bounds.append((at, at + len(line)))
+            at += len(line)
+    else:
+        bounds, at = [], 0
+        for found in _SENTENCE_END.finditer(text):
+            if found.end() > at:
+                bounds.append((at, found.end()))
+                at = found.end()
+        if at < len(text):
+            bounds.append((at, len(text)))
+    units = []
+    for start, end in bounds:
+        units.extend(_long_cut(start, end, text))
+    return units
+
+
+def excerpt_parts(text):
+    """The parts of a document, ``(start, end)`` in order, without overlap, covering it: whole units
+    (``_excerpt_units``) gathered until a part reaches EXCERPT_LOW characters, never past EXCERPT_HIGH -- fewer where
+    the next unit would pass it, and the last part as long as what is left."""
+    parts, start, end = [], None, None
+    for a, b in _excerpt_units(text):
+        if start is not None and b - start > EXCERPT_HIGH:
+            parts.append((start, end))
+            start = None
+        if start is None:
+            start = a
+        end = b
+        if end - start >= EXCERPT_LOW:
+            parts.append((start, end))
+            start = None
+    if start is not None:
+        parts.append((start, end))
+    return parts
+
+
+def excerpt_body(text, parts, chosen):
+    """The parts ``chosen`` (indices into ``parts``) in the document's order, word for word: two neighbours joined
+    as the document joins them, ``EXCERPT_GAP`` between two that are not."""
+    out, last = [], None
+    for index in sorted(chosen):
+        if last is not None and index != last + 1:
+            out.append(EXCERPT_GAP)
+        a, b = parts[index]
+        out.append(text[a:b])
+        last = index
+    return "".join(out)
+
+
+def excerpt_line(what, shown, total):
+    """The line the excerpts open with: ``what`` the document is (the pasted document, the document and its name)."""
+    return f"Excerpts of {what}: {shown} of {total} parts shown; the rest is kept word for word in this conversation."
+
+
+def choose_excerpts(text, query, fits, rank=None):
+    """``(the parts chosen, the parts, whether the choice fell back)``: the parts of ``text`` (``excerpt_parts``)
+    taken best first while ``fits(chosen, parts)`` holds, the parts' BM25 for ``query`` -- the words the user typed --
+    their rank (``rank``, ``anchor_bm25``), ties in the document's order, the parts it scores none after in that
+    order. With no query, no word in common, or no ranker: the first part, the last, then the others in order (a
+    log puts its error at its end). A part that does not fit is passed and the next tried, eight in a row ending
+    the choice. The same text, query and room give the same parts."""
+    parts = excerpt_parts(text)
+    texts = [text[a:b] for a, b in parts]
+    scores = None
+    if rank is not None and str(query or "").strip() and texts:
+        scores = _ranked(rank, str(query), texts, None)
+    fell = scores is None or not any(score > -math.inf for score in scores)
+    if fell:
+        order = list(dict.fromkeys([0, len(parts) - 1] + list(range(len(parts))))) if parts else []
+    else:
+        order = sorted(range(len(parts)), key=lambda i: (scores[i] == -math.inf, -scores[i], i))
+    chosen, missed = [], 0
+    for index in order:
+        if fits(chosen + [index], parts):
+            chosen.append(index)
+            missed = 0
+        else:
+            missed += 1
+            if missed >= 8:
+                break
+    return sorted(chosen), parts, fell
+
+
 _RANK_FAILED = set()
 
 

@@ -80,11 +80,51 @@ def _default_vectors_db() -> tuple[Path, Path]:
     return Path(config.vectors_db), Path(config.chroma_dir)
 
 
+def _on_this_machine(model: Any) -> bool:
+    """Whether the engine that serves ``model`` keeps its requests on this machine: in the process, or to a loopback
+    or unspecified address -- the Mycelium's rule (``mycelium.vectors.on_this_machine``). One that forwards them, or
+    cannot say, is elsewhere."""
+    try:
+        from .. import inference_backend
+        from ..rag.embeddings import _backend_for
+
+        backend = _backend_for(str(model))
+        if backend is None or getattr(backend, "forwards_requests", True) is not False:
+            return False
+        endpoint = backend.endpoint()
+        return isinstance(endpoint, str) and bool(endpoint) and (
+            endpoint == inference_backend.ENDPOINT_IN_PROCESS or bool(inference_backend.is_on_this_machine(endpoint)))
+    except Exception:  # noqa: BLE001 - what cannot be told is elsewhere
+        return False
+
+
+class _HereOnly:
+    """The facts' encoder, asked only while the engine that serves it is on this machine (279b): the turn's question
+    and the facts written never leave it. Elsewhere, or not known, no vector -- said once, and the facts are recalled
+    without their vector signal (``retrieval``)."""
+
+    REFUSED = "the engine that serves the facts' encoder is not on this machine: no vector, canonical recall only"
+
+    def __init__(self, embedder: Any) -> None:
+        self.embedder = embedder
+        self.refused = ""
+
+    def embed_single(self, text: str) -> list[float] | None:
+        config = getattr(self.embedder, "config", None)
+        if not _on_this_machine(getattr(config, "model", "")):
+            if not self.refused:
+                logger.warning("memory facts not encoded: %s", self.REFUSED)
+            self.refused = self.REFUSED
+            return None
+        self.refused = ""
+        return self.embedder.embed_single(text)
+
+
 def _default_embedder() -> Any | None:
     if not _HAS_EMBEDDER:
         return None
     try:
-        return OllamaEmbeddings()
+        return _HereOnly(OllamaEmbeddings())
     except Exception:  # pragma: no cover - depends on runtime config
         return None
 
@@ -200,7 +240,7 @@ class MemoryVectorStore:
         return {
             "status": "degraded",
             "available": False,
-            "detail": "embedder configured but not returning vectors",
+            "detail": getattr(self._embedder, "refused", "") or "embedder configured but not returning vectors",
         }
 
     def _resolve_embedding(

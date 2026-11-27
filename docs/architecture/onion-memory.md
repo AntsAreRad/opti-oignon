@@ -111,8 +111,13 @@ is counted as cut only where the window lays its turn nowhere -- never a
 unit that only asks, one that reaches into an order of the user's, shown
 whole where it stands, one within a segment its peel references, a turn
 a peer sent or one a withdrawal reached -- then
-the turn, its documents held to the document share and refused, never
-cut, past it. Two user messages are
+the turn, its documents held to the document share. A text document
+over that share, at the rung the turn takes without it, climbs no rung:
+it takes its share and the shares of the tail's kinds the turn does not
+bring (rag, web, tool), whole when they hold it, else its parts the words
+the user typed find best, in its order, under a line that says how many
+of its parts are shown; the turns after it lay it as it was shown, its
+words kept whole in the conversation and the Cellar. Two user messages are
 never adjacent. Each message carries the label of what it holds, and
 the request's label is their union. The memory shows nothing a withdrawal
 reached: a peel or a recalled span standing on a source the user withdrew

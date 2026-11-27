@@ -1058,7 +1058,8 @@ def memory_wants(items, own, wrap, count, fold=None):
 
 
 def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget, count, overhead, wrap, shares,
-                    prompt_cap=None, tail_room=None, images=0, image_tokens=0, fold=None, tools=0, lend=None):
+                    prompt_cap=None, tail_room=None, images=0, image_tokens=0, fold=None, tools=0, lend=None,
+                    document_share=None, borrowed=()):
     """A turn's window as a journal under ``budget``. Pure: same inputs, same journal, inputs untouched.
 
     The system prompt, and a manifest when given (``system``), open it, one
@@ -1082,7 +1083,11 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
     and its key) aside, since the window shows it, and counted in its
     envelope -- then the current turn (``turn``: pieces,
     label) laid as the Flesh lays a turn, its documents held to the
-    document share. Every bare part is defanged, and a Core header forged in
+    document share -- or to ``document_share`` of the tail's cap when the
+    plan gave one (279b: their share and the shares they borrow, the
+    documents reduced to excerpts that hold it), the kinds whose shares
+    they borrow (``borrowed``) lent to the memory as if the turn brought
+    them. Every bare part is defanged, and a Core header forged in
     any part but the Core is neutralized, and one forged across the joint
     where two bare parts meet at the start of the second. The turn's ``images`` ride beside
     its message, never in its text: each is charged ``image_tokens``,
@@ -1201,7 +1206,8 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
         laid.enter(str(role), [("flesh", str(key), text, "")], [label])
     tail_text, tail_tokens, tail_labels = [], 0, []
     by_kind = {kind: [item for item in tail if item[0] == kind] for kind in TAIL_KINDS + ("citation",)}
-    own, whole = memory_cap(budget, shares, {kind for kind in TAIL_KINDS[1:] if by_kind[kind]}, sum(peel_tokens),
+    own, whole = memory_cap(budget, shares, {kind for kind in TAIL_KINDS[1:] if by_kind[kind]} | set(borrowed),
+                            sum(peel_tokens),
                             idle)
     # The memory borrows what ``lend`` allows of the room past its own share, all of it when None; under a tail's
     # room -- a window past its cap with none borrowed (``_laid``) -- none.
@@ -1239,7 +1245,7 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
         rendered[0] = (rendered[0][0], laid.joined("user", rendered[0][1]))
     words = "\n\n".join(text for kind, text in rendered if kind != "file")
     documents = sum(counted("tail", text) for kind, text in rendered if kind == "file")
-    share = int(shares.get("document", 0) * budget.tail)
+    share = int((shares.get("document", 0) if document_share is None else document_share) * budget.tail)
     if documents > share:
         raise BudgetError(f"document is {documents} tokens against a cap of {share}: the documents of a turn are "
                           "never cut", motive="document", figures=(documents, share))

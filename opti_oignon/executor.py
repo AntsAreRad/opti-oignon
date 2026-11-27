@@ -705,6 +705,14 @@ def _declare_answer_model(model: str) -> None:
         logger.debug(f"Answer model declaration failed open: {e}")
 
 
+def _excerpts_line(kind: str, name: str, shown: int, total: int, fell: bool) -> str:
+    """The status line of a document the onion showed as excerpts (279b): how many of its parts, of how many; when no
+    word typed found any, that its first parts and its last were shown; then its kind (``pasted`` or ``attached``)
+    and, last, an attached document's name -- no word of the screen's, which the loader's table says."""
+    line = f"[!] Excerpts: {shown} of {total} parts shown" + (", first and last" if fell else "") + f", {kind}"
+    return line + (f": {name}" if name else "")
+
+
 def _answer_scope(model: str | None):
     """The turn's answer model scoped around a call that composes the turn's context (278): the project's deep
     search reads it on this thread. None opened with no model or no governor scope. The call inside yields nothing:
@@ -3955,6 +3963,11 @@ class Executor:
                 f"[>] Onion journal: {len(messages)} messages, ~{context_tokens:,} tokens "
                 f"(rung {_onion_plan.rung}, context {_onion_win.num_ctx}, answer {_onion_win.num_predict})"
             )
+            # A text document over its room was shown as excerpts (279b): the
+            # turn says it, a line a document, so that "summarize this" is
+            # never read as covering what the model did not see.
+            for _kind, _name, _shown, _total, _fell in getattr(_onion_plan, "excerpts", ()) or ():
+                status(_excerpts_line(_kind, _name, _shown, _total, _fell))
             if dict(getattr(_onion_win, "cut", None) or ()).get("rag"):
                 status("[!] Project context left out: over its share of the window")
                 # The window let the retrieval go: the answer kept no
