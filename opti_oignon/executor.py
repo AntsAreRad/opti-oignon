@@ -654,6 +654,14 @@ except ImportError:
     _governor_clear_ticket = None
     _governor_ticket_scope = None
 
+# The turn's answer model, scoped to the context the turn composes (278): its
+# project's deep search asks that model, never a server-wide "last routed".
+# Apart from the block above: a governor without it leaves the rest as it was.
+try:
+    from .resource_governor import answer_scope as _governor_answer_scope
+except ImportError:
+    _governor_answer_scope = None
+
 
 def _governor_admit(
     model: str,
@@ -695,6 +703,21 @@ def _declare_answer_model(model: str) -> None:
             note(model)
     except Exception as e:
         logger.debug(f"Answer model declaration failed open: {e}")
+
+
+def _answer_scope(model: str | None):
+    """The turn's answer model scoped around a call that composes the turn's context (278): the project's deep
+    search reads it on this thread. None opened with no model or no governor scope. The call inside yields nothing:
+    the turn cannot move to another thread before the scope ends. Never raises."""
+    from contextlib import nullcontext
+
+    if not model or _governor_answer_scope is None:
+        return nullcontext()
+    try:
+        return _governor_answer_scope(model)
+    except Exception as e:
+        logger.debug(f"Answer model scope failed open: {e}")
+        return nullcontext()
 
 
 def _governor_hold_ticket(decision) -> None:
@@ -2572,12 +2595,15 @@ class Executor:
 
     def _project_part(
         self, question: str, conversation_id: str | None, on_status: Callable[[str], None], results: dict,
+        answer_model: str | None = None,
     ) -> tuple[str, tuple] | None:
         """The project's part of the turn's tail, or None; what the answer
         keeps of the project's context written in ``results`` (a text that
-        nothing could wrap kept as withheld, with no passage)."""
+        nothing could wrap kept as withheld, with no passage). The context
+        is composed under the turn's ``answer_model`` (``_answer_scope``)."""
         facts: dict = {}
-        text = self._compose_project_context(question, conversation_id, on_status=on_status, facts=facts)
+        with _answer_scope(answer_model):
+            text = self._compose_project_context(question, conversation_id, on_status=on_status, facts=facts)
         part = _wrapped_project_part(text, on_status)
         if facts:
             if text and part is None and _project_facts is not None:
@@ -3599,10 +3625,11 @@ class Executor:
                 if _onion_room.get("rag") is not None and _wrap_untrusted is not None else None
             )
             _rag_facts: dict = {}
-            _rag_text = self._compose_project_context(
-                question, conversation_id, on_status=status, budget_tokens=_rag_room, fit=_rag_fit,
-                facts=_rag_facts,
-            )
+            with _answer_scope(routing.model):
+                _rag_text = self._compose_project_context(
+                    question, conversation_id, on_status=status, budget_tokens=_rag_room, fit=_rag_fit,
+                    facts=_rag_facts,
+                )
             if _rag_facts:
                 _run_results["project_context"] = _rag_facts
             if _rag_text:
@@ -3618,7 +3645,8 @@ class Executor:
         # composes the project there.
         _proj_slot = len(_volatile_parts)
         if not _optimizer_composes and not _journal:
-            _proj_part = self._project_part(question, conversation_id, status, _run_results)
+            _proj_part = self._project_part(question, conversation_id, status, _run_results,
+                answer_model=routing.model)
             if _proj_part is not None:
                 _volatile_parts.append(_proj_part[0])
                 _volatile_labels.append(_proj_part[1])
@@ -3950,24 +3978,25 @@ class Executor:
                 _conv_history = self._labelled_history(conversation_id)
 
                 try:
-                    opt_result = optimizer.optimize(
-                        model=routing.model,
-                        system_prompt=system_prompt,
-                        user_message=user_content,
-                        conversation_history=_conv_history,
-                        conversation_id=conversation_id,
-                        project_id=_active_project_id,
-                        rag_query=refined_question,
-                        project_active=_active_project_id is not None,
-                        # The capability block is pinned above the
-                        # compressed history when the caller supplies one.
-                        manifest_block=capability_block,
-                        volatile_block=(
-                            _volatile_tail
-                        ),
-                        volatile_label=_volatile_label,
-                        user_label=_user_label,
-                    )
+                    with _answer_scope(routing.model):
+                        opt_result = optimizer.optimize(
+                            model=routing.model,
+                            system_prompt=system_prompt,
+                            user_message=user_content,
+                            conversation_history=_conv_history,
+                            conversation_id=conversation_id,
+                            project_id=_active_project_id,
+                            rag_query=refined_question,
+                            project_active=_active_project_id is not None,
+                            # The capability block is pinned above the
+                            # compressed history when the caller supplies one.
+                            manifest_block=capability_block,
+                            volatile_block=(
+                                _volatile_tail
+                            ),
+                            volatile_label=_volatile_label,
+                            user_label=_user_label,
+                        )
                     messages = opt_result.messages
                     _path_label = getattr(opt_result, "context_label", None)
                     context_tokens = opt_result.total_tokens
@@ -4013,7 +4042,8 @@ class Executor:
                     # the manual pipeline composes it as its own path would,
                     # at the place that path gives it in the tail, so the turn
                     # keeps its passages and says them.
-                    _proj_part = self._project_part(question, conversation_id, status, _run_results)
+                    _proj_part = self._project_part(question, conversation_id, status, _run_results,
+                        answer_model=routing.model)
                     if _proj_part is not None:
                         _volatile_parts.insert(_proj_slot, _proj_part[0])
                         _volatile_labels.insert(_proj_slot, _proj_part[1])

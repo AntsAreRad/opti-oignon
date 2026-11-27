@@ -51,9 +51,9 @@ MAX_BYTES = 14000       # the whole answer, under the agent loop's 16384 bytes o
 MAX_LINES = 200         # the whole answer, under the agent loop's 256 lines of an observation (obs_max_lines)
 MAX_LINE_CHARS = 400    # a longer line (minified code, a data line) is cut and said
 MAX_NAMED = 20          # citations named past the bound, at most
-# Silences the answer keeps from the model, logged by their key alone: why the value head stood aside says nothing
-# of the passages (a stage that was itself silent says so under its own name).
-QUIET = ("value",)
+# Silences the answer keeps from the model, logged by their key alone: why the value head or the deep search stood
+# aside says nothing of the passages (a stage that was itself silent says so under its own name).
+QUIET = ("value", "deep")
 MAX_QUERY = 2000
 ROUTE = "python -m opti_oignon mycelium index CORPUS FOLDER"
 NO_WORKSPACE = ("No workspace is bound to this run, so no Mycelium corpus is searched. The owner indexes a folder with "
@@ -240,6 +240,16 @@ def _settings_or_none(load, make):
         return None
 
 
+def _deep():
+    """The agent's deep search (``mycelium.yaml`` ``deep``, on as shipped): None when ``deep.agent`` is off or its
+    settings cannot be read (logged). It has no answer model until a run's handler gives it its own (``for_turn``)."""
+    from .deep import Deep
+    from .deep import load_settings as deep_settings
+
+    settings = _settings_or_none(deep_settings, lambda read: read)
+    return Deep(settings) if settings is not None and settings.agent else None
+
+
 def _searcher(store, names):
     from .bridge import Bridge
     from .bridge import load_settings as bridge_settings
@@ -249,7 +259,8 @@ def _searcher(store, names):
     from .value import shipped_head
 
     return Searcher(store, allow=ALLOW, bridge=_settings_or_none(bridge_settings, Bridge),
-                    reranker=_settings_or_none(rerank_settings, Reranker), sources=names, head=shipped_head())
+                    reranker=_settings_or_none(rerank_settings, Reranker), sources=names, head=shipped_head(),
+                    deep=_deep())
 
 
 def _count(value):
@@ -393,11 +404,12 @@ def render(searcher, found, judged, shown=None):
     return answer
 
 
-def make_handler(sandbox):
+def make_handler(sandbox, answer_model=None):
     """The run's handler of ``mycelium_search``: what the owner indexed of the run's workspace, searched (see the
-    module's doc); never raises. ``handler.shown`` keeps the lines its answers gave the model (``gate.Shown``): the
-    run's citation gate reads them; ``handler.delivered(answer, given)`` is how the agent loop says what of an answer
-    the model was given, once its caps are applied."""
+    module's doc); never raises. ``answer_model``, the model the run's loop is driven by: the answer model of its
+    conversation, the one the deep search may ask (None: it asks none). ``handler.shown`` keeps the lines its answers
+    gave the model (``gate.Shown``): the run's citation gate reads them; ``handler.delivered(answer, given)`` is how
+    the agent loop says what of an answer the model was given, once its caps are applied."""
     state, root = _workspace(sandbox)
     shown = gate.Shown()
 
@@ -423,6 +435,8 @@ def make_handler(sandbox):
             _corpus, store, names = held
             with store.lock:        # one search at a time on the store's one connection
                 searcher = _searcher(store, names)
+                if getattr(searcher, "deep", None) is not None:     # this call's own: the run's model, for it alone
+                    searcher.deep = searcher.deep.for_turn(answer_model)
                 found = searcher.find(query, k, rerank=searcher.reranker is not None)
                 judged = searcher.reranker.found(found.hits) if searcher.reranker is not None else None
                 return render(searcher, found, judged, shown)

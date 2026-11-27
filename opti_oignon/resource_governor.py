@@ -2317,6 +2317,31 @@ def processor_scope(allowed: bool = True, embedding: bool = False):
         _processor_local.allowed, _processor_local.embedding = previous
 
 
+_answer_local = threading.local()
+
+
+@contextmanager
+def answer_scope(model: str | None):
+    """The answer model of the turn whose context the calling thread composes
+    (278): what the turn asks inside reads it (``scoped_answer_model``) -- the
+    Mycelium's deep search before the turn. A thread local, like the
+    processor's scope, so no caller's signature changes; it ends with its
+    block, and nothing is kept past it: no turn reads another's, and none
+    reads a server-wide "last routed". The executor opens it around a call
+    that yields nothing, so the turn cannot move to another thread inside."""
+    previous = getattr(_answer_local, "model", None)
+    _answer_local.model = model if isinstance(model, str) and model.strip() else None
+    try:
+        yield
+    finally:
+        _answer_local.model = previous
+
+
+def scoped_answer_model() -> str | None:
+    """The answer model of the turn the calling thread composes, or None outside every ``answer_scope``."""
+    return getattr(_answer_local, "model", None)
+
+
 def _processor_asked() -> bool:
     """Whether the calling thread asks inside a processor scope."""
     return bool(getattr(_processor_local, "allowed", False))

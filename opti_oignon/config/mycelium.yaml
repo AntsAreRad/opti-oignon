@@ -68,6 +68,30 @@ bridge:
 value:
   enabled: true
 
+# The deep search: the answer model chooses, among the value head's first 30
+# files (each shown with the signatures of its three parts closest to the
+# question), the five most likely to answer, and those come first; the
+# judge below is then not asked. model: answer asks the answer model of the
+# conversation's turn, only while it is loaded (the agent's run hands its own
+# model, a chat turn its routed one; never another conversation's, never a
+# server-wide last one), at its own context and residence: nothing is loaded,
+# evicted or waited for. And only when it is the model the deep search was
+# measured with (on LocBench, the head's Acc@5 81.8 became 86.4 with it, about
+# 8 s a search): otherwise off, said. Fewer than two files: nothing asked. A
+# model named here instead is asked as named, unmeasured, and only while it
+# is loaded too: a deep search never loads a model nor evicts the answer
+# model. A model served elsewhere is never asked: the code stays here.
+# agent: the agent's search tool asks it (on); before each chat turn it is
+# off unless a project's settings turn it on (deep_search_before_turn), with
+# a deadline of its own (deep_search_deadline_s, 60 s) and, if named, its own
+# model (deep_search_model). The prompt calls the question an issue, as
+# measured: a test or a document asked for may go down. timeout_s is at
+# most 600.
+deep:
+  model: answer
+  timeout_s: 60
+  agent: true
+
 # The reranker: the first passages of a search judged "yes" or "no" by a local
 # model (one token), those it says answer the question put first, each group
 # in the order the search gave it. Off for the search before every turn;

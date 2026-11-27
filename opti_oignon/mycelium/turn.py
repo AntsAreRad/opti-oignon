@@ -16,7 +16,11 @@ project context comes from:
 
 The search reads the ``public`` and ``private`` sources, never a ``secret`` one, in every mode. It keeps the bridge
 (the question in English; rewritten too when its settings say so, off as shipped), the judge and the value head
-(``value.shipped_head``: the files of the search ordered by it) when their settings are read. The question's vector
+(``value.shipped_head``: the files of the search ordered by it) when their settings are read. The deep search
+(``deep.Deep``: the answer model choosing among the head's first files, ~8 s) is off before a turn unless the
+project's settings turn it on (``deep_search_before_turn``), with a deadline of its own (``deep_search_deadline_s``,
+in place of ``DEADLINE_S``) and, if they name one, its own model (``deep_search_model``), else the answer model of
+the turn, either only while it is loaded (``deep.Deep``). The question's vector
 waits ``VECTOR_S`` at most; the whole search ``DEADLINE_S``, counted from the store's opening: past it, a search of the
 lexical stages alone (names and full text, no bridge, no vector, no judge) answers, said, and the first one ends on
 its own thread, closing its own store -- stopped (263): from the deadline on it sends nothing more to the model or the
@@ -44,6 +48,9 @@ DEFAULT_K = 8
 DEADLINE_S = 10.0                   # the whole search of a turn
 VECTOR_S = 5.0                      # the question's vector
 LEXICAL = ("symbols", "lexical")
+# A project's settings for the deep search before its turns (off unless set), its deadline and its model.
+DEEP_ON, DEEP_DEADLINE, DEEP_MODEL = "deep_search_before_turn", "deep_search_deadline_s", "deep_search_model"
+DEEP_DEADLINE_S = 60.0
 MAX_UNCOVERED_SAID = 5              # the files the knowledge base serves, named in a turn
 
 _lock = threading.Lock()
@@ -84,6 +91,28 @@ def _head():
     from .value import shipped_head
 
     return shipped_head()
+
+
+def _deep_turn(settings):
+    """(the deep search of a project's turn, the turn's deadline) when the project's settings turn it on, else None:
+    a deadline that is no positive number of seconds within the deep search's bound gives DEEP_DEADLINE_S, a model
+    named (a text) is asked as named; ``answer`` asks the answer model of the turn this thread composes (the
+    governor's ``answer_scope``, read here, on the turn's own thread), none outside one."""
+    settings = settings if isinstance(settings, dict) else {}
+    if settings.get(DEEP_ON) is not True:
+        return None
+    from .deep import MAX_TIMEOUT_S, Deep, turn_answer_model
+    from .deep import load_settings as deep_settings
+
+    read = _settings_or_none(deep_settings, lambda found: found)
+    if read is None:
+        return None
+    deadline = settings.get(DEEP_DEADLINE, DEEP_DEADLINE_S)
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not 0 < deadline <= MAX_TIMEOUT_S:
+        deadline = DEEP_DEADLINE_S
+    model = settings.get(DEEP_MODEL)
+    return Deep(read, explicit=model.strip() if isinstance(model, str) and model.strip() else None,
+                answer_model=turn_answer_model()), float(deadline)
 
 
 def _unreadable(project_id, why):
@@ -134,19 +163,21 @@ class _Stopping:
         except (TypeError, ValueError):
             self.passes_stop = False
 
-    def ask(self, prompt, num_predict, system=None, timeout_s=None):
+    def ask(self, prompt, num_predict, system=None, timeout_s=None, **asked):
+        """``asked``: what else the call names (the deep search's ``schema`` and ``keep_alive``), passed on."""
         from .bridge import AskError
 
         if self.stop.is_set():
             raise AskError("the turn's deadline passed: not asked")
         if self.passes_stop:
-            return self.asker.ask(prompt, num_predict, system=system, timeout_s=timeout_s, stop=self.stop)
-        return self.asker.ask(prompt, num_predict, system=system, timeout_s=timeout_s)
+            return self.asker.ask(prompt, num_predict, system=system, timeout_s=timeout_s, stop=self.stop, **asked)
+        return self.asker.ask(prompt, num_predict, system=system, timeout_s=timeout_s, **asked)
 
 
-def _search(corpus, query, k, lexical, stop=None):
+def _search(corpus, query, k, lexical, stop=None, deep=None):
     """One search: (passages, silences) -- the store opened and closed here, on the thread that searches; ``stop``,
-    once set, ends its calls to the model and the encoder (``_Stopping``, ``Searcher.stop``)."""
+    once set, ends its calls to the model and the encoder (``_Stopping``, ``Searcher.stop``); ``deep``, the project's
+    deep search, its asker stopped at the same deadline."""
     from .search import Searcher
     from .tool import widened
 
@@ -161,8 +192,10 @@ def _search(corpus, query, k, lexical, stop=None):
                 for model in (bridge, reranker):
                     if model is not None:
                         model.asker = _Stopping(model.asker, stop)
+            if deep is not None and stop is not None:
+                deep.wrap = lambda asker: _Stopping(asker, stop)
             searcher = Searcher(store, allow=ALLOW, timeout_s=VECTOR_S, bridge=bridge, reranker=reranker, stop=stop,
-                                head=_head())
+                                head=_head(), deep=deep)
             found = searcher.find(query, k, rerank=reranker is not None)
         out = []
         for span in widened(searcher, found.hits):
@@ -176,9 +209,12 @@ def _search(corpus, query, k, lexical, stop=None):
         store.close()
 
 
-def passages(project_id, paths, query, k=DEFAULT_K):
-    """The turn's passages from the project's store (see the module's doc); never raises."""
+def passages(project_id, paths, query, k=DEFAULT_K, settings=None):
+    """The turn's passages from the project's store (see the module's doc); never raises. ``settings``, the
+    project's, which may turn the deep search on (``_deep_turn``)."""
     started = time.monotonic()      # the deadline counts the store's opening too
+    deep = _deep_turn(settings)
+    deadline = DEADLINE_S if deep is None else deep[1]
     try:
         corpus = projects.corpus_of(project_id)
     except StoreError:
@@ -196,7 +232,8 @@ def passages(project_id, paths, query, k=DEFAULT_K):
 
     def full():
         try:
-            result["full"] = _search(corpus, query, k, lexical=False, stop=stop)
+            result["full"] = _search(corpus, query, k, lexical=False, stop=stop,
+                                     **({} if deep is None else {"deep": deep[0]}))
         except Exception as exc:  # noqa: BLE001 - named below
             result["error"] = exc
         finally:
@@ -204,7 +241,7 @@ def passages(project_id, paths, query, k=DEFAULT_K):
 
     threading.Thread(target=full, name="mycelium-turn", daemon=True).start()
     said = ""
-    if done.wait(max(0.0, DEADLINE_S - (time.monotonic() - started))) and "full" in result:
+    if done.wait(max(0.0, deadline - (time.monotonic() - started))) and "full" in result:
         found, silent = result["full"]
     elif "error" in result:
         return _unreadable(project_id, type(result["error"]).__name__)
@@ -214,7 +251,7 @@ def passages(project_id, paths, query, k=DEFAULT_K):
             found, silent = _search(corpus, query, k, lexical=True)
         except Exception as exc:  # noqa: BLE001 - a store that does not answer: said once, nothing else
             return _unreadable(project_id, type(exc).__name__)
-        said = f"the search took longer than {DEADLINE_S:g} s: the lexical stages answered"
+        said = f"the search took longer than {deadline:g} s: the lexical stages answered"
     if silent:
         logger.info("project %s: stages left out of its turn's search: %s", project_id, ", ".join(sorted(silent)))
     if uncovered:

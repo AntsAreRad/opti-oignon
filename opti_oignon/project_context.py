@@ -142,9 +142,10 @@ def _mycelium_stores() -> Any:
     return stores
 
 
-def _turn_passages(project_id: str, paths: list[str], query: str) -> Any:
+def _turn_passages(project_id: str, paths: list[str], query: str, settings: dict | None = None) -> Any:
     """The turn's passages from the project's Mycelium store (``mycelium.turn.passages``); None when this tree has no
-    Mycelium (the knowledge base serves, as before). A failure of the search itself reads as an unreadable store."""
+    Mycelium (the knowledge base serves, as before). A failure of the search itself reads as an unreadable store.
+    ``settings``, the project's (its deep search before the turn)."""
     try:
         from opti_oignon.mycelium import turn
     except ModuleNotFoundError as e:
@@ -153,6 +154,8 @@ def _turn_passages(project_id: str, paths: list[str], query: str) -> Any:
             return None
         raise
     try:
+        if isinstance(settings, dict) and settings.get(turn.DEEP_ON) is True:     # the project's deep search
+            return turn.passages(project_id, paths, query, settings=settings)
         return turn.passages(project_id, paths, query)
     except Exception as exc:  # noqa: BLE001 - never raised into the turn: said, and no project passage
         logger.warning("project %s: its Mycelium search failed: %s", project_id, type(exc).__name__)
@@ -1287,7 +1290,7 @@ class ProjectContextBuilder:
             return ctx
 
         # Retrieve relevant chunks: the project's Mycelium store first, the knowledge base when it does not serve.
-        chunks = self._project_chunks(ctx, project_id, query)
+        chunks = self._project_chunks(ctx, project_id, query, settings=project.settings)
 
         # Assemble chunks within budget: each part its label and its words
         selected_parts: list[tuple[str, str]] = []
@@ -1345,10 +1348,11 @@ class ProjectContextBuilder:
 
         return ctx
 
-    def _project_chunks(self, ctx: ProjectContext, project_id: str, query: str) -> list[RetrievedChunk]:
+    def _project_chunks(self, ctx: ProjectContext, project_id: str, query: str,
+                        settings: dict | None = None) -> list[RetrievedChunk]:
         """The turn's chunks, ``ctx.source`` and ``ctx.said`` set (see ``build_context``)."""
         paths = [pf.file_path for pf in self._store.list_files(project_id)] if self._store is not None else []
-        turn = _turn_passages(project_id, paths, query)
+        turn = _turn_passages(project_id, paths, query, settings=settings)
         if turn is not None and turn.state in ("ok", "both"):
             ctx.said = turn.said
             chunks = [RetrievedChunk(content=p["text"], source_file=p["name"],

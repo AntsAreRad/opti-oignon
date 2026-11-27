@@ -11,6 +11,43 @@ package costs.
 
 ### Added
 
+- The deep search (block 278, `opti_oignon/mycelium/deep.py`, the
+  `deep` section of `opti_oignon/config/mycelium.yaml`; contracts
+  DP1-DP31). The answer model chooses, among the value head's first 30
+  files of a search, each shown with the first lines (signatures) of its
+  three parts closest to the question, the five most likely to answer it,
+  and those come first; their parts are the first passages, then the
+  head's. The recipe is the one measured on LocBench (the head's Acc@5
+  81.8 became 86.4 with the 27B, about 8 s a search), asked as measured:
+  one prompt that calls the question an issue (a test or a document asked
+  for may go down), the answer constrained to a JSON list of five numbers,
+  temperature 0, seed 0, 48 tokens, no thinking, read as the numbers of
+  the files shown; what the product does otherwise (its own parts and
+  signatures, its head, its context) makes the gain a hypothesis here, not
+  a measure. It is asked only after the head ordered the files. The
+  agent's search tool asks it (`deep.agent`, on); a chat turn's search
+  does only when the project's settings say so (deep_search_before_turn,
+  with deep_search_deadline_s, 60 s by default, and deep_search_model).
+  `deep.model: answer` asks the answer model of the conversation's turn,
+  only while it is loaded: an agent's run hands the model its loop is
+  driven by to its search tool, a chat turn scopes its routed model around
+  the context it composes; no other conversation's model and no
+  server-wide "last routed" stands in, and without a model for the turn
+  nothing is asked, said. A model the governor does not see loaded in
+  Ollama's /api/ps is not asked: nothing is loaded, evicted or waited for,
+  said. It is asked at its own context, with the backend's batch and the
+  warmup's residence, and only when Ollama lists it under the identifier
+  of the model measured; otherwise it is off, said, unless a model is
+  named. A model named is asked only while it is loaded too: a deep
+  search never loads a model nor evicts the answer model. Processor
+  placement off or on, the same. Fewer than two files
+  shown leave nothing to choose: nothing is asked, said. A decorator spread
+  over several lines is passed whole before a signature is read. A
+  model served elsewhere is never asked: the question and the code stay
+  on this machine. The yes/no judge is then not asked. A model away,
+  refused or late, or an answer that names no file shown, leaves the
+  head's order, said (`deep`). The Mycelium's asker carries the schema
+  and the residence the deep search sends.
 - The Mycelium's value head orders a search's files (block 277b,
   `opti_oignon/mycelium/value_head.json`, the `value` section of
   `opti_oignon/config/mycelium.yaml`, on as shipped; contracts VB1-VB20).

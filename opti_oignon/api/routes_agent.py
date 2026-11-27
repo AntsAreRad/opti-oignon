@@ -145,13 +145,17 @@ _MYCELIUM_SEARCH = "mycelium_search"
 _MYCELIUM_MAP = "mycelium_map"
 
 
-def _mycelium_for_run(sandbox: Any) -> tuple[Callable[[dict[str, Any]], str], str] | None:
+def _mycelium_for_run(
+    sandbox: Any, answer_model: str | None = None
+) -> tuple[Callable[[dict[str, Any]], str], str] | None:
     """The run's ``mycelium_search`` handler and the card its tools section carries, or None when the Mycelium
-    cannot be loaded here (the process-level handler then says that no corpus is searched)."""
+    cannot be loaded here (the process-level handler then says that no corpus is searched). ``answer_model`` is the
+    model the run's loop is driven by, handed to the handler: the answer model of the run's conversation, the only
+    one its deep search may ask (block 278)."""
     try:
         from opti_oignon.mycelium import tool as mycelium_tool
 
-        return mycelium_tool.make_handler(sandbox), mycelium_tool.card(sandbox)
+        return mycelium_tool.make_handler(sandbox, answer_model=answer_model), mycelium_tool.card(sandbox)
     except Exception:  # noqa: BLE001 - the run goes on without the Mycelium's corpus
         logger.debug("the Mycelium's search could not be bound to the run", exc_info=True)
         return None
@@ -495,10 +499,11 @@ class AgentRunManager:
                 self._owned_sandbox = owned_sandbox
             # The Mycelium's search reads the corpus of this run's workspace
             # (the folder its workspace was cloned from); the tools section
-            # says which, or that none is indexed.
+            # says which, or that none is indexed. Its deep search may ask the
+            # run's own model, and no other.
             mycelium_card = ""
             if _MYCELIUM_SEARCH in handlers:
-                mycelium = _mycelium_for_run(sandbox)
+                mycelium = _mycelium_for_run(sandbox, model or None)
                 if mycelium is not None:
                     handlers[_MYCELIUM_SEARCH], mycelium_card = mycelium
                     with self._lock:

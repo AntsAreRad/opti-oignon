@@ -294,7 +294,12 @@ chat turn reads its store, the public and private sources only, never a
 secret one; a store that cannot be read gives no passage, and the
 knowledge base never answers in its place. The bridge that translates a
 turn's question is made for that search alone and keeps no question past
-it. The vectors are J3 v4's (`oo-j3v4`), a model on this machine made
+it. The deep search shows the question and the first lines of the parts
+of a search's first files to the answer model of the conversation's turn
+(or to one a setting names), only while it is loaded, on this machine only:
+a model served elsewhere is never asked, nothing is loaded for it, and what
+the files say can move a file in the order, nothing else.
+The vectors are J3 v4's (`oo-j3v4`), a model on this machine made
 from a local GGUF file whose sha256 `mycelium.yaml` gives; nothing
 downloads it, and pinning it under MP-01 is the owner's step (Bulbe
 refuses it until then). The value head that orders a search's files is

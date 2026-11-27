@@ -13,7 +13,11 @@ it (``traits.rows_of`` of this search's own lists, asked once; ``value.order``) 
 sorted by their file's place in that order, the others left as they came; it is applied only to the three lists it
 was learned under, the store's active encoder the card it names, whole, and each source's texts embedded under its
 header -- otherwise, or when the vectors or the traits are silent, the passages keep their fused order and
-``silent["value"]`` says why. A search may ask the reranker to judge its first passages, read from that order as deep
+``silent["value"]`` says why. With a deep search (``deep.Deep``) and the head's order, the answer model chooses among
+the first files of that order (``deep.SHOWN``), each shown with the signatures of its three parts closest to the
+question by the vectors' cosine; the passages are then those parts of the files it chose, in its order, then the
+head's, none twice -- and the judge is not asked; without the head, it is not asked (``silent["deep"]``). A search
+may ask the reranker to judge its first passages, read from that order as deep
 as the reranker judges, then cut to k. A stage that cannot answer -- no encoder active,
 the engine missing, the governor holding the question, the bridge's or the reranker's model away -- is silent, and
 the search says why with its passages (``find``: ``Found(hits, silent)``, the silences its own; ``search`` gives the
@@ -60,6 +64,16 @@ def fuse(lists):
     return sorted(fused, key=lambda i: (-fused[i], i)), fused, why
 
 
+def _unique(hits):
+    """``hits`` with each part once, the first kept."""
+    seen, out = set(), []
+    for hit in hits:
+        if hit["part"] not in seen:
+            seen.add(hit["part"])
+            out.append(hit)
+    return out
+
+
 def _by_head(hits, ranks, pool=POOL):
     """The first ``pool`` passages sorted (stable) by their file's rank in a value head's order (``ranks``: (source,
     path) -> rank; two sources may hold one path), a passage of a file that is no candidate after them; the others as
@@ -83,14 +97,15 @@ class Searcher:
     TESTS_KEEP = 0.7
 
     def __init__(self, store, allow=("public", "private"), lexical_query=None, timeout_s=120.0, bridge=None,
-                 reranker=None, readers=None, sources=None, stop=None, head=None):
+                 reranker=None, readers=None, sources=None, stop=None, head=None, deep=None):
         """``bridge`` (``bridge.Bridge``) gives the words-matching lists their English and a second, rewritten,
         full-text list; ``reranker`` (``rerank.Reranker``) judges the first passages when a search asks it;
         ``readers`` read a source of documents (``Indexer.readers``); ``sources``, when given, the names of the only
         sources every stage and every citation read back may read (the agent's tool: those of the run's workspace);
         ``stop`` (a ``threading.Event``), once set, leaves out the stages that would call the encoder or the judge
         (a chat turn past its deadline), said; ``head`` (``value.shipped_head``: a ``value.Shipped``, or a
-        ``value.Refused`` said by each search), the value head that orders the files of a search of every stage."""
+        ``value.Refused`` said by each search), the value head that orders the files of a search of every stage;
+        ``deep`` (``deep.Deep``), the deep search that reorders the head's first files."""
         if bridge is not None and lexical_query is not None:
             raise ValueError("a searcher takes a bridge or a lexical_query, not both: the bridge gives the words")
         self.store = store
@@ -101,6 +116,7 @@ class Searcher:
         self.bridge, self.reranker, self.readers = bridge, reranker, readers
         self.stop = stop
         self.head = head
+        self.deep = deep
         self.silent = {}
         self._searching = threading.local()     # the silences of the search this thread runs (``find``)
 
@@ -328,6 +344,50 @@ class Searcher:
             return None
         return {tuple(found.files[i]): place for place, i in enumerate(ranked)}
 
+    def _deep_choice(self, query, ranks, scores, silent):
+        """(the files the deep search chose, in its order, each with the parts it was shown) or None, why said: the
+        head's first ``deep.SHOWN`` files, each with its ``deep.PARTS`` parts closest to the question by the
+        vectors' cosine (stable, a part without a vector last), each part's signature read from its source through
+        the store."""
+        from . import deep
+
+        files = sorted(ranks, key=ranks.get)[:deep.SHOWN]
+        cosine = {} if scores is None else {i: float(s) for i, s in zip(scores[0], scores[1])}
+        allowed, values = self._filter()
+        shown, read = [], {}
+        for source, path in files:
+            ids = [row[0] for row in self.store.db.execute(
+                f"SELECT p.id FROM part p JOIN file f ON f.id = p.file JOIN source s ON s.id = f.source "
+                f"WHERE s.name = ? AND f.path = ? AND {allowed} ORDER BY p.id", (source, path, *values))]
+            closest = sorted(ids, key=lambda i: -cosine.get(i, float("-inf")))[:deep.PARTS]
+            signatures = []
+            for part_id in closest:
+                cited = self.cite(part_id, 0.0, [])
+                if cited is None:
+                    signatures.append("")
+                    continue
+                if (source, path) not in read:
+                    read[(source, path)] = self.lines(cited)
+                lines = read[(source, path)]
+                signatures.append(deep.signature(lines[cited["first"] - 1:cited["last"]]) if lines else "")
+            shown.append(((source, path), closest, signatures))
+        picks = self.deep.choose(query, [(key[1], signatures) for key, _ids, signatures in shown], silent, self.stop)
+        return None if picks is None else [(shown[i][0], shown[i][1]) for i in picks]
+
+    def _deep_hits(self, chosen, order, fused, why, ranks, k):
+        """The passages of a deep search: the parts each chosen file was shown with, in its order, then the head's
+        POOL in its order, none twice, a part gone since the index was read left out, k at most. With k at most 10
+        and five files of three parts, the head's are seldom reached: as meant."""
+        hits = []
+        for place, (_key, part_ids) in enumerate(chosen, 1):
+            for part_id in part_ids:
+                cited = self.cite(part_id, fused.get(part_id, 0.0), list(why.get(part_id, [])) + [f"deep#{place}"])
+                if cited is not None:
+                    hits.append(cited)
+        cited = (self.cite(part_id, fused[part_id], why[part_id]) for part_id in order[:POOL * 4])
+        pool = _by_head(list(itertools.islice((c for c in cited if c is not None), POOL)), ranks)
+        return _unique(hits + pool)[:max(0, k)]
+
     def _find(self, query, k, stages, rerank, silent):
         self._searching.read = None
         shipped = self._head_plan(stages, silent) if k > 0 else None
@@ -336,6 +396,16 @@ class Searcher:
         ranks = None
         if shipped is not None:
             ranks = self._head_ranks(shipped, Listed(worded, lists, scores, silent), silent)
+        chosen = None
+        if self.deep is not None and k > 0:
+            if ranks is None:
+                silent["deep"] = "the value head did not order the files, and its order alone feeds the deep search"
+            else:
+                chosen = self._deep_choice(query, ranks, scores, silent)
+        if chosen is not None:
+            if rerank:
+                silent["rerank"] = "the deep search chose the files: the judge is not asked"
+            return Found(self._deep_hits(chosen, order, fused, why, ranks, k), silent)
         # A part gone since the index was read gives no citation: the next ones take its place, k at most -- or as
         # many as the reranker judges, before the cut to k; under a value head, POOL at least, sorted by it.
         judging = rerank and self.reranker is not None

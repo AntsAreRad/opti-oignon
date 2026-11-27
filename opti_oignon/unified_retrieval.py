@@ -299,7 +299,11 @@ def _project_turn(project_id: str, query: str) -> Any:
             return None
         raise
     paths = [pf.file_path for pf in project_store.list_files(project_id)] if project_store is not None else []
-    return _turn_passages(project_id, paths, query)
+    try:
+        project = project_store.get_project(project_id) if project_store is not None else None
+    except Exception:  # noqa: BLE001 - the project's settings unread: its deep search stays off
+        project = None
+    return _turn_passages(project_id, paths, query, settings=getattr(project, "settings", None))
 
 
 def _default_sources(

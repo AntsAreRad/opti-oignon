@@ -32,6 +32,9 @@ checkpoint_before_apply = True
 CALLER = "chat"
 # The option a backend reads one call's deadline from (``inference_backend.TIMEOUT_OPTION``).
 TIMEOUT_OPTION = "timeout"
+# The option a backend reads a JSON schema the answer must follow from (``inference_backend.SCHEMA_OPTION``: Ollama's
+# ``format``).
+SCHEMA_OPTION = "schema"
 # French words, without their accents (an accent is counted apart): two of them, or one and an accent, make a
 # question French. See ``words`` for what a word is.
 FRENCH = frozenset("""le la les un une des du de et est sont au aux ce cette ces qui que qu quoi quel quelle quels
@@ -188,10 +191,12 @@ class Asker:
         # judge's and the map cards' follow where the resident model sits).
         self.model, self.timeout_s, self.caller, self.processor = model, timeout_s, caller, processor
 
-    def ask(self, prompt, num_predict, system=None, timeout_s=None, stop=None):
+    def ask(self, prompt, num_predict, system=None, timeout_s=None, stop=None, schema=None, keep_alive=None):
         """The model's answer, within ``timeout_s`` (the asker's own when None) for the resolution and the call
         together; ``stop`` (a ``threading.Event``), set before the call leaves -- the backend resolved and the
-        admission given --, sends nothing, the admission handed back (a chat turn past its deadline, 263)."""
+        admission given --, sends nothing, the admission handed back (a chat turn past its deadline, 263).
+        ``schema``, a JSON schema the answer must follow (the engine's constrained decoding); ``keep_alive``, the
+        residence sent when the admission names none (the caller's: the deep search sends the answer calls')."""
         model = self.model
         seconds = self.timeout_s if timeout_s is None else timeout_s
         vectors.machine_rule()      # its first import paid here, never on the call's own time
@@ -227,12 +232,14 @@ class Asker:
                 raise AskError(f"{model} held by the governor: {reason}")
         left = max(deadline - time.monotonic(), 0.001)
         options = {"temperature": 0.0, "seed": 0, "num_predict": num_predict, TIMEOUT_OPTION: left}
+        if schema is not None:
+            options[SCHEMA_OPTION] = schema
         admitted_ctx = getattr(decision, "num_ctx", None)
         if admitted_ctx:
             options["num_ctx"] = int(admitted_ctx)
         if getattr(backend, "name", "") == "llama_server":
             options["max_tokens"] = num_predict     # the bound a llama-server reads
-        keep_alive = getattr(decision, "keep_alive", None)
+        keep_alive = getattr(decision, "keep_alive", None) or keep_alive
         extra = {"keep_alive": keep_alive} if keep_alive else {}
         messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
 
