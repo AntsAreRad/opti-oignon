@@ -64,6 +64,9 @@ STORES: tuple[Entry, ...] = (
           ONE_USER),
     Entry("the onion's store (keyed by conversation)", ("*",), ("memory/librarian.py", "memory/onion_store.py"),
           DRAWN, ONE_USER),
+    Entry("the turn index (every turn of a conversation and its vector; filled only while the onion is on; "
+          "memory.yaml's turn_index turns it off)",
+          ("turn_index.db",), ("turn_index.py",), WORDS, ONE_USER, failures=("the turn index",)),
     Entry("response/semantic caches (conversation-scoped)", ("response_cache.db", "semantic_cache.db"),
           ("response_cache.py", "semantic_cache.py", "cached_answers.py", "rag_store.py", "projects.py",
            "notes/notes_store.py", "agent/skills.py", "memory/canonical_store.py"), DRAWN, ONE_USER,

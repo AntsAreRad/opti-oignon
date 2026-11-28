@@ -10,3 +10,17 @@ trash_days: 30
 # facts are recalled without their vector signal (keywords and category
 # only), said in the log. A number from 0.1 to 60; any other value keeps 5.
 facts_query_deadline_s: 5
+
+# The turn index (block 280): every turn of a conversation kept with its
+# J3 v4 vector, searched by the words typed, and laid by the onion as an
+# excerpt after its own memory. On as shipped: measured on in block 280
+# (LoCoMo, 297 questions never read before), it raised the judge's score
+# from 0.25 to 0.46, for about 9 s more per answer on the measuring machine,
+# paid only once turns have left the onion's window. It follows the onion:
+# with the onion off, no new turn is kept or encoded. false turns it off.
+# The question is encoded within query_deadline_s seconds, else the BM25
+# alone ranks; without the oo-j3v4 encoder the BM25 alone ranks every turn
+# (not measured).
+turn_index:
+  enabled: true
+  query_deadline_s: 5

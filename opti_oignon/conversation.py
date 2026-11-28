@@ -891,6 +891,12 @@ def _forget_response_cache(conv_id: str) -> int:
     return forget_conversation(conv_id)
 
 
+def _forget_turn_index(conv_id: str) -> int:
+    """The turn index's parts and vectors of the conversation (block 280): none where the index never ran."""
+    from opti_oignon.turn_index import forget_conversation
+    return forget_conversation(conv_id)
+
+
 def _forget_facts(conv_id: str) -> int:
     from opti_oignon.memory.dedup import forget_conversation
 
@@ -972,6 +978,7 @@ _FORGETTERS = (
     ("semantic cache", "opti_oignon.semantic_cache", _forget_semantic_cache, True),
     ("response cache", "opti_oignon.response_cache", _forget_response_cache, True),
     ("facts", "opti_oignon.memory.dedup", _forget_facts, True),
+    ("turn index", "opti_oignon.turn_index", _forget_turn_index, True),
     ("sandbox audit", "opti_oignon.sandbox_manager", _forget_sandbox_audit, True),
     ("code outputs", "opti_oignon.code_executor", _forget_code_outputs, True),
     ("sync change feed", "opti_oignon.veilid.change_feed", _forget_sync_feed, True),

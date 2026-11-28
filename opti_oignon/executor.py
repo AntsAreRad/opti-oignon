@@ -215,17 +215,62 @@ def _journal_on(conversation_id: str | None, switch: bool | None = None) -> bool
         return False
 
 
+def _turn_index_on() -> bool:
+    """Whether ``memory.yaml`` turns the turn index on (block 280; on as shipped, measured before it shipped): read
+    without importing the index, so a turn with it off reaches no module of it. A file that does not read is off."""
+    try:
+        import yaml
+
+        from .config import CONFIG_DIR
+
+        raw = yaml.safe_load((CONFIG_DIR / "memory.yaml").read_text(encoding="utf-8")) or {}
+        section = raw.get("turn_index") if isinstance(raw, dict) else None
+        return isinstance(section, dict) and section.get("enabled") is True
+    except Exception:
+        return False
+
+
+def _turn_index_for(conversation_id: str | None):
+    """The turn index the librarian is handed for this conversation's turn (``plan_window(index=)``), or None: the
+    switch off, no conversation, or an index that cannot be had."""
+    if not conversation_id or not _turn_index_on():
+        return None
+    try:
+        from . import turn_index
+
+        return turn_index.index_for(conversation_id)
+    except Exception as e:
+        logger.debug(f"Turn index unavailable: {e}")
+        return None
+
+
 def journal_on(conversation_id: str | None) -> bool:
     """Whether the onion lays this conversation's turn as its journal, as ``Executor.execute`` reads it: for a
     caller that reads it once for a turn of its own and hands it on (``execute(journal=...)``)."""
     return _journal_on(conversation_id)
 
 
+def _onion_on_for(curate: bool | None) -> bool:
+    """Whether a saved turn's index pass runs (block 280): the onion alone reads the turn index, so its pass follows
+    the onion's switch -- ``curate`` as the caller read it for its turn, else its own read now; absent or unreadable,
+    off, and no new turn is kept or encoded."""
+    if curate is not None:
+        return bool(curate)
+    if _onion_enabled is None:
+        return False
+    try:
+        return bool(_onion_enabled())
+    except Exception as e:
+        logger.debug(f"Onion switch unreadable at the turn index's pass, read off: {e}")
+        return False
+
+
 def _offer_to_memory(conversation_manager, conversation_id: str, curate: bool | None = None) -> None:
     """Offer a saved turn to the memory's write side, each offer handed the mirror's read of the conversation from
     the store it was saved to (``conversation_manager``) -- every turn with its origin -- and neither ever breaking
     the turn: once to the auto-capture, which keeps only what the user typed, then once to the librarian's curation
-    when ``curate`` says the onion is on (None: when its switch reads on now)."""
+    when ``curate`` says the onion is on (None: when its switch reads on now), and, the turn index on, once to its
+    pass on the same condition (``_onion_on_for``)."""
     if _maybe_capture is not None:
         try:
             _maybe_capture(
@@ -243,6 +288,13 @@ def _offer_to_memory(conversation_manager, conversation_id: str, curate: bool | 
                 )
         except Exception as _lib_err:
             logger.debug(f"Librarian skipped: {_lib_err}")
+    if _turn_index_on() and _onion_on_for(curate):
+        try:
+            from . import turn_index
+
+            turn_index.after_turn(conversation_id, conversation_manager)
+        except Exception as _index_err:
+            logger.debug(f"Turn index skipped: {_index_err}")
 
 
 def offer_saved_turn(store, conversation_id: str | None, *, journal: bool | None = None) -> bool:
@@ -2762,6 +2814,7 @@ class Executor:
                 system=system, turn=turn, wrap=_wrap_untrusted, tail=list(tail), model_window=bound[0],
                 messages=messages, withdrawn=_withdrawn_sources(),
                 **({"tools": tuple(tools)} if tools is not None else {}),
+                **({"index": _index} if (_index := _turn_index_for(conversation_id)) is not None else {}),
             )
             refusal = getattr(plan, "refusal", None)
             if refusal is not None:

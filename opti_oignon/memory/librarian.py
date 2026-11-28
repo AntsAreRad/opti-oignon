@@ -2802,6 +2802,104 @@ def _shown_again(state, before, sticky, shares, counted, wrap):
             state.flesh.show(turn.get("turn_id"), [[kind, piece] for kind, piece in reduced])
 
 
+def _index_turns(state, asked, lineage):
+    """The turns the turn index's excerpt may show, as ``peels.index_window`` reads them: the standing turns of the
+    state -- the Cellar's spans not superseded, then the Flesh, the active branch's alone -- in time order, the
+    user's and the assistant's, each known by its role, its words and their occurrence in that order, placed in the
+    day the index gives it; a turn a withdrawal reached, or one the index has no day for, is not one of them."""
+    from collections import Counter
+
+    from .peels import index_turn_id, turn_label, withheld
+
+    standing = [r for r in state.ledger.all() if r.kind != "superseded" and state.cellar.has(r.key)]
+    turns = [t for r in standing for t in state.cellar.get(r.key)] + state.flesh.turns()
+    seen, out = Counter(), []
+    for t in turns:
+        role, text = t.get("role"), str(t.get("text", ""))
+        if role not in ("user", "assistant") or not text.strip():
+            continue
+        k = seen[(role, text)]
+        seen[(role, text)] += 1
+        if not withheld(turn_label(t, lineage), asked.withdrawn):
+            out.append({"id": index_turn_id(role, text, k), "turn": t})
+    return turns, out
+
+
+def _index_bound(placed, gate):
+    """The librarian's rule for an order of the user's in the excerpt (``peels._ordering``): a turn holding one is
+    shown with every turn holding a bare retraction typed after it, as one item -- or, its seed dropped by the
+    window, not at all. None with no table of directives (the window then shows what the rule measured)."""
+    from .peels import _ordering, load_gate
+    from .probes import generate_probes
+
+    span = [item["turn"] for item in placed]
+    table = gate if gate is not None and gate.directives is not None else load_gate()
+    if table.directives is None:
+        return None
+    orders, later = _ordering(span, generate_probes(span, table.lexicon), table)
+    if not orders:
+        return None
+    at = {str(item["turn"].get("turn_id", "")): i for i, item in enumerate(placed)}
+    held = {}
+    for order in orders:
+        held.setdefault(at.get(order[0]), set()).update(at[b[0]] for b in later.get(order, ()) if b[0] in at)
+
+    def bound(chosen):
+        return set(chosen) | {j for i in chosen for j in held.get(i, ())}
+
+    return bound
+
+
+def _index_excerpt(state, asked, memory, cap, lineage, counted):
+    """The turn index's excerpt as a memory item, or None, why logged (block 280): the seeds the index gives for the
+    words typed, those the librarian holds in its active branch and the Flesh does not lay already, and their
+    neighbours within their day, rendered by the rule measured (``peels.index_window``) from its own turns, under
+    the label of the turns it shows. Its room: the memory's cap less what the memory the plan kept takes -- laid
+    after it, in whole turns, the lowest seeds left out first. With the onion on no facts block is composed (the
+    journal lays its own memory): no place is kept for one."""
+    from .composer import fit_kind
+    from .peels import index_window, join_labels, turn_label
+
+    try:
+        ranking, days = asked.index(asked.typed)
+    except Exception as exc:  # noqa: BLE001 - an index that fails lays no excerpt
+        logger.info("turn index: no excerpt (%s)", type(exc).__name__)
+        return None
+    if not ranking or state is None:
+        return None
+    _turns, standing = _index_turns(state, asked, lineage)
+    placed = []
+    for item in standing:
+        if item["id"] in days:
+            n, date = days[item["id"]]
+            turn = item["turn"]
+            placed.append({"id": item["id"], "turn": turn, "session": n, "date": date,
+                           "line": f"{turn.get('role')}: {turn.get('text', '')}"})
+    where = {item["id"]: i for i, item in enumerate(placed)}
+    laid = {str(t.get("turn_id", "")) for t in state.flesh.turns()}
+    flesh = {item["id"] for item in placed if str(item["turn"].get("turn_id", "")) in laid}
+    seeds = [where[pid] for pid in ranking if pid in where and pid not in flesh]
+    if not seeds:
+        return None
+    taken = 0
+    if memory:
+        _kept, _all, placed_memory = fit_kind("memory", memory, cap, asked.wrap, counted)[:3]
+        taken = counted(placed_memory) if placed_memory else 0
+    room = cap - taken
+    bound = _index_bound(placed, asked.gate)
+    for _ in range(8):
+        if room <= 0:
+            return None
+        chosen, text = index_window(placed, seeds, room, counted, bound=bound)
+        label = join_labels(turn_label(placed[i]["turn"], lineage) for i in sorted(chosen))
+        item = ("memory", "index:turns", text, ("index", "turns"), (tuple(label[0]), tuple(label[1])))
+        kept = fit_kind("memory", memory + [item], cap, asked.wrap, counted)[0]
+        if len(memory) in kept and counted(text) <= room:
+            return item
+        room -= max(1, counted(text) - room) if counted(text) > room else max(1, room // 8)
+    return None
+
+
 def _documents_rung(asked, system, pinned, charge, shares, counted, held):
     """``((rung, refusal), turn, documents, document share, kinds borrowed, excerpts)`` for a turn and its
     documents (279b).
@@ -2866,7 +2964,8 @@ def _digest_text(*parts):
 
 
 def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), model_window=None, messages=None,
-                withdrawn=(), recalled=(), config=None, budgets=None, journal=None, ladder=None, gate=None, tools=()):
+                withdrawn=(), recalled=(), config=None, budgets=None, journal=None, ladder=None, gate=None, tools=(),
+                index=None):
     """Plan the turn's window before it is admitted: the rung to ask the governor for, or why none. Never raises.
 
     ``count`` is the counter of the turn, for ``model``: every part is
@@ -2940,6 +3039,7 @@ def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), m
     try:
         plan = _plan(conversation_id, model=model, count=count, system=system, turn=turn, wrap=wrap, tail=tail,
                      model_window=model_window, messages=messages, withdrawn=withdrawn, recalled=recalled,
+                     index=index,
                      config=config, budgets=budgets, journal=journal, ladder=ladder, gate=gate, tools=tools)
     except BudgetError as exc:
         plan = Plan(refusal=_refusal_of(exc))
@@ -2982,7 +3082,7 @@ def _tail_sources(tail):
 
 
 def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_window, messages, withdrawn, recalled,
-          config, budgets, journal, ladder, gate, tools=()):
+          config, budgets, journal, ladder, gate, tools=(), index=None):
     from .composer import _part, _rendered, _whole, load_budgets, load_journal
     from .peels import CUT, join_labels, load_gate, load_ladder, turn_label
 
@@ -3046,7 +3146,7 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
         withdrawn=frozenset(withdrawn or ()), recalled=tuple(recalled or ()), model_window=model_window,
         counted=counted, wrap=wrap, budgets=budgets, journal=journal, ladder=ladder, unheld=unheld,
         tooled=bool(schemas), tools=max((_part("tools", text, "tools", counted)[2] for text in schemas), default=0),
-        gate=gate, brought=frozenset(source[0] for source in sources), typed=_typed_words(current),
+        gate=gate, brought=frozenset(source[0] for source in sources), typed=_typed_words(current), index=index,
     )
     cost = _turn_cost(counted, wrap, journal.message_overhead)
     sticky = _sticky(budgets, model_window)
@@ -3111,8 +3211,12 @@ class _Asked:
     tools: int = 0
     gate: object = None
     brought: frozenset = frozenset()
-    # The words the user typed (``_typed_words``): what a document's excerpts are chosen by.
+    # The words the user typed (``_typed_words``): what a document's excerpts are chosen by, and the turn index's
+    # question.
     typed: str = ""
+    # The turn index (block 280): called with the words typed, the seeds in rank order and each part's day; None, no
+    # excerpt.
+    index: object = None
 
 
 def _read(state, asked):
@@ -3257,6 +3361,10 @@ def _read(state, asked):
             copies = tuple(item[1] for index, item in enumerate(memory) if index not in kept and item[1] in originals)
             trimmed = sum(1 for index, item in enumerate(memory) if index not in kept and item[1] not in originals)
             memory = [memory[index] for index in kept]
+        if asked.index is not None and asked.wrap is not None:
+            excerpt = _index_excerpt(state, asked, memory, cap, lineage, counted)
+            if excerpt is not None:
+                memory.append(excerpt)
     return {"rung": rung, "budget": budget, "prev": state.journal if state is not None else None, "pinned": pinned,
             "turn": asked.turn, "document_share": document_share, "borrowed": borrowed, "excerpts": excerpts,
             "region": region, "digest": digest, "laid_turns": laid_turns, "memory": memory, "trimmed": trimmed,

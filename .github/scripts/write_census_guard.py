@@ -404,6 +404,13 @@ STORES = {
                "owe_vector": "a fact's vector owed a drop or an add, for the trash's pass; it carries no content"},
         reason="the rows behind the facts, which the retriever reads",
     ),
+    "turn_index": _store(
+        "opti_oignon/turn_index.py", classes=("TurnIndexStore",), accesses=("get_turn_index",),
+        writes=("add_parts", "set_vectors", "withdraw", "forget_conversation", "clear"),
+        functions=("forget_conversation", "clear", "ingest", "encode", "run_pass", "after_turn"),
+        quiet=("withdraw", "forget_conversation", "clear"),
+        reason="every turn of a conversation and its vector, which the librarian lays as an excerpt (block 280)",
+    ),
     "facts_vectors": _store(
         "opti_oignon/memory/vector_store.py", classes=("MemoryVectorStore",), accesses=("get_vector_store",),
         writes=("add", "update", "delete", "clear"), quiet=("delete", "clear"),
@@ -708,8 +715,13 @@ EXEMPT = {
         "quiet", "a deletion unlinks the conversation it deletes from every project"),
     ("opti_oignon/conversation.py", "facts"): (
         "quiet", "a deletion erases the facts the model drew from the conversation it deletes"),
+    ("opti_oignon/conversation.py", "turn_index"): (
+        "quiet", "a deletion forgets the turn index's parts of the conversation it deletes (block 280)"),
     ("opti_oignon/memory/trash.py", "facts"): (
         "quiet", "the trash erases the facts the user deleted, past its days or at the user's asking"),
+    ("opti_oignon/executor.py", "turn_index"): (
+        "transcript", "after a saved turn, the turn index keeps the conversation's own turns, the user's and the "
+                      "assistant's, with their vectors, and lets a withdrawn one go (block 280; off as shipped)"),
     ("opti_oignon/executor.py", "conversation"): (
         "transcript", "the turn's messages, their model and task type, and the summary of the conversation's own "
                       "older messages, read back in their place"),
@@ -783,6 +795,7 @@ EXEMPT = {
     ("opti_oignon/user_data_manager.py", "documents"): ("quiet", "the user's own erasure"),
     ("opti_oignon/user_data_manager.py", "facts_canonical"): ("quiet", "the user's own erasure"),
     ("opti_oignon/user_data_manager.py", "facts_vectors"): ("quiet", "the user's own erasure"),
+    ("opti_oignon/user_data_manager.py", "turn_index"): ("quiet", "the user's own erasure"),
     ("opti_oignon/user_data_manager.py", "legacy"): ("quiet", "the user's own erasure"),
     ("opti_oignon/user_data_manager.py", "notes"): ("quiet", "the user's own erasure"),
     ("opti_oignon/user_data_manager.py", "projects"): ("quiet", "the user's own erasure"),
@@ -814,6 +827,8 @@ ARGUED_SITES = {
         ("ChatSession._adopt_memory", "adopt"),),
     ("opti_oignon/executor.py", "semantic_cache"): (
         ("Executor.execute_cascade", "put"), ("Executor.execute_speculative", "put"),),
+    ("opti_oignon/executor.py", "turn_index"): (
+        ("_offer_to_memory", "after_turn"),),
     ("opti_oignon/executor.py", "conversation"): (
         ("Executor._summarize_old_messages", "update_conversation_metadata"), ("Executor.execute", "add_message"),
         ("Executor.execute", "add_message"), ("Executor.execute", "add_message"),

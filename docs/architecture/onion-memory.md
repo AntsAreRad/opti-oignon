@@ -123,6 +123,22 @@ the request's label is their union. The memory shows nothing a withdrawal
 reached: a peel or a recalled span standing on a source the user withdrew
 is left out, and the window says what it left out.
 
+The turn index (block 280, `opti_oignon/turn_index.py`; on as shipped,
+`turn_index.enabled` in `opti_oignon/config/memory.yaml`) takes in every
+turn of a conversation, the user's and the assistant's, with its J3 v4
+vector, in a SQLCipher store of its own, while the onion is on: the pass
+after a saved turn makes the store the conversation's current turns and
+encodes the new ones as background work. The words the user typed rank
+its turns -- their BM25 fused with the cosine of their vectors, the BM25
+alone when the question is not encoded within `query_deadline_s` -- and
+the librarian renders the best with their two neighbours on each side
+within their day, from its own state, as one more memory item after the
+onion's own memory, under the label of the turns it shows: a turn a
+withdrawal reached, one of another branch and one the Flesh lays already
+are never shown; an order of the user's is shown with the bare
+retraction typed after it, or not at all; its room is the memory's cap
+less what the onion's memory takes, the lowest seeds left out first.
+
 The executor reads the model's window as the context manager gives it --
 its configuration, its table of models, what Ollama says of the model,
 else its default of 8192; 32768 only without the context manager --

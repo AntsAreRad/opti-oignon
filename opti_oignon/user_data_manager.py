@@ -236,6 +236,15 @@ def _get_mycelium_stores() -> Any:
         return None
 
 
+def _get_turn_index() -> Any:
+    """The turn index: every turn of each conversation and its vector (block 280)."""
+    try:
+        from opti_oignon.turn_index import clear
+        return clear
+    except ImportError:
+        return None
+
+
 def _get_feedback() -> Any:
     """The feedback store: each rating and its words, a conversation's or none."""
     try:
@@ -382,6 +391,8 @@ WIPE_NOT_COVERED = (
     "artifacts (stored in conversation metadata)",
     "conversation branches store (single-user)",
     "the onion's store (keyed by conversation)",
+    "the turn index (every turn of a conversation and its vector; filled only while the onion is on; "
+    "memory.yaml's turn_index turns it off)",
     "response/semantic caches (conversation-scoped)",
     "offline queue (single-user)",
     "sandbox audit's words (single-user; the record of what ran is retained)",
@@ -433,6 +444,8 @@ WIPE_SINGLE_USER = (
     "artifacts (stored in conversation metadata)",
     "conversation branches store (single-user)",
     "the onion's store (keyed by conversation)",
+    "the turn index (every turn of a conversation and its vector; filled only while the onion is on; "
+    "memory.yaml's turn_index turns it off)",
     "response/semantic caches (conversation-scoped)",
     "offline queue (single-user)",
     "sandbox audit's words (single-user; the record of what ran is retained)",
@@ -1674,10 +1687,10 @@ class UserDataDeleter:
     @staticmethod
     def _empty_copies() -> list[str]:
         """Single-user mode: the stores that only keep copies of the user's words emptied whole, overwritten -- the
-        coding agent's decision preferences, the humanizer's feedback, the learned router's queries and its model,
-        the command line's history, the feedback store, the knowledge base's search log, the code execution
-        outputs, the Mycelium's stores; each that could not be, named. A store whose file is not there holds none,
-        and is not created; one whose module does not load is not asked."""
+        coding agent's decision preferences, the humanizer's feedback, the learned router's queries and its
+        model, the command line's history, the feedback store, the knowledge base's search log, the code
+        execution outputs, the Mycelium's stores, the turn index; each that could not be, named. A store whose
+        file is not there holds none, and is not created; one whose module does not load is not asked."""
         failed = []
         for label, held in (("decision preferences", _get_decision_preferences),
                             ("humanizer feedback", _get_humanizer_feedback),
@@ -1686,7 +1699,8 @@ class UserDataDeleter:
                             ("feedback store", _get_feedback),
                             ("knowledge base search log", _get_knowledge_base_searches),
                             ("code execution outputs", _get_code_outputs),
-                            ("the Mycelium's indexes", _get_mycelium_stores)):
+                            ("the Mycelium's indexes", _get_mycelium_stores),
+                            ("the turn index", _get_turn_index)):
             try:
                 empty = held()
                 if empty is not None:

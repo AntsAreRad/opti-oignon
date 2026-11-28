@@ -233,6 +233,17 @@ that waits, so nothing deleted meanwhile comes back with the migration.
 `python3 -m opti_oignon.db_encryption check` names each such store and
 the command that moves it.
 
+The turn index (block 280), on as shipped and filled only while the
+onion is on, holds every turn of a conversation, the user's and the
+assistant's, word for word, with its vector, in `turn_index.db` in the
+data folder, opened through `safe_connect` and encrypted with SQLCipher
+like every other database. Its texts are encoded only by an engine on
+this machine, the Mycelium's encoder. It is never synced or backed up;
+a deleted conversation's turns leave it, and the account's wipe empties
+it. `turn_index.enabled: false` in `opti_oignon/config/memory.yaml`
+turns it off. Switched off, by the onion or by `turn_index.enabled:
+false`, it keeps what it holds until a deletion or the wipe.
+
 The Mycelium's stores (the search of a project's code and documents),
 one `*.db` per corpus under `opti_oignon/data/mycelium/`, are opened
 through `safe_connect` and encrypted with SQLCipher like every other

@@ -2191,6 +2191,57 @@ def choose_excerpts(text, query, fits, rank=None):
     return sorted(chosen), parts, fell
 
 
+# The turn index's excerpt (block 280), rendered here from the librarian's own turns: the rule the index was measured
+# with, ported to the bit (the harness's ``locomo_index.py``: neighbourhood, render, window), its only difference the
+# cap, counted in tokens by the turn's counter (``count``) where the harness counted characters.
+INDEX_HEADER = "Excerpts of the conversation, in time order:"
+INDEX_GAP = "[...]"
+INDEX_SEEDS, INDEX_NEIGHBOURS = 20, 2
+
+
+def index_turn_id(role, text, k=0):
+    """What a turn is known by in the turn index (``turn_index.turn_id``): its role, its words, and which of the
+    conversation's turns of the same role and words it is (``k``, from 0, in their order)."""
+    return hashlib.sha256(f"{role}\x00{text}\x00{k}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def index_neighbourhood(turns, i):
+    """The turn and its INDEX_NEIGHBOURS on each side within its session."""
+    return [j for j in range(i - INDEX_NEIGHBOURS, i + INDEX_NEIGHBOURS + 1)
+            if 0 <= j < len(turns) and turns[j]["session"] == turns[i]["session"]]
+
+
+def index_render(turns, chosen):
+    """The excerpt: the fixed line, the session's date at each change of session, a gap mark between non-adjacent
+    turns of a session."""
+    lines, last = [INDEX_HEADER], None
+    for i in sorted(chosen):
+        t = turns[i]
+        if last is None or turns[last]["session"] != t["session"]:
+            lines.append(f"[Session {t['session']}, {t['date']}]" if t["date"] else f"[Session {t['session']}]")
+        elif i != last + 1:
+            lines.append(INDEX_GAP)
+        lines.append(t["line"])
+        last = i
+    return "\n".join(lines)
+
+
+def index_window(turns, ranking, cap, count, seeds=INDEX_SEEDS, bound=None):
+    """The first ``seeds`` turns of the ranking with their neighbours, the lowest-ranked seeds dropped until the
+    excerpt fits the cap (``count`` tokens). (chosen turn indices, excerpt). ``bound``, when given, turns the chosen
+    set into the one shown -- the librarian's rule for an order and its retractions -- before the excerpt is
+    rendered and counted."""
+    kept = list(ranking[:seeds])
+    while True:
+        chosen = {j for i in kept for j in index_neighbourhood(turns, i)}
+        if bound is not None:
+            chosen = bound(chosen)
+        text = index_render(turns, chosen)
+        if count(text) <= cap or len(kept) <= 1:
+            return chosen, text
+        kept.pop()
+
+
 _RANK_FAILED = set()
 
 

@@ -11,6 +11,35 @@ package costs.
 
 ### Added
 
+- The turn index lays an excerpt of the conversation's own earlier
+  turns in the onion's window (block 280, `opti_oignon/turn_index.py`,
+  `memory/librarian.py` and `memory/peels.py`; contracts TI1-TI17). On
+  as shipped (`turn_index.enabled` in `opti_oignon/config/memory.yaml`;
+  `false` turns it off), and only with the onion: with the onion off no
+  new turn is kept or encoded. Each turn of a conversation, the user's and
+  the assistant's, is kept with its J3 v4 vector (`oo-j3v4`, encoded on
+  this machine as background work: a pass of at most 32 texts on the
+  processor, a larger one waiting for the card) in a SQLCipher store of
+  its own, `turn_index.db`: never synced or backed up, a deleted
+  conversation's turns gone from it, emptied by the account's wipe. The
+  words the user typed rank the turns (their BM25 fused with the
+  cosine; the BM25 alone when the question is not encoded within 5 s,
+  or with no encoder), and the librarian renders the best with their
+  two neighbours on each side within their day, from its own state,
+  after the onion's own memory, within the memory's room: a turn a
+  withdrawal reached, one of another branch and one the window lays
+  already are never shown; an order of the user's is shown with the
+  bare retraction typed after it, or not at all. Measured on 297 LoCoMo
+  questions never read before, at the 16 384 rung, judged by the
+  answering model: 0.249 without it, 0.458 with it (+0.209, 95 %
+  interval +0.168 to +0.246 with the conversations resampled; each of
+  the nine up), for about 4 300 tokens of excerpt and 9 s more per
+  answer on the measuring machine, paid once turns have left the onion's
+  window. Not measured: the BM25 alone; a long conversation's older
+  turns rank by their words alone until the card frees for their
+  vectors; with the onion switched off after it ran, a turn withdrawn,
+  edited or retried stays in the store, never shown, until a pass with
+  the onion on, a deletion or the wipe.
 - A long pasted or attached text document is reduced to excerpts
   instead of refusing the turn (block 279b, `opti_oignon/memory/peels.py`
   and `librarian.py`; contracts PX1-PX25). A text document over its share
