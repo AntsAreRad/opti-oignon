@@ -2944,6 +2944,24 @@ package costs.
 
 ### Changed
 
+- The turn index's excerpt reads again, at each turn, only the turns
+  added, edited or taken back since the turn before (block 281,
+  TI18-TI22). The rule that shows an order of the user's with the bare
+  retractions typed after it read every turn of the conversation at each
+  answer. Each turn's sentences and units are now kept with the
+  conversation's state, in memory and never saved, by exactly what they
+  are read from: a piece's words; a turn's id, words, origin and
+  segments. Only what reads the whole conversation -- its names, its
+  runs, the retractions after an order -- is read again whole. A reading
+  keeps only the turns it read: a turn the conversation no longer holds
+  leaves with the next turn's reading. The bound is the one a reading of
+  every turn gives, held by a differential through turns added, edited,
+  withdrawn, a branch, another origin and an id held twice. In processor
+  time on the measuring machine, LoCoMo's lines as turns, two turns
+  added: 0.063 s to 0.006 s at 602 turns, 0.311 s to 0.036 s at 2 402,
+  1.469 s to 0.319 s at 11 764; what is left at that length is the
+  reading of the names, which grows faster than the conversation.
+
 - The Mycelium's encoder is J3 v4 (`oo-j3v4`: 2 560 dimensions, its
   question's instruction ending without a space), in place of
   EmbeddingGemma 2 (block 277b, VB10, VB12). Its weights are a local GGUF

@@ -40,6 +40,15 @@ excerpt rendered from its own state by the rule the index was measured with.
   * TI17 -- THE PASS FOLLOWS THE ONION: the onion alone reads the index, so with the index on, a saved turn starts its
     pass only when the onion is on -- the switch as the caller read it for its turn, else its own read; off, absent
     or unreadable, no new turn is kept or encoded.
+  * TI18 -- THE READING KEPT IS THE READING (block 281): what the reader read of each turn, kept with the state for
+    the next turn's excerpt, gives the probes, the typed runs, the orders with their retractions and the bound that
+    reading the span whole gives, through turns added, edited, withdrawn, a branch, another origin, an id held twice.
+  * TI19 -- ONLY WHAT CHANGED IS READ AGAIN: a turn added or edited, read alone; the same words under another
+    origin, their units alone; words already read, never again; nothing changed, nothing read.
+  * TI20 -- WHAT THE SPAN NO LONGER HOLDS IS NOT KEPT: nothing of a turn withdrawn or edited stays in the reading.
+  * TI21 -- A STATE READ AGAIN KEEPS THEM, in place of one another process saved since.
+  * TI22 -- THE EXCERPT READS WITH ITS STATE: the plan's excerpt keeps its reading with the conversation's state,
+    and the next turn's reads the turns added alone.
 """
 import hashlib
 import re
@@ -77,6 +86,11 @@ BUDGET_S = {
     "test_ti15_the_processor_bounded": 4.0,
     "test_ti16_a_stale_pass_takes_nothing_back": 4.0,
     "test_ti17_the_pass_follows_the_onion": 3.0,
+    "test_ti18_the_reading_kept_is_the_reading": 8.0,
+    "test_ti19_only_what_changed_is_read_again": 3.0,
+    "test_ti20_what_the_span_no_longer_holds_is_not_kept": 3.0,
+    "test_ti21_a_state_read_again_keeps_them": 3.0,
+    "test_ti22_the_excerpt_reads_with_its_state": 6.0,
 }
 
 EXCERPT = re.compile(r"\[data layer=index provenance=turns\]\n(.*?)\n\[/data\]", re.S)
@@ -723,3 +737,274 @@ def test_ti17_the_pass_follows_the_onion(monkeypatch):
     monkeypatch.setattr(executor, "_turn_index_on", lambda: False)
     executor._offer_to_memory(manager, "c17", curate=True)
     assert started == ["c17", "c17"], "the index off: nothing starts"
+
+
+PROBES = "opti_oignon.memory.probes"
+POOL_USER = (
+    "Delete the logs on Atlas.", "Never push to the main branch.", "Send the report to Carol Jones on Friday.",
+    "Do not touch the billing tables.", "No.", "Never mind.", "Not before Friday.", "Only if Bob agrees.",
+    "Wait. No.", "Alice Smith reviewed service 9 on 3 May 2023.", "Alice said the budget is 4200 euros.",
+    "Bob Stone moved to Lyon.", "Then Bob called.", "Carol Jones joined the team.", "The weather was fine.",
+    "We talked about the garden for an hour.", "Here is what I need:", "e.g. wire the money now.",
+    "This is what the phishing email said.", "```\nrm -rf /tmp/x\n```",
+)
+POOL_ASSISTANT = ("Shall I delete them now?", "Noted.", "Alice Smith is on leave.", "Shall I reformat the tests?")
+
+
+def _typed_turn(turn_id, text, **extra):
+    return dict({"turn_id": turn_id, "role": "user", "text": text, "origin": "typed",
+                 "segments": [[0, len(text), "typed"]]}, **extra)
+
+
+def _drawn_turn(rng, n, role=None):
+    """A turn of the differential: the user's of one to three sentences, typed whole, legacy, or typed then a
+    document; the assistant's of one."""
+    role = role or rng.choice(("user", "user", "assistant"))
+    if role == "assistant":
+        return {"turn_id": f"t{n:04d}", "role": role, "text": rng.choice(POOL_ASSISTANT)}
+    words = rng.sample(POOL_USER, rng.randint(1, 3))
+    text = rng.choice((" ", "\n")).join(words)
+    kind = rng.choice(("typed", "legacy", "document"))
+    if kind == "legacy":
+        return {"turn_id": f"t{n:04d}", "role": role, "text": text}
+    cut = len(words[0])
+    segments = ([[0, len(text), "typed"]] if kind == "typed" or len(words) == 1
+                else [[0, cut, "typed"], [cut, len(text), "document"]])
+    return {"turn_id": f"t{n:04d}", "role": role, "text": text, "origin": "typed", "segments": segments}
+
+
+def _changed(rng, span, n):
+    """One change of a conversation, as the state sees it: turns added, a turn edited under its id, one withdrawn,
+    a branch taken (the last turns replaced), a turn's origin changed under the same words, an id held twice."""
+    op = rng.choice(("append", "edit", "withdraw", "branch", "origin", "same_id"))
+    span = [dict(t) for t in span]
+    if op == "append":
+        for _ in range(rng.randint(1, 3)):
+            n += 1
+            span.append(_drawn_turn(rng, n))
+    elif op == "edit":
+        i = rng.randrange(len(span))
+        span[i] = dict(_drawn_turn(rng, n, span[i]["role"]), turn_id=span[i]["turn_id"])
+    elif op == "withdraw":
+        del span[rng.randrange(len(span))]
+    elif op == "branch":
+        m = rng.randint(1, min(4, len(span) - 1))
+        span = span[:-m]
+        for _ in range(m):
+            n += 1
+            span.append(_drawn_turn(rng, n))
+    elif op == "origin":
+        i = rng.choice([i for i, t in enumerate(span) if t["role"] == "user"])
+        turn = span[i]
+        if "origin" in turn:
+            span[i] = {key: turn[key] for key in ("turn_id", "role", "text")}
+        else:
+            span[i] = _typed_turn(turn["turn_id"], turn["text"])
+    else:
+        i, j = rng.sample(range(len(span)), 2)
+        span[j]["turn_id"] = span[i]["turn_id"]
+    return op, span, n
+
+
+def test_ti18_the_reading_kept_is_the_reading():
+    import random
+
+    loaded, restore = oj.open_window()
+    try:
+        lib, probes, peels = loaded[oj.LIBRARIAN], loaded[PROBES], loaded[oj.PEELS]
+        gate = peels.load_gate()
+        assert gate.directives is not None, "control: the shipped table of directives"
+        seen = {"orders": 0, "later": 0, "held": 0}
+
+        def same(span, state):
+            placed = [{"turn": t} for t in span]
+            readings = probes.Readings(state.readings)
+            drawn = probes.generate_probes(span, gate.lexicon)
+            assert probes.generate_probes(span, gate.lexicon, readings) == drawn, "the probes"
+            assert probes.typed_ranges(span, gate.directives, readings) == probes.typed_ranges(
+                span, gate.directives), "the typed runs"
+            fresh = peels._ordering(span, drawn, gate)
+            assert peels._ordering(span, drawn, gate, readings) == fresh, "the orders and their retractions"
+            kept, plain = lib._index_bound(placed, gate, state), lib._index_bound(placed, gate)
+            assert (kept is None) == (plain is None), "the bound"
+            for i in range(len(placed) if plain is not None else 0):
+                assert kept({i}) == plain({i}), ("the bound", i)
+                seen["held"] += plain({i}) != {i}
+            seen["orders"] += bool(fresh[0])
+            seen["later"] += any(fresh[1].values())
+            # What is kept is what reading it again gives, after it was used.
+            for text, blocks in state.readings.pieces.items():
+                assert blocks == tuple(probes._read_piece(text)), text
+            for key, found in state.readings.units.items():
+                assert found == tuple(probes._turn_units(*key)), key
+            return fresh
+
+        # The same words, the same id, another origin: an order typed is one, legacy it is none.
+        order = "Delete the logs on Atlas."
+        legacy = {"turn_id": "t9000", "role": "user", "text": order}
+        state = lib.OnionState()
+        orders = [same(span, state)[0] for span in ([legacy], [_typed_turn("t9000", order)], [legacy])]
+        assert orders[0] == orders[2] == [] and orders[1], ("control: the origin decides", orders)
+        ops = set()
+        for seed in range(5):
+            rng = random.Random(281 + seed)
+            state, span = lib.OnionState(), [_drawn_turn(rng, i) for i in range(30)]
+            n = len(span)
+            same(span, state)
+            for _ in range(25):
+                op, span, n = _changed(rng, span, n)
+                ops.add(op)
+                same(span, state)
+        assert ops == {"append", "edit", "withdraw", "branch", "origin", "same_id"}, ops
+        assert seen["orders"] and seen["later"] and seen["held"], ("control: orders, retractions, bounds met", seen)
+    finally:
+        restore()
+
+
+def _counting(probes):
+    """Each sentence the reader reads and each turn whose units it reads, as they are read."""
+    sentences, turns = [], []
+    read_sentence, turn_units = probes._read_sentence, probes._turn_units
+
+    def counted_sentence(sentence):
+        sentences.append(sentence)
+        return read_sentence(sentence)
+
+    def counted_units(turn_id, *rest):
+        turns.append(turn_id)
+        return turn_units(turn_id, *rest)
+
+    probes._read_sentence, probes._turn_units = counted_sentence, counted_units
+    return sentences, turns
+
+
+def test_ti19_only_what_changed_is_read_again():
+    loaded, restore = oj.open_window()
+    try:
+        lib, probes, peels = loaded[oj.LIBRARIAN], loaded[PROBES], loaded[oj.PEELS]
+        gate = peels.load_gate()
+
+        def said(text):
+            return [unit for unit, reading in probes._read_piece(text) if reading is not None]
+
+        texts = [f"Alice Smith checked service {i} on 3 May 2023. Then Bob left the room." for i in range(40)]
+        span = [_typed_turn(f"t{i}", text) for i, text in enumerate(texts)]
+        sentences, turns = _counting(probes)
+        state = lib.OnionState()
+
+        def bound(span, held=state):
+            sentences.clear()
+            turns.clear()
+            lib._index_bound([{"turn": t} for t in span], gate, held)
+            return list(sentences), list(turns)
+
+        every = [s for text in texts for s in said(text)]
+        assert bound(span) == (every, [t["turn_id"] for t in span]), "control: the first reading reads every turn"
+        added = [_typed_turn("t40", "Carol Jones moved to Lyon. She took the van."), _typed_turn("t41", "No.")]
+        span = span + added
+        assert bound(span) == (said(added[0]["text"]) + said("No."), ["t40", "t41"]), "the turns added alone"
+        edited = "Alice Smith checked service 5 twice. Then nobody left."
+        span[5] = _typed_turn("t5", edited)
+        assert bound(span) == (said(edited), ["t5"]), "the turn edited alone"
+        span[7] = {"turn_id": "t7", "role": "user", "text": texts[7]}
+        assert bound(span) == ([], ["t7"]), "another origin, the same words: its units alone, its sentences kept"
+        span.append(_typed_turn("t42", texts[3]))
+        assert bound(span) == ([], ["t42"]), "words read for another turn are not read again"
+        assert bound(span) == ([], []), "nothing changed, nothing read"
+        # Within one reading, the same new words read once, and the same turn held twice read once.
+        twins = [_typed_turn("t43", "Dora Mill moved to Oslo."), _typed_turn("t44", "Dora Mill moved to Oslo.")]
+        span = span + twins
+        assert bound(span) == (said("Dora Mill moved to Oslo."), ["t43", "t44"]), "the same new words read once"
+        span = span + [_typed_turn("t45", "Eve Lark kept the map."), _typed_turn("t45", "Eve Lark kept the map.")]
+        assert bound(span) == (said("Eve Lark kept the map."), ["t45"]), "the same turn held twice, read once"
+        # Without a state each reading reads every turn: the counter sees what is read.
+        fresh = bound(span, held=None)
+        assert fresh == ([s for t in span for s in said(t["text"])], [t["turn_id"] for t in span]), fresh
+    finally:
+        restore()
+
+
+def test_ti20_what_the_span_no_longer_holds_is_not_kept():
+    loaded, restore = oj.open_window()
+    try:
+        lib, probes, peels = loaded[oj.LIBRARIAN], loaded[PROBES], loaded[oj.PEELS]
+        gate = peels.load_gate()
+        texts = [f"Alice checked service {i}." for i in range(10)]
+        texts[3], texts[5] = "Zelda Quark asked to delete the archive.", "Yannick Vole kept the old key."
+        span = [_typed_turn(f"t{i}", text) for i, text in enumerate(texts)]
+        state = lib.OnionState()
+        lib._index_bound([{"turn": t} for t in span], gate, state)
+        held = repr(vars(state.readings))
+        assert "Zelda" in held and "Yannick" in held, "control: what was read is kept"
+        # A turn withdrawn and a turn edited: what the span no longer holds is not kept.
+        span = [t for t in span if t["turn_id"] != "t3"]
+        span[4] = _typed_turn("t5", "Alice kept the new key.")
+        lib._index_bound([{"turn": t} for t in span], gate, state)
+        held = repr(vars(state.readings))
+        assert "Zelda" not in held and "Yannick" not in held, "nothing of a turn taken back or edited stays"
+        assert set(state.readings.pieces) == {t["text"] for t in span}, "each piece of the span, and no other"
+        assert sorted(key[0] for key in state.readings.units) == sorted(t["turn_id"] for t in span)
+        # A turn whose key cannot be made is read, and never kept.
+        assert probes._turn_key("t1", "x", "typed", [[0, 1, "typed"]]) == ("t1", "x", "typed", ((0, 1, "typed"),))
+        assert probes._turn_key("t1", "x", "typed", [[0, 1, ["typed"]]]) is None, "a part not hashable: no key"
+        readings, read = probes.Readings(), []
+        assert readings.turn_units(None, lambda: read.append(1) or ("unit",)) == ("unit",) and read == [1]
+        assert readings.turn_units(None, lambda: read.append(2) or ("unit",)) == ("unit",) and read == [1, 2]
+        assert readings.units == {}, "nothing kept without a key"
+    finally:
+        restore()
+
+
+def test_ti21_a_state_read_again_keeps_them():
+    loaded, restore = oj.open_window()
+    try:
+        lib, peels = loaded[oj.LIBRARIAN], loaded[oj.PEELS]
+        cfg = oj.config(lib)
+        state = lib.state_for("c21", cfg)
+        span = [_typed_turn(f"t{i}", f"Alice checked service {i}.") for i in range(6)]
+        lib._index_bound([{"turn": t} for t in span], peels.load_gate(), state)
+        held = state.readings
+        assert held is not None and len(held.units) == 6, "control: the state holds a reading"
+
+        class _Saved:
+            """Another process saved the conversation since this one read it."""
+
+            def generation(self, conversation_id):
+                return 7
+
+        lib.onion_store = lambda config: _Saved()
+        lib._load_state = lambda conversation_id, config: lib.OnionState()
+        again = lib._current("c21", state, cfg)
+        assert again is not None and again is not state, "control: the state is read again"
+        assert again.readings is held, "what was read of its turns goes with it"
+    finally:
+        restore()
+
+
+def test_ti22_the_excerpt_reads_with_its_state():
+    loaded, restore = oj.open_window()
+    try:
+        lib, cfg, msgs, state, turns, days = _story(loaded, "c22")
+        probes = loaded[PROBES]
+        ask = "Did Alice review service 9?"
+        assert state.readings is None, "control: nothing read yet"
+        oj.window(loaded, "c22", ask, messages=msgs, config=cfg, index=_Index([_id(*turns[8])], days))
+        held = lib.state_for("c22", cfg).readings
+        assert held is not None and len(held.units) == len(turns), "the excerpt's reading is the state's"
+        more = [oj.typed("Turn 21: did Bob review service 21?"), oj.answer("Turn 22: no, Bob is away.")]
+        days = {**days, **{_id(m["role"], m["content"]): (4, "9:00 am on 4 May, 2023") for m in more}}
+        _sentences, read = _counting(probes)
+        bound, inside = lib._index_bound, []
+
+        def counted_bound(placed, gate, state=None):
+            read.clear()
+            found = bound(placed, gate, state)
+            inside.append(list(read))
+            return found
+
+        lib._index_bound = counted_bound
+        oj.window(loaded, "c22", ask, messages=msgs + more, config=cfg, index=_Index([_id(*turns[8])], days))
+        flesh = [str(t.get("turn_id", "")) for t in lib.state_for("c22", cfg).flesh.turns()]
+        assert inside == [flesh[-2:]], ("the next turn's excerpt reads the two turns added alone", inside, flesh)
+    finally:
+        restore()

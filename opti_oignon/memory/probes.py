@@ -1793,39 +1793,109 @@ class Unit:
     text: str
 
 
-def units(span):
+class Readings:
+    """What the reader read of a span's turns, handed to the next reading of a span that holds them again.
+
+    A turn's units (``units``) are read from its id, its words, its origin
+    and its segments, and a piece's sentences (``_read_pieces``) from its
+    words alone: each is kept by exactly what it is read from, so what is
+    taken from here is what reading it again would give. A reading made
+    ``after`` another takes what that one kept and, once done
+    (``settled``), keeps only what it read or took itself: what its span
+    no longer holds -- a turn taken back, edited or withdrawn -- is not
+    kept. Only what reads the same span again and again keeps one: the
+    turn index's excerpt, with each state.
+    """
+
+    def __init__(self, after=None):
+        self._units_before = after.units if after is not None else {}
+        self._pieces_before = after.pieces if after is not None else {}
+        self.units, self.pieces = {}, {}
+
+    def settled(self):
+        """This reading, done: what it took from the one before is let go, and only what it read or took is kept."""
+        self._units_before, self._pieces_before = {}, {}
+        return self
+
+    def turn_units(self, key, read):
+        """The units of the turn ``key`` is, read by ``read`` when neither this reading nor the one before has them;
+        read and never kept when ``key`` is None."""
+        if key is None:
+            return read()
+        found = self.units.get(key)
+        if found is None:
+            found = self._units_before.get(key)
+            if found is None:
+                found = tuple(read())
+            self.units[key] = found
+        return found
+
+    def piece(self, text, read):
+        """The blocks of the piece ``text``, read by ``read`` when neither this reading nor the one before has them."""
+        found = self.pieces.get(text)
+        if found is None:
+            found = self._pieces_before.get(text)
+            if found is None:
+                found = tuple(read(text))
+            self.pieces[text] = found
+        return found
+
+
+def _turn_key(turn_id, text, origin, segments):
+    """What a turn's units are read from, as a key, or None when one of its parts is not hashable."""
+    try:
+        key = (turn_id, text, origin, tuple(tuple(part) for part in segments))
+        hash(key)
+    except TypeError:
+        return None
+    return key
+
+
+def _turn_units(turn_id, text, origin, segments):
+    """The units of one turn, its pieces read block by block as the probes read them (``units``)."""
+    found = []
+    parts = [(start, stop, label) for start, stop, label in segments] if segments else [(0, len(text), origin)]
+    for offset, end_of_piece, label in parts:
+        for block in segment(text[offset:end_of_piece]):
+            start, end = offset + block.start, offset + block.end
+            if block.kind == "code":
+                found.append(Unit(turn_id, label, start, end, code_marker(block.text)))
+                continue
+            placed, cursor = [], start
+            for sentence in _sentences(block.text):
+                at = text.find(sentence, cursor, end)
+                if at < 0:
+                    placed = None
+                    break
+                placed.append(Unit(turn_id, label, at, at + len(sentence), sentence))
+                cursor = at + len(sentence)
+            if placed is None:
+                whole = text[start:end].strip()
+                lead = start + len(text[start:end]) - len(text[start:end].lstrip())
+                placed = [Unit(turn_id, label, lead, lead + len(whole), whole)] if whole else []
+            found.extend(placed)
+    return found
+
+
+def units(span, readings=None):
     """The units of a span's turns, in order: each sentence of prose and each fenced block, with its place.
 
     Read piece by piece and block by block as the probes read them, so a
     unit is where a probe drawn from the span can be answered. A block
     whose sentences the reader rebuilt from its lines, so that the turn does
-    not hold them as written, is one unit, the whole block.
+    not hold them as written, is one unit, the whole block. Each turn's
+    units are taken from ``readings`` where they hold them (``Readings``).
     """
     found = []
     for turn in span:
         turn_id = str(turn.get("turn_id", ""))
         text = str(turn.get("text", "") or "")
         origin, segments, _defect = read_origin(turn)
-        parts = [(start, stop, label) for start, stop, label in segments] if segments else [(0, len(text), origin)]
-        for offset, end_of_piece, label in parts:
-            for block in segment(text[offset:end_of_piece]):
-                start, end = offset + block.start, offset + block.end
-                if block.kind == "code":
-                    found.append(Unit(turn_id, label, start, end, code_marker(block.text)))
-                    continue
-                placed, cursor = [], start
-                for sentence in _sentences(block.text):
-                    at = text.find(sentence, cursor, end)
-                    if at < 0:
-                        placed = None
-                        break
-                    placed.append(Unit(turn_id, label, at, at + len(sentence), sentence))
-                    cursor = at + len(sentence)
-                if placed is None:
-                    whole = text[start:end].strip()
-                    lead = start + len(text[start:end]) - len(text[start:end].lstrip())
-                    placed = [Unit(turn_id, label, lead, lead + len(whole), whole)] if whole else []
-                found.extend(placed)
+        if readings is None:
+            found.extend(_turn_units(turn_id, text, origin, segments))
+        else:
+            found.extend(readings.turn_units(_turn_key(turn_id, text, origin, segments),
+                                             lambda: _turn_units(turn_id, text, origin, segments)))
     return found
 
 
@@ -1901,7 +1971,7 @@ def _retraction(text):
                     or word in _RETRACTION_FILLERS for word in words))
 
 
-def typed_ranges(span, table=None):
+def typed_ranges(span, table=None, readings=None):
     """The runs of a span's typed words that are kept whole, in order: the only places an order may stand in a peel.
 
     A unit (``units``) is a sentence or a fenced block; a fenced block is a
@@ -1919,7 +1989,8 @@ def typed_ranges(span, table=None):
     retraction with it. A piece of another origin, or a gap no typed segment
     covers -- a word or a figure -- ends a run; a turn whose id is empty or
     shared with another turn of the span holds none, its words being nowhere
-    to be found again.
+    to be found again. Each turn's units are taken from ``readings`` where
+    they hold them (``Readings``).
     """
     texts = {str(t.get("turn_id", "")): str(t.get("text", "") or "") for t in span}
     seen = {}
@@ -1933,7 +2004,7 @@ def typed_ranges(span, table=None):
         if run is not None:
             found.append(Range(run[0], run[1], run[2], texts[run[0]][run[1]:run[2]]))
 
-    for unit in units(span):
+    for unit in units(span) if readings is None else units(span, readings):
         if unit.origin != "typed" or unit.turn_id in ambiguous or unit.text.startswith("[code:"):
             close()
             run = None
@@ -1958,14 +2029,15 @@ def typed_ranges(span, table=None):
     return found
 
 
-def order_ranges(span, table, names=frozenset()):
+def order_ranges(span, table, names=frozenset(), readings=None):
     """The typed runs (``typed_ranges``, read with the table) that order, read with the table the gate reads a summary
     with, so that an order the user typed in a form the table reads is one the queue stitches in the user's words;
     and each bare retraction typed after one of them, whatever was asked between: a "No." that answered another
     question only makes the order look taken back, the safe side, while one that answered "Shall I delete them now?"
-    takes it back. Kept word for word, marked with its turn, they are the user's orders in a peel."""
+    takes it back. Kept word for word, marked with its turn, they are the user's orders in a peel. The runs are
+    read with ``readings`` (``typed_ranges``)."""
     kept, ordered = [], False
-    for run in typed_ranges(span, table):
+    for run in typed_ranges(span, table) if readings is None else typed_ranges(span, table, readings):
         if run.text.startswith("[code:"):
             continue
         if directives_in(run.text, table, names):
@@ -1976,19 +2048,28 @@ def order_ranges(span, table, names=frozenset()):
     return kept
 
 
-def _read_pieces(pieces):
-    """Each piece read block by block: ``(index, unit, reading)``, a code block's body with no reading, in order."""
+def _read_piece(text):
+    """A piece read block by block: ``(unit, reading)``, a code block's body with no reading, in order."""
     read = []
-    for index, (_turn_id, _role, _origin, text) in enumerate(pieces):
-        for block in segment(text):
-            if block.kind == "code":
-                read.append((index, block.text, None))
-            else:
-                read.extend((index, sentence, _read_sentence(sentence)) for sentence in _sentences(block.text))
+    for block in segment(text):
+        if block.kind == "code":
+            read.append((block.text, None))
+        else:
+            read.extend((sentence, _read_sentence(sentence)) for sentence in _sentences(block.text))
     return read
 
 
-def generate_probes(span, lexicon=None):
+def _read_pieces(pieces, readings=None):
+    """Each piece read block by block: ``(index, unit, reading)``, a code block's body with no reading, in order;
+    each piece's blocks taken from ``readings`` where they hold them (``Readings``)."""
+    read = []
+    for index, (_turn_id, _role, _origin, text) in enumerate(pieces):
+        blocks = _read_piece(text) if readings is None else readings.piece(text, _read_piece)
+        read.extend((index, unit, reading) for unit, reading in blocks)
+    return read
+
+
+def generate_probes(span, lexicon=None, readings=None):
     """Probes drawn from a span of turns, each a mapping with turn_id and text, with a decision lexicon.
 
     Every probe carries the turn it was drawn from, so a failing probe names
@@ -1999,14 +2080,16 @@ def generate_probes(span, lexicon=None):
     code probe per piece, whatever its repeats. Names are read by the whole
     span before any is drawn: a head needs a capital elsewhere, an alias a
     full name before it. The native core draws the same probes when it
-    answers, handed the pieces; the loop below is what it is held to.
+    answers, handed the pieces; the loop below is what it is held to,
+    each piece's sentences taken from ``readings`` where they hold them
+    (``Readings``).
     """
     lexicon = EMPTY_LEXICON if lexicon is None else lexicon
     pieces = _pieces(span)
     drawn = _native_draw(pieces, lexicon)
     if drawn is not None:
         return drawn
-    read = _read_pieces(pieces)
+    read = _read_pieces(pieces, readings)
     named = _names([reading for _index, _unit, reading in read])
     probes, markers = [], set()
     for (index, unit, reading), names in zip(read, named):

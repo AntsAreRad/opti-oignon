@@ -1779,10 +1779,10 @@ def _choose(found, targets, ladder):
     return tuple(sorted(own | set(cover(found, rest, ladder.exact_cover) or ())))
 
 
-def _ordering(span, probes, gate):
+def _ordering(span, probes, gate, readings=None):
     """``(orders, later)``: the places of the runs ``order_ranges`` keeps in ``span`` -- the user's orders and each
     bare retraction typed after one -- and, by place, the bare retractions typed after each; nothing with no table
-    of directives.
+    of directives. The runs are read with ``readings`` (``probes.Readings``).
 
     A retraction typed in a later turn is a run of its own, whether it took
     the order back ("Delete the logs on Atlas.", then "No." to "Shall I
@@ -1795,7 +1795,8 @@ def _ordering(span, probes, gate):
         return [], {}
     from .probes import _names_held, _retraction, order_ranges
 
-    runs = order_ranges(span, gate.directives, _names_held(probes))
+    runs = (order_ranges(span, gate.directives, _names_held(probes)) if readings is None
+            else order_ranges(span, gate.directives, _names_held(probes), readings))
     order = {str(t.get("turn_id", "")): n for n, t in enumerate(span)}
     orders = [(run.turn_id, run.start, run.stop) for run in runs]
     backs = [(run.turn_id, run.start, run.stop) for run in runs if _retraction(run.text)]

@@ -806,6 +806,10 @@ class OnionState:
         # The record of the last window a journal laid for the conversation,
         # what the next one is compared with: in memory, never persisted.
         self.journal = None
+        # What the probe reader read of each turn the turn index's excerpt
+        # may show (``probes.Readings``), for the next turn's excerpt: in
+        # memory, never persisted; a state read again keeps it (``_current``).
+        self.readings = None
         # What the librarian read of each span of the Cellar, by its key: a
         # tuple of ``peels.Statement`` (``read_spans``). Saved with the state,
         # the standing spans' alone, and checked again in the Cellar when the
@@ -1055,7 +1059,8 @@ def _current(conversation_id, state, config):
     keeps of the conversation goes with the state read again: its two locks,
     so a burst or a close in flight on the state it replaces still holds the
     conversation, the record of its last window, the receipts its blocks
-    folded and the spans a reading answered blank. A conversation the store
+    folded, the spans a reading answered blank and what the probe reader
+    read of the turns the index's excerpt may show. A conversation the store
     no longer holds starts over. With no store nothing is read; with one,
     its generation, under the state's lock as a save writes it, and the
     rows only when it moved. A store that cannot be read is said once for
@@ -1088,7 +1093,7 @@ def _current(conversation_id, state, config):
             _watermark.pop(conversation_id, None)
         else:
             loaded.journal, loaded.folded, loaded.unanswered = state.journal, set(state.folded), set(state.unanswered)
-            loaded.shown = dict(state.shown)
+            loaded.shown, loaded.readings = dict(state.shown), state.readings
             loaded.lock, loaded.slot = state.lock, state.slot
             _states[conversation_id] = loaded
             _watermark[conversation_id] = len(loaded.flesh.turns())
@@ -2825,18 +2830,29 @@ def _index_turns(state, asked, lineage):
     return turns, out
 
 
-def _index_bound(placed, gate):
+def _index_bound(placed, gate, state=None):
     """The librarian's rule for an order of the user's in the excerpt (``peels._ordering``): a turn holding one is
     shown with every turn holding a bare retraction typed after it, as one item -- or, its seed dropped by the
-    window, not at all. None with no table of directives (the window then shows what the rule measured)."""
+    window, not at all. None with no table of directives (the window then shows what the rule measured).
+
+    Read again at each turn over every turn the excerpt may show, it takes what the reader read of each from
+    ``state``'s last reading (``probes.Readings``) and leaves it the one it made, settled: only the turns added,
+    edited or taken back since are read again, and only the turns it read are kept; what reads the whole span --
+    the names, the runs, the retractions after an order -- is read again whole. In memory with the state, never
+    saved."""
     from .peels import _ordering, load_gate
-    from .probes import generate_probes
+    from .probes import Readings, generate_probes
 
     span = [item["turn"] for item in placed]
     table = gate if gate is not None and gate.directives is not None else load_gate()
     if table.directives is None:
         return None
-    orders, later = _ordering(span, generate_probes(span, table.lexicon), table)
+    if state is None:
+        orders, later = _ordering(span, generate_probes(span, table.lexicon), table)
+    else:
+        readings = Readings(state.readings)
+        orders, later = _ordering(span, generate_probes(span, table.lexicon, readings), table, readings)
+        state.readings = readings.settled()
     if not orders:
         return None
     at = {str(item["turn"].get("turn_id", "")): i for i, item in enumerate(placed)}
@@ -2886,7 +2902,7 @@ def _index_excerpt(state, asked, memory, cap, lineage, counted):
         _kept, _all, placed_memory = fit_kind("memory", memory, cap, asked.wrap, counted)[:3]
         taken = counted(placed_memory) if placed_memory else 0
     room = cap - taken
-    bound = _index_bound(placed, asked.gate)
+    bound = _index_bound(placed, asked.gate, state)
     for _ in range(8):
         if room <= 0:
             return None
