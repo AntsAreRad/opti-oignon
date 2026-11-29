@@ -59,8 +59,26 @@ excerpt rendered from its own state by the rule the index was measured with.
   * TI25 -- A LONG NAME IS HASHED ONCE, NOT FOR EACH OF ITS WORDS: a name of k words, then k sentences holding one
     of them alone; the hashes of its words counted: twice the words, at most 2.5 times as many, where hashing the
     name for each alias takes at least 3.2 times as many.
+  * TI26 -- ON AS SHIPPED, ITS READINGS KEPT 1 800 S IDLE (block 284): TI1, and ``memory.yaml`` ends with the idle
+    time of a kept reading, read as 1 800 s.
+  * TI27 -- A LONG NAME IS BUILT WORD BY WORD, NOT COPIED AT EACH WORD: one sentence, one name of k words a single
+    space apart; the processor time of the reader of names, the best of five: sixteen times the words (1 000 to
+    16 000, wide enough that the caches' steps, which a pair of sizes twice apart may straddle, stay inside the
+    margin; the two sizes measured in turn), at most 64 times as long, where copying the name at each word takes
+    at least 96 times as long; the same names.
+  * TI28 -- A BLOCK IS THE TURN'S TEXT BETWEEN ITS BOUNDS: each block of prose or list item ``segment`` makes is the
+    text between its bounds, so each unit of a turn is the text at its place, in order -- texts of lines, items
+    continued, fences, dates, carriage returns, pieces.
+  * TI29 -- AN IDLE READING IS LET GO AT ANOTHER CONVERSATION'S ANSWER: past ``readings_idle_s`` since it was kept
+    (strictly), by the librarian's clock; never the answering conversation's own, nor its state read again in its
+    place (its lock the answer's), nor one whose lock another thread holds; read again whole after.
+  * TI30 -- THE EXCERPT LETS THEM GO WITH THE INDEX'S SETTINGS: a plan served by an index whose settings name the
+    idle time lets the other conversations' idle readings go, its own excerpt the same; an answer that lays no
+    excerpt still counts its own reading as used; a stand-in index with no settings lets none go; a sweep that
+    fails refuses nothing; ``readings_idle_s`` out of its kind or bounds keeps 1 800 s, said.
 """
 import hashlib
+import logging
 import re
 import sqlite3
 import sys
@@ -104,6 +122,11 @@ BUDGET_S = {
     "test_ti23_the_names_each_word_looked_up": 3.0,
     "test_ti24_their_cost_grows_with_the_span": 3.0,
     "test_ti25_a_long_name_is_hashed_once_not_for_each_word": 3.0,
+    "test_ti26_on_as_shipped_its_readings_kept_1800_s_idle": 6.0,
+    "test_ti27_a_long_name_is_built_word_by_word_not_copied_at_each_word": 4.0,
+    "test_ti28_a_block_is_the_turns_text_between_its_bounds": 3.0,
+    "test_ti29_an_idle_reading_is_let_go_at_another_conversations_answer": 3.0,
+    "test_ti30_the_excerpt_lets_them_go_with_the_index_settings": 6.0,
 }
 
 EXCERPT = re.compile(r"\[data layer=index provenance=turns\]\n(.*?)\n\[/data\]", re.S)
@@ -1215,5 +1238,245 @@ def test_ti25_a_long_name_is_hashed_once_not_for_each_word():
         assert grown <= 2.5, ("twice the words, at most 2.5 times the hashes", grown)
         every = hashed(_names_reading_every_name, 300)[0] / hashed(_names_reading_every_name, 150)[0]
         assert every >= 3.2, ("control: hashing the name for each alias grows with the square", every)
+    finally:
+        restore()
+
+
+def test_ti26_on_as_shipped_its_readings_kept_1800_s_idle(monkeypatch, tmp_path):
+    shipped = (REPO / "opti_oignon" / "config" / "memory.yaml").read_text(encoding="utf-8")
+    assert shipped.endswith("turn_index:\n  enabled: true\n  query_deadline_s: 5\n  readings_idle_s: 1800\n")
+    assert "facts_reserve" not in shipped, "no place kept for a facts block: the onion's journal composes none"
+    import importlib
+
+    from opti_oignon import turn_index
+
+    executor = importlib.import_module("opti_oignon.executor")
+    config = importlib.import_module("opti_oignon.config")
+    assert turn_index.load_settings().enabled is True and executor._turn_index_on() is True
+    assert turn_index.load_settings().readings_idle_s == 1800.0, "a kept reading lives 1 800 s idle"
+    index = executor._turn_index_for("c1")
+    assert isinstance(index, turn_index.Index) and index.conversation == "c1"
+    assert executor._turn_index_for(None) is None and executor._turn_index_for("") is None
+    # Off at both reads: false, a switch out of its kind, a file that does not read, a section that is no mapping.
+    for name, text in (("off", "turn_index:\n  enabled: false\n"), ("kind", "turn_index:\n  enabled: 'yes'\n"),
+                       ("broken", "turn_index: [\n"), ("list", "turn_index:\n  - enabled\n")):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "memory.yaml").write_text(text, encoding="utf-8")
+        monkeypatch.setattr(config, "CONFIG_DIR", folder)
+        assert turn_index.load_settings(folder / "memory.yaml").enabled is False, name
+        assert executor._turn_index_on() is False and executor._turn_index_for("c1") is None, name
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "absent")
+    assert executor._turn_index_on() is False and turn_index.load_settings(tmp_path / "absent.yaml").enabled is False
+    written = (REPO / "opti_oignon" / "executor.py").read_text(encoding="utf-8")
+    switch = written.split("def _turn_index_on() -> bool:", 1)[1].split("\ndef ", 1)[0]
+    assert "turn_index" not in switch.split('"""', 2)[2].replace('raw.get("turn_index")', ""), (
+        "the switch is read without importing the index")
+    assert '**({"index": _index} if (_index := _turn_index_for(conversation_id)) is not None else {}),' in written
+
+
+def _one_long_name(k):
+    """Readings as ``_read_sentence`` gives them: one sentence whose name is k words a single space apart."""
+    words, names, at = [_word(i) for i in range(k)], [], 3
+    for word in words:
+        names.append((at, word))
+        at += len(word) + 1
+    rest = "We " + " ".join(words) + "."
+    return [(rest, [], [], rest, 0, names)]
+
+
+def _best_of_five_each(fn, small, large):
+    """The least processor time ``fn`` takes for ``small`` and for ``large``, five calls each, interleaved: a move
+    to a core of another speed falls on both alike."""
+    best = [None, None]
+    for _ in range(5):
+        for i, readings in enumerate((small, large)):
+            started = time.process_time()
+            fn(readings)
+            took = time.process_time() - started
+            best[i] = took if best[i] is None else min(best[i], took)
+    return best
+
+
+def test_ti27_a_long_name_is_built_word_by_word_not_copied_at_each_word():
+    loaded, restore = oj.open_window()
+    try:
+        probes = loaded[PROBES]
+        small, large = _one_long_name(1000), _one_long_name(16000)
+        found = probes._names(large)
+        assert found == _names_reading_every_name(large), "control: the same names"
+        assert found[0] == [(" ".join(_word(i) for i in range(16000)), frozenset())], "control: one name of k words"
+        took = _best_of_five_each(probes._names, small, large)
+        assert took[1] / took[0] <= 64.0, ("sixteen times the words, at most 64 times the processor time", took)
+        took = _best_of_five_each(_names_reading_every_name, small, large)
+        assert took[1] / took[0] >= 96.0, ("control: copying the name at each word grows with the square", took)
+    finally:
+        restore()
+
+
+def test_ti28_a_block_is_the_turns_text_between_its_bounds():
+    import random
+
+    loaded, restore = oj.open_window()
+    try:
+        probes = loaded[PROBES]
+        parts = ["- ", "* ", "1. ", "2) ", "```", "~~~", "```py", "\r", "\t", "  ", ". ", "? ", "! ", "Bob moved. ",
+                 "On 2026-03-04. ", "Mr. Smith ", "x", "Alice", "\n", "\n\n", "...", " "]
+        seen = {"item continued": 0, "carriage return": 0, "sentences": 0, "code": 0, "pieces": 0, "units": 0}
+        rng = random.Random(284)
+        for n in range(3000):
+            text = "".join(rng.choice(parts) for _ in range(rng.randint(1, 30)))
+            cut = rng.randint(0, len(text))
+            segments = [(0, cut, "typed"), (cut, len(text), "document")] if n % 2 else None
+            pieces = segments or [(0, len(text), "typed")]
+            code = set()
+            for offset, stop, _label in pieces:
+                for block in probes.segment(text[offset:stop]):
+                    piece = text[offset:stop]
+                    if block.kind == "code":
+                        code.add((offset + block.start, offset + block.end))
+                        continue
+                    assert block.text == piece[block.start:block.end], (text, block)
+                    seen["item continued"] += block.kind == "item" and "\n" in block.text
+                    seen["carriage return"] += "\r" in block.text
+                    seen["sentences"] += len(probes._sentences(block.text)) > 1
+            seen["code"] += bool(code)
+            seen["pieces"] += segments is not None and 0 < cut < len(text)
+            units = probes._turn_units("t", text, "typed", segments)
+            for unit in units:
+                assert (unit.start, unit.stop) in code or text[unit.start:unit.stop] == unit.text, (text, unit)
+            assert [u.start for u in units] == sorted(u.start for u in units), ("in order", text)
+            seen["units"] += len(units)
+        assert all(seen.values()), ("control: items continued, carriage returns, sentences, code, pieces met", seen)
+    finally:
+        restore()
+
+
+def test_ti29_an_idle_reading_is_let_go_at_another_conversations_answer():
+    loaded, restore = oj.open_window()
+    try:
+        lib, peels = loaded[oj.LIBRARIAN], loaded[oj.PEELS]
+        cfg, gate = oj.config(lib), peels.load_gate()
+        now = [0.0]
+        lib._monotonic = lambda: now[0]
+        spans = {cid: [_typed_turn(f"{cid}{i}", f"Alice checked service {i}.") for i in range(4)] for cid in "abc"}
+        states = {cid: lib.state_for(cid, cfg) for cid in spans}
+
+        def answer(cid, at):
+            now[0] = at
+            lib._index_bound([{"turn": t} for t in spans[cid]], gate, states[cid])
+            lib._drop_idle_readings(states[cid], 1800.0, lib._monotonic())
+
+        def kept():
+            return {cid for cid, state in states.items() if state.readings is not None}
+
+        answer("a", 0.0)
+        answer("b", 500.0)
+        answer("c", 1000.0)
+        assert kept() == {"a", "b", "c"} and states["a"].readings_at == 0.0, "control: each keeps its reading, dated"
+        answer("c", 1800.0)
+        assert kept() == {"a", "b", "c"}, "idle for the idle time itself: kept"
+        answer("c", 1900.0)
+        assert kept() == {"b", "c"} and states["a"].readings_at is None, "idle for longer: let go"
+        answer("a", 2000.0)
+        assert kept() == {"a", "b", "c"} and len(states["a"].readings.units) == 4, "read again whole"
+        # One whose lock another thread holds -- answering now -- is not let go, and nobody waits for it.
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with states["b"].lock:
+                held.set()
+                release.wait(10)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        try:
+            assert held.wait(10), "control: the lock is held"
+            answer("c", 2400.0)
+            assert "b" in kept(), "its lock held: kept"
+        finally:
+            release.set()
+            holder.join(10)
+        answer("c", 2401.0)
+        assert kept() == {"a", "c"}, "its lock free: let go"
+        lib._drop_idle_readings(states["c"], 1800.0, 1e9)
+        assert kept() == {"c"}, "the answering conversation's own reading, however old: kept"
+        # Its state read again while it answers (``_current``) shares its lock, which the answer holds: still its own.
+        again = lib.OnionState()
+        again.lock, again.readings, again.readings_at = states["c"].lock, states["c"].readings, 0.0
+        lib._states["c"] = again
+        with states["c"].lock:
+            lib._drop_idle_readings(states["c"], 1800.0, 1e9)
+        assert again.readings is not None, "the state read again in its place, its lock the answer's: kept"
+    finally:
+        restore()
+
+
+def test_ti30_the_excerpt_lets_them_go_with_the_index_settings(tmp_path, caplog):
+    from opti_oignon import turn_index
+
+    assert turn_index.Index("c", turn_index.load_settings()).settings.readings_idle_s == 1800.0, (
+        "control: the index the executor hands carries the idle time")
+    for text in ("readings_idle_s: 0\n", "readings_idle_s: -5\n", "readings_idle_s: .inf\n",
+                 "readings_idle_s: .nan\n", "readings_idle_s: soon\n", "readings_idle_s: true\n",
+                 "readings_idle_s: " + "9" * 400 + "\n"):
+        path = tmp_path / "memory.yaml"
+        path.write_text("turn_index:\n  enabled: true\n  " + text, encoding="utf-8")
+        caplog.clear()
+        assert turn_index.load_settings(path).readings_idle_s == 1800.0, text
+        assert "readings_idle_s" in caplog.text, ("said", text)
+    for text, seconds in (("90", 90.0), ("0.5", 0.5)):
+        path.write_text("turn_index:\n  enabled: true\n  readings_idle_s: " + text + "\n", encoding="utf-8")
+        assert turn_index.load_settings(path).readings_idle_s == seconds, text
+    loaded, restore = oj.open_window()
+    try:
+        lib, peels = loaded[oj.LIBRARIAN], loaded[oj.PEELS]
+        now = [0.0]
+        lib._monotonic = lambda: now[0]
+        lib, cfg, msgs, state, turns, days = _story(loaded, "c30")
+        other = lib.state_for("o30", cfg)
+        lib._index_bound([{"turn": _typed_turn("o1", "Alice checked service 1.")}], peels.load_gate(), other)
+        assert other.readings is not None and other.readings_at == 0.0, "control: another conversation's reading"
+        ask = "Did Alice review service 9?"
+
+        class _Set(_Index):
+            settings = turn_index.Settings(True, 5.0, 60.0)
+
+        now[0] = 50.0
+        plain = oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Set([_id(*turns[8])], days))
+        assert other.readings is not None, "idle less than the index's idle time: kept"
+        now[0] = 10_000.0
+        lib.state_for("c30", cfg).readings = None
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            bare = oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Index([_id(*turns[8])], days))
+        assert other.readings is not None, "a stand-in index with no settings lets none go"
+        assert "not swept" not in caplog.text, ("and tries none", caplog.text[-300:])
+        lib.state_for("c30", cfg).readings = None
+        swept = oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Set([_id(*turns[8])], days))
+        assert other.readings is None, "idle longer than the index's idle time: let go"
+        assert lib.state_for("c30", cfg).readings is not None, "control: its own excerpt read"
+        assert swept.messages == bare.messages == plain.messages, "its own window the same"
+        # An answer whose index finds nothing to lay still counts its reading as used.
+        now[0] = 20_000.0
+        oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Set([], days))
+        assert lib.state_for("c30", cfg).readings_at == 20_000.0, "an answer with no excerpt: its reading used now"
+        now[0] = 30_000.0
+        oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Index([], days))
+        assert lib.state_for("c30", cfg).readings_at == 30_000.0, "whatever index serves it"
+        lib.state_for("c30", cfg).readings, lib.state_for("c30", cfg).readings_at = None, None
+        oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Set([], days))
+        assert lib.state_for("c30", cfg).readings_at is None, "no reading, nothing used: no time of use"
+        # A sweep that fails keeps the readings and refuses nothing.
+
+        def failing(keep, idle_s, now):
+            raise TypeError("a sweep that fails")
+
+        lib._drop_idle_readings = failing
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            failed = oj.window(loaded, "c30", ask, messages=msgs, config=cfg, index=_Set([_id(*turns[8])], days))
+        assert getattr(failed, "refusal", None) is None and failed.messages == plain.messages, "nothing refused"
+        assert "kept readings not swept (TypeError)" in caplog.text, "said"
     finally:
         restore()

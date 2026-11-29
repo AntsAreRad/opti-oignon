@@ -1458,6 +1458,12 @@ fail_under = 0
 # and holds its last one run by run: no run a step's breaker stopped asks
 # for a reading. It stays in the tree word for word.
 #
+# ti1 of tests/test_turn_index_contracts.py pinned memory.yaml's end at the
+# index's deadline. Block 284 writes after it how long a conversation's kept
+# reading outlives its last answer: ti26 of the same file keeps ti1's
+# assertions with that end, the idle time read as 1 800 s. It stays in the
+# tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -1981,4 +1987,5 @@ addopts = """
     --deselect=tests/test_onion_journal_contracts.py::test_jw8a_a_plan_and_a_composition_refuse_by_value_and_never_raise
     --deselect=tests/test_onion_journal_epoch_contracts.py::test_jw4_each_event_begins_one_epoch_with_its_motive_and_an_append_begins_none
     --deselect=tests/test_drift_ab_contracts.py::test_da18_the_onion_arm_reads_what_its_spans_state_as_a_burst_does
+    --deselect=tests/test_turn_index_contracts.py::test_ti1_on_as_shipped
 """

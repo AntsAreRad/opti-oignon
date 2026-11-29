@@ -809,7 +809,11 @@ class OnionState:
         # What the probe reader read of each turn the turn index's excerpt
         # may show (``probes.Readings``), for the next turn's excerpt: in
         # memory, never persisted; a state read again keeps it (``_current``).
+        # ``readings_at`` is when it was kept, by the monotonic clock: once
+        # older than the index's ``readings_idle_s``, another conversation's
+        # answer lets it go (``_drop_idle_readings``).
         self.readings = None
+        self.readings_at = None
         # What the librarian read of each span of the Cellar, by its key: a
         # tuple of ``peels.Statement`` (``read_spans``). Saved with the state,
         # the standing spans' alone, and checked again in the Cellar when the
@@ -1093,7 +1097,7 @@ def _current(conversation_id, state, config):
             _watermark.pop(conversation_id, None)
         else:
             loaded.journal, loaded.folded, loaded.unanswered = state.journal, set(state.folded), set(state.unanswered)
-            loaded.shown, loaded.readings = dict(state.shown), state.readings
+            loaded.shown, loaded.readings, loaded.readings_at = dict(state.shown), state.readings, state.readings_at
             loaded.lock, loaded.slot = state.lock, state.slot
             _states[conversation_id] = loaded
             _watermark[conversation_id] = len(loaded.flesh.turns())
@@ -2839,7 +2843,7 @@ def _index_bound(placed, gate, state=None):
     ``state``'s last reading (``probes.Readings``) and leaves it the one it made, settled: only the turns added,
     edited or taken back since are read again, and only the turns it read are kept; what reads the whole span --
     the names, the runs, the retractions after an order -- is read again whole. In memory with the state, never
-    saved."""
+    saved, with the moment it was kept (``readings_at``)."""
     from .peels import _ordering, load_gate
     from .probes import Readings, generate_probes
 
@@ -2852,7 +2856,7 @@ def _index_bound(placed, gate, state=None):
     else:
         readings = Readings(state.readings)
         orders, later = _ordering(span, generate_probes(span, table.lexicon, readings), table, readings)
-        state.readings = readings.settled()
+        state.readings, state.readings_at = readings.settled(), _monotonic()
     if not orders:
         return None
     at = {str(item["turn"].get("turn_id", "")): i for i, item in enumerate(placed)}
@@ -2866,6 +2870,24 @@ def _index_bound(placed, gate, state=None):
     return bound
 
 
+def _drop_idle_readings(keep, idle_s, now):
+    """Let go of the reading each other conversation kept for its excerpt longer than ``idle_s`` seconds before
+    ``now``: its next answer reads its turns again. Each is let go under its own lock, taken only if free -- a
+    conversation answering now is not idle, and two answers never wait on each other's lock. ``keep`` and a state
+    sharing its lock -- its conversation read again (``_current``) -- are never let go by its own answer."""
+    mine = getattr(keep, "lock", None)
+    with _lock:
+        states = list(_states.values())
+    for state in states:
+        if state.lock is mine or state.readings is None or not state.lock.acquire(blocking=False):
+            continue
+        try:
+            if state.readings is not None and state.readings_at is not None and now - state.readings_at > idle_s:
+                state.readings, state.readings_at = None, None
+        finally:
+            state.lock.release()
+
+
 def _index_excerpt(state, asked, memory, cap, lineage, counted):
     """The turn index's excerpt as a memory item, or None, why logged (block 280): the seeds the index gives for the
     words typed, those the librarian holds in its active branch and the Flesh does not lay already, and their
@@ -2876,6 +2898,18 @@ def _index_excerpt(state, asked, memory, cap, lineage, counted):
     from .composer import fit_kind
     from .peels import index_window, join_labels, turn_label
 
+    # At each answer the index serves, its own reading counts as used now, and the other conversations' readings
+    # idle longer than its settings say are let go; a stand-in index says nothing. Never raises: what fails here
+    # keeps the readings and lays the excerpt as before.
+    idle = getattr(getattr(asked.index, "settings", None), "readings_idle_s", None)
+    try:
+        now = _monotonic()
+        if state is not None and state.readings is not None:
+            state.readings_at = now
+        if idle is not None:
+            _drop_idle_readings(state, idle, now)
+    except Exception as exc:  # noqa: BLE001 - the readings stay; the excerpt does not depend on them
+        logger.info("turn index: kept readings not swept (%s)", type(exc).__name__)
     try:
         ranking, days = asked.index(asked.typed)
     except Exception as exc:  # noqa: BLE001 - an index that fails lays no excerpt

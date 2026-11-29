@@ -2944,6 +2944,26 @@ package costs.
 
 ### Changed
 
+- A conversation's reading kept for the turn index's excerpt is let go
+  once the conversation has had no answer for half an hour and another
+  conversation is answered, and the reader of names builds a long name
+  word by word (block 284, TI26-TI30). What the probe reader read of
+  each turn (block 281) lived as long as the process, for every
+  conversation answered since it started: 15.8 MB for one of 11 764
+  turns. `memory.yaml`'s `turn_index.readings_idle_s` (1 800 s) now
+  bounds it: at each answer the index serves, the answering
+  conversation's reading counts as used and the readings the other
+  conversations last used longer ago than that are let go, each under
+  its own lock and only if that lock is free, and such a conversation's
+  next answer reads its turns again once, for the same excerpt: 0.16 s of processor time at 2 402 turns,
+  0.79 s at 11 764 on the measuring machine, against 0.02 s and 0.10 s
+  with the reading kept. A name of k capitalised words a single space
+  apart was copied at each of its words: it is now a list while its
+  sentence is read and one tuple after, 0.126 s to 0.004 s for a name of
+  16 000 words. A turn's units no longer carry a branch for a block whose
+  sentences the turn would not hold as written: `segment` makes each
+  block of prose or list item of the turn's own text between its bounds,
+  which a contract now holds (TI28), and no text reached that branch.
 - The reader of names looks each one-word name up by its word among the
   conversation's longer names (block 282, TI23-TI25). A one-word name is
   the alias of each longer name holding it met in an earlier sentence,

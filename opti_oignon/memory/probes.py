@@ -1693,16 +1693,18 @@ def _names(readings):
             runs.append(None)
             continue
         rest, head, found = reading[3:]
+        # Each run a list while its sentence is read, a tuple once it is: a name of k words takes k steps, not a
+        # copy of the run at each word.
         joined, end = [], None
         for offset, name in found:
             if offset == head and name not in evidence:
                 continue
             if end is not None and rest[end:offset] == " ":
-                joined[-1] = joined[-1] + (name,)
+                joined[-1].append(name)
             else:
-                joined.append((name,))
+                joined.append([name])
             end = offset + len(name)
-        runs.append(joined)
+        runs.append([tuple(run) for run in joined])
     first = {}
     for position, joined in enumerate(runs):
         for run in joined or ():
@@ -1875,19 +1877,13 @@ def _turn_units(turn_id, text, origin, segments):
             if block.kind == "code":
                 found.append(Unit(turn_id, label, start, end, code_marker(block.text)))
                 continue
-            placed, cursor = [], start
+            # A block of prose or a list item is the turn's text between its bounds (``segment``), so each of its
+            # sentences is found there, in order.
+            cursor = start
             for sentence in _sentences(block.text):
                 at = text.find(sentence, cursor, end)
-                if at < 0:
-                    placed = None
-                    break
-                placed.append(Unit(turn_id, label, at, at + len(sentence), sentence))
+                found.append(Unit(turn_id, label, at, at + len(sentence), sentence))
                 cursor = at + len(sentence)
-            if placed is None:
-                whole = text[start:end].strip()
-                lead = start + len(text[start:end]) - len(text[start:end].lstrip())
-                placed = [Unit(turn_id, label, lead, lead + len(whole), whole)] if whole else []
-            found.extend(placed)
     return found
 
 
@@ -1895,9 +1891,7 @@ def units(span, readings=None):
     """The units of a span's turns, in order: each sentence of prose and each fenced block, with its place.
 
     Read piece by piece and block by block as the probes read them, so a
-    unit is where a probe drawn from the span can be answered. A block
-    whose sentences the reader rebuilt from its lines, so that the turn does
-    not hold them as written, is one unit, the whole block. Each turn's
+    unit is where a probe drawn from the span can be answered. Each turn's
     units are taken from ``readings`` where they hold them (``Readings``).
     """
     found = []

@@ -20,7 +20,13 @@ facts_query_deadline_s: 5
 # with the onion off, no new turn is kept or encoded. false turns it off.
 # The question is encoded within query_deadline_s seconds, else the BM25
 # alone ranks; without the oo-j3v4 encoder the BM25 alone ranks every turn
-# (not measured).
+# (not measured). What the librarian read of the turns for the excerpt is kept
+# with the conversation for its next answer; once the conversation has had no
+# answer for readings_idle_s seconds, the next answer of another conversation
+# lets it go, and the answer that takes it up again reads its turns once more
+# (0.16 s of processor time at 2 402 turns, 0.79 s at 11 764 on the measuring
+# machine, against 0.02 s and 0.10 s kept).
 turn_index:
   enabled: true
   query_deadline_s: 5
+  readings_idle_s: 1800

@@ -44,6 +44,9 @@ MONTHS = ["January", "February", "March", "April", "May", "June", "July", "Augus
           "November", "December"]
 ROLES = ("user", "assistant")
 QUERY_DEADLINE_S, MAX_DEADLINE_S = 5.0, 60.0
+# How long a conversation's kept reading for the excerpt (``probes.Readings``) outlives its last answer: past it, the
+# answer of another conversation lets it go, and the next answer reads its turns again once.
+READINGS_IDLE_S = 1800.0
 _CONFIG = Path(__file__).resolve().parent / "config" / "memory.yaml"
 
 _SCHEMA = """
@@ -70,11 +73,12 @@ CREATE TABLE IF NOT EXISTS vector (
 class Settings:
     enabled: bool
     query_deadline_s: float
+    readings_idle_s: float = READINGS_IDLE_S
 
 
 def load_settings(path=None):
-    """``memory.yaml``'s ``turn_index``: off and 5 s unless it says otherwise; a value out of its kind or bounds keeps
-    the default, said."""
+    """``memory.yaml``'s ``turn_index``: off, a 5 s deadline and a reading kept 1 800 s idle unless it says
+    otherwise; a value out of its kind or bounds keeps the default, said."""
     raw = {}
     try:
         import yaml
@@ -86,6 +90,7 @@ def load_settings(path=None):
     raw = raw if isinstance(raw, dict) else {}
     enabled = raw.get("enabled", False)
     deadline = raw.get("query_deadline_s", QUERY_DEADLINE_S)
+    idle = raw.get("readings_idle_s", READINGS_IDLE_S)
     if not isinstance(enabled, bool):
         logger.warning("turn index: enabled %r is not true or false: off", enabled)
         enabled = False
@@ -93,7 +98,15 @@ def load_settings(path=None):
         logger.warning("turn index: query_deadline_s %r is no number of seconds up to %g: %g kept", deadline,
                        MAX_DEADLINE_S, QUERY_DEADLINE_S)
         deadline = QUERY_DEADLINE_S
-    return Settings(enabled, float(deadline))
+    try:
+        seconds = None if isinstance(idle, bool) or not isinstance(idle, (int, float)) else float(idle)
+    except OverflowError:
+        seconds = None
+    if seconds is None or not (0 < seconds and math.isfinite(seconds)):
+        logger.warning("turn index: readings_idle_s %r is no positive number of seconds: %g kept", idle,
+                       READINGS_IDLE_S)
+        seconds = READINGS_IDLE_S
+    return Settings(enabled, float(deadline), seconds)
 
 
 def turn_id(role, text, k=0):
