@@ -1709,6 +1709,15 @@ def _names(readings):
             if len(run) > 1:
                 first.setdefault(run, position)
     aliases = {run: set() for run in first}
+    # The longer names holding each word, in the order the span first meets them: those met before a sentence only
+    # grow from one sentence to the next, so a word takes each of its owners once, never by reading every name.
+    # Each owner is its place and its aliases, made once: a long name is never hashed again for a word or an alias.
+    holders = {}
+    for full, at in first.items():
+        owner = (at, aliases[full])
+        for word in dict.fromkeys(full):
+            holders.setdefault(word, []).append(owner)
+    taken = dict.fromkeys(holders, 0)
     kept = []
     for position, joined in enumerate(runs):
         if joined is None:
@@ -1716,11 +1725,16 @@ def _names(readings):
             continue
         own = []
         for run in joined:
-            owners = [full for full, at in first.items() if len(run) == 1 and at < position and run[0] in full]
-            for full in owners:
-                aliases[full].add(run[0].lower())
-            if not owners:
-                own.append(run)
+            if len(run) == 1 and run[0] in holders:
+                word = run[0]
+                held, count = holders[word], taken[word]
+                while count < len(held) and held[count][0] < position:
+                    held[count][1].add(word.lower())
+                    count += 1
+                taken[word] = count
+                if count:
+                    continue
+            own.append(run)
         kept.append(own)
     return [
         None if own is None else [(" ".join(run), frozenset(aliases.get(run, ()))) for run in own] for own in kept

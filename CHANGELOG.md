@@ -2944,6 +2944,22 @@ package costs.
 
 ### Changed
 
+- The reader of names looks each one-word name up by its word among the
+  conversation's longer names (block 282, TI23-TI25). A one-word name is
+  the alias of each longer name holding it met in an earlier sentence,
+  and it was read against every longer name of the span: the reading of
+  the names grew faster than the conversation, in the probes drawn from
+  a span, the facts it holds and an answer's claims, and at each answer
+  in the turn index's excerpt. Each longer name is now taken once for
+  each word it holds, in the order the span meets it, and is never
+  hashed again for a word or an alias. The names and their aliases are
+  those reading every longer name gives, held by a differential; the
+  lines the reader runs grow with the span, and so do the hashes of a
+  long name's words. In processor time on the measuring machine,
+  LoCoMo's lines as turns, best of five: the names 0.011 s to 0.005 s at
+  2 402 turns, 0.16 s to 0.03 s at 11 764; the excerpt's bound read
+  again with two turns more, 0.024 s to 0.015 s and 0.23 s to 0.10 s.
+
 - The turn index's excerpt reads again, at each turn, only the turns
   added, edited or taken back since the turn before (block 281,
   TI18-TI22). The rule that shows an order of the user's with the bare

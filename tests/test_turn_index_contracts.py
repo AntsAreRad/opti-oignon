@@ -49,6 +49,16 @@ excerpt rendered from its own state by the rule the index was measured with.
   * TI21 -- A STATE READ AGAIN KEEPS THEM, in place of one another process saved since.
   * TI22 -- THE EXCERPT READS WITH ITS STATE: the plan's excerpt keeps its reading with the conversation's state,
     and the next turn's reads the turns added alone.
+  * TI23 -- THE NAMES, EACH WORD LOOKED UP (block 282): a one-word name is the alias of each longer name holding it
+    met in an earlier sentence, found by its word among those names -- what reading every longer name for it
+    gives, by a differential and on its edges: the same sentence, a word two names hold, an owner met after the
+    word's first alias.
+  * TI24 -- THEIR COST GROWS WITH THE SPAN: the lines the reader of names runs, counted; twice the sentences, at
+    most 2.5 times as many, where reading every longer name for each one-word name runs at least 3.2 times as
+    many.
+  * TI25 -- A LONG NAME IS HASHED ONCE, NOT FOR EACH OF ITS WORDS: a name of k words, then k sentences holding one
+    of them alone; the hashes of its words counted: twice the words, at most 2.5 times as many, where hashing the
+    name for each alias takes at least 3.2 times as many.
 """
 import hashlib
 import re
@@ -91,6 +101,9 @@ BUDGET_S = {
     "test_ti20_what_the_span_no_longer_holds_is_not_kept": 3.0,
     "test_ti21_a_state_read_again_keeps_them": 3.0,
     "test_ti22_the_excerpt_reads_with_its_state": 6.0,
+    "test_ti23_the_names_each_word_looked_up": 3.0,
+    "test_ti24_their_cost_grows_with_the_span": 3.0,
+    "test_ti25_a_long_name_is_hashed_once_not_for_each_word": 3.0,
 }
 
 EXCERPT = re.compile(r"\[data layer=index provenance=turns\]\n(.*?)\n\[/data\]", re.S)
@@ -1006,5 +1019,201 @@ def test_ti22_the_excerpt_reads_with_its_state():
         oj.window(loaded, "c22", ask, messages=msgs + more, config=cfg, index=_Index([_id(*turns[8])], days))
         flesh = [str(t.get("turn_id", "")) for t in lib.state_for("c22", cfg).flesh.turns()]
         assert inside == [flesh[-2:]], ("the next turn's excerpt reads the two turns added alone", inside, flesh)
+    finally:
+        restore()
+
+
+def _names_reading_every_name(readings):
+    """The reader of names as it stood before block 282, kept as the rule: each one-word name read against every
+    longer name of the span."""
+    evidence = {name for r in readings if r is not None for offset, name in r[5] if offset != r[4]}
+    runs = []
+    for reading in readings:
+        if reading is None:
+            runs.append(None)
+            continue
+        rest, head, found = reading[3:]
+        joined, end = [], None
+        for offset, name in found:
+            if offset == head and name not in evidence:
+                continue
+            if end is not None and rest[end:offset] == " ":
+                joined[-1] = joined[-1] + (name,)
+            else:
+                joined.append((name,))
+            end = offset + len(name)
+        runs.append(joined)
+    first = {}
+    for position, joined in enumerate(runs):
+        for run in joined or ():
+            if len(run) > 1:
+                first.setdefault(run, position)
+    aliases = {run: set() for run in first}
+    kept = []
+    for position, joined in enumerate(runs):
+        if joined is None:
+            kept.append(None)
+            continue
+        own = []
+        for run in joined:
+            owners = [full for full, at in first.items() if len(run) == 1 and at < position and run[0] in full]
+            for full in owners:
+                aliases[full].add(run[0].lower())
+            if not owners:
+                own.append(run)
+        kept.append(own)
+    return [
+        None if own is None else [(" ".join(run), frozenset(aliases.get(run, ()))) for run in own] for own in kept
+    ]
+
+
+NAME_WORDS = ("Alice", "Bob", "Kai", "Smith", "Stone", "Lyon")
+NAME_LINKS = (" and ", " met ", " with ", ", ", " ")
+
+
+def _name_sentence(rng):
+    """A sentence of the differential: one to four names of one to three words, a head that is a name or not."""
+    parts = [" ".join(rng.choice(NAME_WORDS) for _ in range(rng.randint(1, 3))) for _ in range(rng.randint(1, 4))]
+    body = parts[0]
+    for part in parts[1:]:
+        body += rng.choice(NAME_LINKS) + part
+    return rng.choice(("We saw ", "", "Then ")) + body + "."
+
+
+def test_ti23_the_names_each_word_looked_up():
+    import random
+
+    loaded, restore = oj.open_window()
+    try:
+        probes = loaded[PROBES]
+
+        def names(sentences):
+            readings = [None if s is None else probes._read_sentence(s) for s in sentences]
+            found = probes._names(readings)
+            assert found == _names_reading_every_name(readings), sentences
+            return [None if own is None else [(name, sorted(aliases)) for name, aliases in own] for own in found]
+
+        # An earlier sentence's longer name answers to its word; the same sentence's never does.
+        assert names(["Then Alice Smith came.", "Alice left."]) == [[("Alice Smith", ["alice"])], []]
+        assert names(["We saw Alice Smith and Alice."]) == [[("Alice Smith", []), ("Alice", [])]]
+        assert names(["We saw Alice.", "We saw Alice Smith."]) == [[("Alice", [])], [("Alice Smith", [])]]
+        # A word two longer names hold answers for both; an owner met after its word's first alias takes it too.
+        assert names(["We saw Kai Smith.", "We saw Kai.", "We saw Bob Kai.", None, "We saw Kai."]) == [
+            [("Kai Smith", ["kai"])], [], [("Bob Kai", ["kai"])], None, []]
+        assert names(["We saw Kai Kai.", "Kai left."]) == [[("Kai Kai", ["kai"])], []]
+        seen = {"alias": 0, "two": 0, "own": 0}
+        for seed in range(300):
+            rng = random.Random(282 + seed)
+            sentences = [None if rng.random() < 0.1 else _name_sentence(rng) for _ in range(rng.randint(1, 12))]
+            found = names(sentences)
+            held = [aliases for own in found if own for _name, aliases in own if aliases]
+            seen["alias"] += bool(held)
+            seen["two"] += any(sum(word.lower() in aliases for aliases in held) > 1 for word in NAME_WORDS)
+            seen["own"] += any(" " not in name for own in found[1:] if own for name, _aliases in own)
+        assert all(seen.values()), ("control: aliases, a word held twice, one-word names kept met", seen)
+    finally:
+        restore()
+
+
+def _lines_run(fn, *args):
+    """The lines ``fn``'s own code runs for ``args``, its comprehensions included, counted by a tracer."""
+    codes, stack = set(), [fn.__code__]
+    while stack:
+        code = stack.pop()
+        codes.add(code)
+        stack.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
+    count = [0]
+
+    def local(frame, event, arg):
+        count[0] += event == "line"
+        return local
+
+    def tracer(frame, event, arg):
+        return local if frame.f_code in codes else None
+
+    before = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        fn(*args)
+    finally:
+        sys.settrace(before)
+    return count[0]
+
+
+def _word(i):
+    """A name no other sentence holds: ``Zq`` and ``i`` in letters."""
+    letters = ""
+    for _ in range(3):
+        i, r = divmod(i, 26)
+        letters += chr(97 + r)
+    return "Zq" + letters
+
+
+def test_ti24_their_cost_grows_with_the_span():
+    loaded, restore = oj.open_window()
+    try:
+        probes = loaded[PROBES]
+
+        def readings(n):
+            # Each sentence a longer name holding Kai, a one-word name no longer name holds, then Kai alone.
+            return [probes._read_sentence(f"We saw Kai {_word(2 * i)} and {_word(2 * i + 1)} with Kai.")
+                    for i in range(n)]
+
+        small, large = readings(150), readings(300)
+        found = probes._names(large)
+        assert sum(bool(aliases) for own in found for _name, aliases in own) == 299, "control: each Kai an alias"
+        assert found == _names_reading_every_name(large), "control: the same names"
+        grown = _lines_run(probes._names, large) / _lines_run(probes._names, small)
+        assert grown <= 2.5, ("twice the sentences, at most 2.5 times the lines", grown)
+        every = _lines_run(_names_reading_every_name, large) / _lines_run(_names_reading_every_name, small)
+        assert every >= 3.2, ("control: reading every longer name grows with the square", every)
+    finally:
+        restore()
+
+
+class _Hashed(str):
+    """A name whose hashes are counted: each one Python computes for it, a tuple's that holds it included."""
+
+    hashes = [0]
+
+    def __hash__(self):
+        _Hashed.hashes[0] += 1
+        return str.__hash__(self)
+
+
+def _long_name(k):
+    """Readings as ``_read_sentence`` gives them: one sentence whose name is k words a single space apart, then k
+    sentences each holding one of its words alone."""
+    words, names, at = [_Hashed(_word(i)) for i in range(k)], [], 3
+    for word in words:
+        names.append((at, word))
+        at += len(word) + 1
+    rest = "We " + " ".join(words) + "."
+    readings = [(rest, [], [], rest, 0, names)]
+    for word in words:
+        text = f"We saw {word}."
+        readings.append((text, [], [], text, 0, [(7, word)]))
+    return readings
+
+
+def test_ti25_a_long_name_is_hashed_once_not_for_each_word():
+    loaded, restore = oj.open_window()
+    try:
+        probes = loaded[PROBES]
+
+        def hashed(names, k):
+            readings = _long_name(k)
+            _Hashed.hashes[0] = 0
+            found = names(readings)
+            return _Hashed.hashes[0], found
+
+        spent, found = hashed(probes._names, 300)
+        assert found == _names_reading_every_name(_long_name(300)), "control: the same names"
+        assert found[0] == [(" ".join(_word(i) for i in range(300)), frozenset(_word(i).lower() for i in range(300)))]
+        assert spent > 300, ("control: the hashes are counted", spent)
+        grown = spent / hashed(probes._names, 150)[0]
+        assert grown <= 2.5, ("twice the words, at most 2.5 times the hashes", grown)
+        every = hashed(_names_reading_every_name, 300)[0] / hashed(_names_reading_every_name, 150)[0]
+        assert every >= 3.2, ("control: hashing the name for each alias grows with the square", every)
     finally:
         restore()
