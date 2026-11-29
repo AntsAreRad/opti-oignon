@@ -59,6 +59,11 @@ the next turns are answered.
     span once, as a burst does; with the statements section off, nothing,
     nor once a summary call failed: a model a step stopped asking is not
     asked to read.
+  * DA19 -- DA18 as each run reads it: the phases on and off as DA18 has
+    them, and once a summary call failed, no run a step's breaker stopped
+    asks for a reading, whatever order the bursts ran in. A burst that
+    found the Flesh fitting asked no summary, so nothing stopped it: it may
+    read what an earlier burst left, as a burst's breaker is its own.
 
 Local-only (the public distribution ships no tests). The script is loaded
 from its path; the onion's modules come through the shared isolation
@@ -669,6 +674,81 @@ def test_da18_the_onion_arm_reads_what_its_spans_state_as_a_burst_does(mode, mon
             "control: spans left, the summary asked", mode)
         assert backend.read == 0 and state.statements == {}, ("a model a step stopped asking is not asked to read",
                                                               mode)
+    finally:
+        lib.reset_librarian()
+        restore()
+
+
+@pytest.mark.parametrize("mode", ["fast", "launcher"])
+def test_da19_a_run_its_breaker_stopped_asks_no_reading_whatever_order_the_bursts_ran_in(mode, monkeypatch):
+    ab = _script()
+    loaded, restore = _window()
+    lib = loaded["opti_oignon.memory.librarian"]
+    try:
+        config, gate, budget = _rhythm(lib, loaded)
+        section = lib._statements_section()
+        assert section is not None and not section.enabled, "control: off as shipped"
+        # Each run by its hold and its release: the readings the backend answered while it held the model (the runs
+        # of one conversation never overlap, its slot taken first), and whether a step's breaker stopped it.
+        runs, held, seen, real_run, real_broken = [], threading.local(), {}, lib._Run, lib.broken
+
+        class Watched(real_run):
+            def hold(self):
+                self.stopped, self.reads, self.read_at_hold = False, 0, seen["backend"].read
+                held.run = self
+                runs.append(self)
+                return super().hold()
+
+            def release(self):
+                self.reads = seen["backend"].read - self.read_at_hold
+                held.run = None
+                return super().release()
+
+        def broken(outcome, summarize, reask):
+            kept = real_broken(outcome, summarize, reask)
+            run = getattr(held, "run", None)
+            if run is not None and summarize is not None and kept[0] is None:
+                run.stopped = True
+            return kept
+
+        monkeypatch.setattr(lib, "_Run", Watched)
+        monkeypatch.setattr(lib, "broken", broken)
+
+        def arm(backend):
+            seen["backend"] = backend
+            del runs[:]
+            onion = ab.onion_arm(lambda messages: "Noted.", librarian=lib, config=config, summarize=None,
+                                 resolve=lambda model: backend, wrap=lambda block: block, gate=gate, budget=budget,
+                                 mode=mode)
+            ab.run_arm(ab.TURNS[:6], onion)
+            return lib.state_for("drift-ab", config)
+
+        for on in (True, False):
+            lib.reset_librarian()
+            monkeypatch.setattr(lib, "_statements_section", lambda on=on: replace(section, enabled=on))
+            backend = _Reading(lib)
+            state = arm(backend)
+            standing = {r.key for r in state.ledger.all() if r.kind != "superseded"}
+            assert standing and backend.calls > backend.read, ("control: spans left, summaries asked", mode, on)
+            if on:
+                assert set(state.statements) == standing and backend.read == len(standing), (
+                    "each span read once", mode, backend.read, len(standing))
+                assert all(s.subject == "Alice" for found in state.statements.values() for s in found)
+                assert sum(run.reads for run in runs) == backend.read > 0, (
+                    "control: the runs' count sees each reading", mode, [run.reads for run in runs], backend.read)
+            else:
+                assert backend.read == 0 and state.statements == {}, ("off: nothing read", mode)
+                assert "statements" not in lib.counters(), ("off: no reading counted", mode)
+        lib.reset_librarian()
+        monkeypatch.setattr(lib, "_statements_section", lambda: replace(section, enabled=True))
+        backend = _Reading(lib, failing=True)
+        state = arm(backend)
+        assert any(r.kind != "superseded" for r in state.ledger.all()) and backend.calls, (
+            "control: spans left, the summary asked", mode)
+        stopped = [run for run in runs if run.stopped]
+        assert stopped, ("control: a step's breaker stopped a run", mode, len(runs))
+        assert all(run.reads == 0 for run in stopped), (
+            "a run its breaker stopped asks no reading", mode, [run.reads for run in stopped])
     finally:
         lib.reset_librarian()
         restore()

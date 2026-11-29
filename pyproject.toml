@@ -1450,6 +1450,14 @@ fail_under = 0
 # assertions, the rung's epoch raised by the turn's words over their cap.
 # It stays in the tree word for word.
 #
+# da18 of tests/test_drift_ab_contracts.py asked, once a summary call failed,
+# for no reading in the whole arm. A burst's breaker is its own: in the
+# launcher's mode a burst that finds the Flesh fitting asks no summary and
+# may read what an earlier burst left, which a burst running late makes
+# happen under load. da19 of the same file keeps da18's phases on and off
+# and holds its last one run by run: no run a step's breaker stopped asks
+# for a reading. It stays in the tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -1972,4 +1980,5 @@ addopts = """
     --deselect=tests/test_sandbox_egress_gate_contracts.py::test_eg1_status_network_answer_is_fail_secure
     --deselect=tests/test_onion_journal_contracts.py::test_jw8a_a_plan_and_a_composition_refuse_by_value_and_never_raise
     --deselect=tests/test_onion_journal_epoch_contracts.py::test_jw4_each_event_begins_one_epoch_with_its_motive_and_an_append_begins_none
+    --deselect=tests/test_drift_ab_contracts.py::test_da18_the_onion_arm_reads_what_its_spans_state_as_a_burst_does
 """

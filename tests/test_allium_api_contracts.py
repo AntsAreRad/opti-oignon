@@ -125,10 +125,19 @@ MIDDLEWARE_PREFIXES = (("auth_middleware.py", "_PUBLIC_EXACT"), ("auth_middlewar
                        ("security_mode_middleware.py", "_ALWAYS_ALLOWED_PREFIXES"))
 
 
+# How long a thread born during a contract is given to end by itself before it counts as left running. AnyIO stops
+# its worker threads when the test client's event loop ends but does not join them, so under load one is still
+# alive for a few milliseconds after the client closed.
+THREAD_GRACE_S = 5.0
+
+
 @pytest.fixture(autouse=True)
 def _no_thread_left():
     before = set(threading.enumerate())
     yield
+    deadline = time.monotonic() + THREAD_GRACE_S
+    for thread in set(threading.enumerate()) - before:
+        thread.join(max(0.0, deadline - time.monotonic()))
     assert set(threading.enumerate()) <= before, "a contract left a thread running"
 
 
