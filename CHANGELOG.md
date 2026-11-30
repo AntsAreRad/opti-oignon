@@ -2944,6 +2944,26 @@ package costs.
 
 ### Changed
 
+- The memory's background passes -- the extraction of facts, the audit
+  of the facts and the summary of the path without the onion -- ask the
+  chat model this machine names for its librarian in `local.yaml`
+  first, then their own lists, each candidate found as it is written
+  (a llama.cpp file, a llama-server alias), else by its whole name, an
+  untagged one read `:latest`, or as the first part of an installed
+  name, the installed names read sorted (block 284b, XM1-XM6). A
+  candidate no longer finds another model of its family: `qwen3:8b`
+  finds `qwen3:8b-q4_K_M`, not `qwen3:14b`. When none of its list was installed,
+  each took the first installed name in alphabetical order: on a
+  machine holding an embedding model, that model, whose chat failed, so
+  the facts came from the patterns alone, and the audit asked
+  `qwen2.5:7b` without looking. Now a model the backend says cannot
+  chat is never asked, a name no candidate names is never taken, and
+  with no candidate installed none is asked, said once, and a model
+  installed later is found at the next call. The three ask their model
+  not to think (a model that thinks by default spent their tokens on
+  it), and ask the librarian's model with its context and residence, so
+  it stays loaded once.
+
 - A conversation's reading kept for the turn index's excerpt is let go
   once the conversation has had no answer for half an hour and another
   conversation is answered, and the reader of names builds a long name

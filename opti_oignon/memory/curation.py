@@ -27,6 +27,7 @@ via ``spec_from_file_location`` without ollama or a configured DATA_DIR.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -61,15 +62,94 @@ def _resolve_backend(model: str | None = None) -> Any:
         return None
 
 
-def _registry_chat(model: str, messages: list[dict[str, Any]], options: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The registry's chat head in the shape a chat_fn answers: ``{"message": {"content": text}}``."""
+def _registry_chat(
+    model: str, messages: list[dict[str, Any]], options: dict[str, Any] | None = None, *, keep_alive: str | None = None
+) -> dict[str, Any]:
+    """The registry's chat head in the shape a chat_fn answers: ``{"message": {"content": text}}``. The model is
+    asked not to think: a model that thinks by default would spend the audit's tokens on it (block 284b);
+    ``keep_alive``, when given, is the residence it is asked with."""
     backend = _resolve_backend(model)
     if backend is None:
         raise RuntimeError(
             f"no inference backend is registered for {model!r}; refusing to call a client of this module's own"
         )
-    response = backend.generate(model=model, messages=list(messages), options=dict(options or {}))
+    resident = {} if keep_alive is None else {"keep_alive": keep_alive}
+    response = backend.generate(model=model, messages=list(messages), options=dict(options or {}), think=False,
+                                **resident)
     return {"message": {"content": str(getattr(response, "content", "") or "")}}
+
+
+# The choice of a background pass's chat model (block 284b): the same function, word for word, in extraction.py,
+# curation.py and context_summary.py -- each loads alone -- and what it said, said once a process each.
+_PICK_SAID: set = set()
+
+
+def _say_pick(key, message, *args):
+    if key not in _PICK_SAID:
+        _PICK_SAID.add(key)
+        logger.warning(message, *args)
+
+
+def _pick_chat_model(installed, fallbacks, *, named=None, capabilities=None, who="a pass"):
+    """``(name, how)``: the chat model a background pass of the memory asks, or ``(None, None)``.
+
+    ``named`` -- the chat model the machine names for itself in ``local.yaml`` (its onion librarian's), never a name
+    of the code -- first, then ``fallbacks`` in
+    their order: each found by its whole name or as the whole first part of an installed name (``qwen2.5:3b`` finds
+    ``qwen2.5:3b-instruct-q4_K_M``), the installed names read sorted, so the same listing gives the same name in every
+    process; never an installed name no candidate names. A candidate whose ``capabilities(name)`` are read without
+    ``completion`` (an embedding model) is left out, said once; capabilities that cannot be read (None, or a reader
+    that raises) keep it, said once. ``how``: ``named`` or ``listed``. A listing that could not be read
+    (``installed`` None): the machine's own name, unverified, said once; else the first fallback, as a backend that
+    cannot list has always been answered (``how`` ``unverified`` either way). No
+    candidate installed: none, said once a process, and nothing kept: a model installed later is found."""
+    def tagged(name):
+        # An untagged name is the name tagged ``latest``, as Ollama resolves it; a registry's port is no tag.
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    candidates = [(str(named), "named")] if named else []
+    candidates += [(str(name), "listed") for name in fallbacks or () if name]
+    if installed is None:
+        if named:
+            _say_pick(("unverified", who, str(named)), "%s: the installed models could not be listed; %s, named by "
+                      "this machine, asked unverified", who, named)
+            return str(named), "unverified"
+        first = next((name for name, how in candidates if how == "listed"), None)
+        return (first, "unverified") if first else (None, None)
+    names = sorted(str(name) for name in installed)
+    for candidate, how in candidates:
+        # The name as written (a llama.cpp file, a llama-server alias), else as Ollama reads it, whole or as the
+        # first part of an installed name -- never another model of the same family.
+        whole = tagged(candidate)
+        match = (candidate if candidate in names else whole if whole in names
+                 else next((name for name in names if name.startswith(whole)), None))
+        if match is None:
+            continue
+        try:
+            known = capabilities(match) if callable(capabilities) else None
+        except Exception:  # noqa: BLE001 - unreadable capabilities are unknown
+            known = None
+        if known is None:
+            _say_pick(("unread", who, match), "%s: the capabilities of %s could not be read; kept", who, match)
+        elif "completion" not in known:
+            _say_pick(("no-chat", who, match), "%s: %s cannot chat (%s); left out", who, match, ", ".join(known))
+            continue
+        return match, how
+    _say_pick(("none", who), "%s: no chat model installed among %s; none asked", who,
+              ", ".join(name for name, _how in candidates) or "no candidate")
+    return None, None
+
+
+def _machine_model():
+    """``inference_backend.machine_chat_model()``: the chat model this machine names for its librarian, with its
+    librarian's context and residence, as the surface that loads the onion handed it in; None without one. Imported
+    here, guarded: this module loads alone, and never imports the onion."""
+    try:
+        from ..inference_backend import machine_chat_model
+    except Exception as exc:  # noqa: BLE001 - no registry, no machine model
+        logger.debug("curation: no machine model (%s)", exc)
+        return None
+    return machine_chat_model()
 
 # Jaccard helper, sourced from the dedup module so the threshold semantics match.
 # Guarded with a local fallback for pure isolation (the runtime tests preload
@@ -268,10 +348,35 @@ class MemoryCurator:
             return None
         return _registry_chat
 
-    def _resolve_model(self) -> str | None:
+    def _resolve(self) -> tuple[str | None, tuple | None]:
+        """``(model, resident)``: the model the audit asks -- the one it was given; else the chat model this machine
+        names for its librarian, then the first of its list installed, by ``_pick_chat_model``, never a name the
+        backend does not hold, never a model that cannot chat (block 284b) -- and ``(num_ctx, keep_alive)`` when it is
+        the machine's model, asked as its librarian asks it, else None. With no backend, the first of its list, as
+        before."""
         if self._model:
-            return self._model
-        return self._fallback_models[0] if self._fallback_models else None
+            return self._model, None
+        backend = _resolve_backend()
+        if backend is None:
+            return (self._fallback_models[0] if self._fallback_models else None), None
+        machine = _machine_model()
+        try:
+            listed = backend.list_models()
+        except Exception as exc:  # noqa: BLE001 - a listing that fails is unknown
+            logger.debug("curation: model listing failed (%s)", exc)
+            listed = None
+        installed = None if listed is None else {
+            str(getattr(m, "name", None) or (m.get("name") if isinstance(m, dict) else "") or "")
+            for m in listed} - {""}
+        chosen, how = _pick_chat_model(installed, self._fallback_models, named=machine[0] if machine else None,
+                                       capabilities=getattr(backend, "capabilities", None), who="the memory's audit")
+        # The machine's model is asked with the context and the residence its librarian asks it with: one load.
+        resident = (machine[1], machine[2]) if chosen and machine and how in ("named", "unverified") else None
+        return chosen, resident
+
+    def _resolve_model(self) -> str | None:
+        """The model the audit asks (``_resolve``)."""
+        return self._resolve()[0]
 
     # Sidecar state under DATA_DIR (overridable for tests).
 
@@ -369,17 +474,22 @@ class MemoryCurator:
             chat_fn = self._get_chat_fn()
             if chat_fn is None or not facts:
                 return out
-            model = self._resolve_model()
+            model, resident = self._resolve()
             if not model:
                 return out
             listing = "\n".join(f"{f.id}: [{f.category}] {f.text}" for f in facts)
+            options = {"temperature": CURATION_TEMPERATURE, "num_predict": MAX_CURATION_TOKENS}
+            if resident is not None and chat_fn is _registry_chat:
+                # The machine's model, asked as its librarian asks it: the same context, the same residence.
+                options["num_ctx"] = resident[0]
+                chat_fn = functools.partial(_registry_chat, keep_alive=resident[1])
             response = chat_fn(
                 model=model,
                 messages=[
                     {"role": "system", "content": CURATION_SYSTEM_PROMPT},
                     {"role": "user", "content": "Audit these facts:\n\n" + listing},
                 ],
-                options={"temperature": CURATION_TEMPERATURE, "num_predict": MAX_CURATION_TOKENS},
+                options=options,
             )
             proposals = parse_curation_response(_reply_text(response))
             valid_ids = {f.id for f in facts}

@@ -161,6 +161,16 @@ try:
 except Exception:
     _maybe_curate = None
     _onion_enabled = None
+# The chat model this machine names for its librarian, handed to the inference
+# registry: the memory's other background passes (extraction, audit, summary)
+# ask it first without importing the onion (block 284b).
+try:
+    from .inference_backend import set_machine_chat_model as _set_machine_chat_model
+    from .memory.librarian import machine_chat_model as _machine_chat_model
+
+    _set_machine_chat_model(_machine_chat_model)
+except Exception:  # noqa: BLE001 - no reader: the passes ask their own lists
+    _machine_chat_model = None
 # The onion's journal: the window a conversation's turn is laid in when the
 # onion is switched on, planned before the turn is admitted and composed after.
 # Imported on its own: a librarian without these names leaves the three above

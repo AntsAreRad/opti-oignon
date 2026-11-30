@@ -70,7 +70,8 @@ retrieval_trigger_min_confidence: 0.6
 # Every value is checked when read; one that cannot be right is refused by
 # its full name, and the summarizer then asks no model at all.
 live_summary:
-  # The preferred summary model, tried first among the installed ones
+  # The preferred summary model, tried among the installed ones after the
+  # chat model this machine names for its librarian in local.yaml
   model: "qwen3:8b"
   # Tried in order after it when it is not installed
   fallback_models: ["qwen3:8b", "nemotron-3-nano:8b", "qwen3:4b", "qwen3:1.7b"]

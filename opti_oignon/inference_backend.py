@@ -1079,6 +1079,8 @@ class OllamaBackend(InferenceBackend):
         self._clients_lock = threading.Lock()
         # Whether each model declares the thinking capability, read once.
         self._thinking: dict[str, bool] = {}
+        # Each model's capabilities as Ollama lists them, read once; None where they could not be read.
+        self._capabilities: dict[str, tuple | None] = {}
         # ``ollama.num_batch`` of the same file, keyed by the name Ollama
         # resolves each model to: the batch every request to the model sends.
         self._num_batch: dict[str, int] = {}
@@ -1099,6 +1101,22 @@ class OllamaBackend(InferenceBackend):
             return options
         return {**(options or {}), "num_batch": batch}
 
+    def capabilities(self, model: str) -> tuple | None:
+        """What Ollama lists among the model's capabilities (``completion``, ``embedding``, ``thinking``...), read once
+        per model and kept; None when they cannot be read, never an empty answer for one that could not be read. An
+        answer without the field (an Ollama that does not report them) is kept as unknown; a ``show`` that fails (an
+        Ollama restarting) is not kept, and is asked again at the next read."""
+        if model in self._capabilities:
+            return self._capabilities[model]
+        try:
+            listed = _client_field(self._transport().show(model), "capabilities")
+        except Exception as exc:  # noqa: BLE001 - unreadable capabilities are unknown, never none
+            logger.debug("Ollama capabilities of %s unreadable: %s", model, exc)
+            return None
+        known = tuple(str(c) for c in listed) if isinstance(listed, (list, tuple)) else None
+        self._capabilities[model] = known
+        return known
+
     def _declares_thinking(self, model: str) -> bool:
         """Whether Ollama lists ``thinking`` among the model's capabilities.
 
@@ -1108,13 +1126,12 @@ class OllamaBackend(InferenceBackend):
         """
         known = self._thinking.get(model)
         if known is None:
-            try:
-                capabilities = _client_field(self._transport().show(model), "capabilities")
-                known = isinstance(capabilities, (list, tuple)) and "thinking" in [str(c) for c in capabilities]
-            except Exception as exc:  # noqa: BLE001 - an unreadable capability is not a declared one
-                logger.debug("Ollama capabilities of %s unreadable: %s", model, exc)
-                known = False
-            self._thinking[model] = known
+            # Read through ``capabilities``, the one place they are asked of Ollama (block 284b); kept only once
+            # they were read, so a model whose ``show`` failed is asked again rather than sent nothing for good.
+            capabilities = self.capabilities(model)
+            known = capabilities is not None and "thinking" in capabilities
+            if model in self._capabilities:
+                self._thinking[model] = known
         return known
 
     def _think_flag(self, model: str, think: bool | None) -> bool | None:
@@ -3005,6 +3022,33 @@ class BackendRegistry:
 
 _registry_instance: BackendRegistry | None = None
 _registry_lock = threading.Lock()
+
+
+# How the chat model this machine names for its librarian is read (block 284b): handed in by the surface that loads
+# the onion (the executor hands ``memory.librarian.machine_chat_model``), so the memory's other background passes ask
+# it without importing the onion; nothing handed in, none.
+_MACHINE_CHAT_MODEL: list = [None]
+
+
+def set_machine_chat_model(reader) -> None:
+    """Hand in how the machine's chat model is read: a callable answering ``(model, num_ctx, keep_alive)`` or None."""
+    _MACHINE_CHAT_MODEL[0] = reader if callable(reader) else None
+
+
+def machine_chat_model() -> tuple | None:
+    """``(model, num_ctx, keep_alive)``: the chat model this machine names for its librarian, as the reader handed in
+    reads it; None when none was handed in, when it names none, or when it fails. Never raises."""
+    reader = _MACHINE_CHAT_MODEL[0]
+    if reader is None:
+        return None
+    try:
+        found = reader()
+    except Exception as exc:  # noqa: BLE001 - a reader that fails names no model
+        logger.debug("the machine's chat model could not be read: %s", exc)
+        return None
+    if isinstance(found, tuple) and len(found) == 3 and isinstance(found[0], str) and found[0]:
+        return found
+    return None
 
 
 def get_backend_registry() -> BackendRegistry:

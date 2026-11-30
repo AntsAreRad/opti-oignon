@@ -658,6 +658,22 @@ def _local_model(local, entry):
     return None
 
 
+def machine_chat_model():
+    """``(model, num_ctx, keep_alive)``: the chat model this machine names for its librarian in ``local.yaml``
+    (``onion.librarian.model``), never the shipped file's stand-in, with the context and the residence its librarian
+    asks it with; None when ``local.yaml`` names none or the configuration does not read. The memory's other
+    background passes ask it first, with the same context and residence, so the model stays loaded once (block
+    284b). Never raises."""
+    try:
+        _enabled, local_model = _local_onion(_CONFIG)
+        if not local_model:
+            return None
+        config = load_config()
+        return str(local_model), int(config.num_ctx), str(config.keep_alive)
+    except Exception:  # noqa: BLE001 - a configuration that does not read names no model
+        return None
+
+
 def load_config(path=None):
     """The librarian's configuration from ``onion.yaml``, refused when malformed.
 

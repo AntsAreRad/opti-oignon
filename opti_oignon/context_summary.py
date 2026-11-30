@@ -29,6 +29,79 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+
+# The choice of a background pass's chat model (block 284b): the same function, word for word, in extraction.py,
+# curation.py and context_summary.py -- each loads alone -- and what it said, said once a process each.
+_PICK_SAID: set = set()
+
+
+def _say_pick(key, message, *args):
+    if key not in _PICK_SAID:
+        _PICK_SAID.add(key)
+        logger.warning(message, *args)
+
+
+def _pick_chat_model(installed, fallbacks, *, named=None, capabilities=None, who="a pass"):
+    """``(name, how)``: the chat model a background pass of the memory asks, or ``(None, None)``.
+
+    ``named`` -- the chat model the machine names for itself in ``local.yaml`` (its onion librarian's), never a name
+    of the code -- first, then ``fallbacks`` in
+    their order: each found by its whole name or as the whole first part of an installed name (``qwen2.5:3b`` finds
+    ``qwen2.5:3b-instruct-q4_K_M``), the installed names read sorted, so the same listing gives the same name in every
+    process; never an installed name no candidate names. A candidate whose ``capabilities(name)`` are read without
+    ``completion`` (an embedding model) is left out, said once; capabilities that cannot be read (None, or a reader
+    that raises) keep it, said once. ``how``: ``named`` or ``listed``. A listing that could not be read
+    (``installed`` None): the machine's own name, unverified, said once; else the first fallback, as a backend that
+    cannot list has always been answered (``how`` ``unverified`` either way). No
+    candidate installed: none, said once a process, and nothing kept: a model installed later is found."""
+    def tagged(name):
+        # An untagged name is the name tagged ``latest``, as Ollama resolves it; a registry's port is no tag.
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    candidates = [(str(named), "named")] if named else []
+    candidates += [(str(name), "listed") for name in fallbacks or () if name]
+    if installed is None:
+        if named:
+            _say_pick(("unverified", who, str(named)), "%s: the installed models could not be listed; %s, named by "
+                      "this machine, asked unverified", who, named)
+            return str(named), "unverified"
+        first = next((name for name, how in candidates if how == "listed"), None)
+        return (first, "unverified") if first else (None, None)
+    names = sorted(str(name) for name in installed)
+    for candidate, how in candidates:
+        # The name as written (a llama.cpp file, a llama-server alias), else as Ollama reads it, whole or as the
+        # first part of an installed name -- never another model of the same family.
+        whole = tagged(candidate)
+        match = (candidate if candidate in names else whole if whole in names
+                 else next((name for name in names if name.startswith(whole)), None))
+        if match is None:
+            continue
+        try:
+            known = capabilities(match) if callable(capabilities) else None
+        except Exception:  # noqa: BLE001 - unreadable capabilities are unknown
+            known = None
+        if known is None:
+            _say_pick(("unread", who, match), "%s: the capabilities of %s could not be read; kept", who, match)
+        elif "completion" not in known:
+            _say_pick(("no-chat", who, match), "%s: %s cannot chat (%s); left out", who, match, ", ".join(known))
+            continue
+        return match, how
+    _say_pick(("none", who), "%s: no chat model installed among %s; none asked", who,
+              ", ".join(name for name, _how in candidates) or "no candidate")
+    return None, None
+
+
+def _machine_model():
+    """``inference_backend.machine_chat_model()``: the chat model this machine names for its librarian, with its
+    librarian's context and residence, as the surface that loads the onion handed it in; None without one. Imported
+    here, guarded: this module loads alone, and never imports the onion."""
+    try:
+        from opti_oignon.inference_backend import machine_chat_model
+    except Exception as exc:  # noqa: BLE001 - no registry, no machine model
+        logger.debug("Context summary: no machine model (%s)", exc)
+        return None
+    return machine_chat_model()
+
 # The summary model is asked through the inference registry, and so is the
 # list of installed models; this module keeps no client of its own.
 
@@ -172,8 +245,9 @@ class ContextSummarizer:
         self.MAX_INPUT_TOKENS = settings.max_input_tokens if settings else None
         self.SUMMARY_THRESHOLD = settings.min_messages if settings else None
         self._lock = threading.Lock()
-        self._available_model: str | None = None  # Cache of verified model
-        self._model_checked_at: float = 0.0
+        # The model chosen, the context and residence it is asked with when it is the machine's (block 284b), and
+        # when it was chosen: one value, read and written whole.
+        self._choice: tuple | None = None
         self._model_cache_ttl: float = 300.0  # Re-check every 5 min
 
     @property
@@ -195,56 +269,52 @@ class ContextSummarizer:
         return len(text) // 4
 
     def _find_available_model(self) -> str | None:
-        """Find a suitable model for summarization.
-
-        Checks cache first, then asks the registry's active backend which
-        models are installed.
+        """Find a suitable model for summarization (``_find_available``).
 
         Returns:
             Model name string, or None if no model available
         """
-        # Cache valid?
-        now = time.time()
-        if self._available_model and (now - self._model_checked_at) < self._model_cache_ttl:
-            return self._available_model
+        return self._find_available()[0]
 
+    def _find_available(self) -> tuple[str | None, tuple | None]:
+        """``(model, resident)``: the model the summary asks, by ``_pick_chat_model`` -- the chat model this machine
+        names for its librarian, then the named summary model and its fallbacks, never an installed name no
+        candidate names, never a model that cannot chat (block 284b) -- and ``(num_ctx, keep_alive)`` when it is the
+        machine's model, asked as its librarian asks it, else None. A choice is kept a while as one pair, so two
+        threads never mix halves; none is never kept. No backend, or one that cannot list: none, as before."""
+        now = time.time()
+        kept = self._choice
+        if kept is not None and (now - kept[2]) < self._model_cache_ttl:
+            return kept[0], kept[1]
         try:
             available_names = self._installed_model_names()
             if available_names is None:
-                logger.debug("No inference backend is registered; no summary model to pick")
-                return None
-
-            # Search in order of preference: the named model, then its fallbacks
+                logger.debug("No inference backend is registered, or it cannot list; no summary model to pick")
+                return None, None
+            machine = _machine_model()
             preferred = [self.SUMMARY_MODEL] if self.SUMMARY_MODEL else []
-            for candidate in dict.fromkeys(preferred + list(self.FALLBACK_MODELS)):
-                # Correspondance exacte ou partielle (qwen3:8b match qwen3:8b-q4_K_M)
-                if candidate in available_names:
-                    self._available_model = candidate
-                    self._model_checked_at = now
-                    logger.info(f"Summary model selected: {candidate}")
-                    return candidate
-                # Prefix match (e.g. "qwen3:8b" matches "qwen3:8b-q5_K_M")
-                for avail in available_names:
-                    if avail.startswith(candidate.split(":")[0] + ":"):
-                        self._available_model = avail
-                        self._model_checked_at = now
-                        logger.info(f"Summary model (partial match): {avail}")
-                        return avail
-
-            # No preferred model found -- using first available
-            if available_names:
-                first = sorted(available_names)[0]
-                self._available_model = first
-                self._model_checked_at = now
-                logger.warning(
-                    f"No preferred summary model, using: {first}"
-                )
-                return first
+            chosen, how = _pick_chat_model(
+                available_names, list(dict.fromkeys(preferred + list(self.FALLBACK_MODELS))),
+                named=machine[0] if machine else None, capabilities=self._capabilities_of,
+                who="the context summary",
+            )
+            if chosen is None:
+                return None, None
+            # The machine's model is asked with the context and the residence its librarian asks it with.
+            resident = (machine[1], machine[2]) if machine and how in ("named", "unverified") else None
+            self._choice = (chosen, resident, now)
+            logger.info(f"Summary model selected: {chosen}")
+            return chosen, resident
 
         except Exception as e:
             logger.error(f"Error during model search: {e}")
 
-        return None
+        return None, None
+
+    def _capabilities_of(self, model: str) -> tuple | None:
+        """What the backend serving ``model`` says it can do (``capabilities``); None when it cannot say."""
+        reader = getattr(self._resolve_backend(model), "capabilities", None)
+        return reader(model) if callable(reader) else None
 
     def _format_messages_for_summary(
         self,
@@ -372,7 +442,7 @@ class ContextSummarizer:
             return None
 
         # Model selection
-        summary_model = model or self._find_available_model()
+        summary_model, resident = (model, None) if model else self._find_available()
         if not summary_model:
             logger.warning("No model available for summarization")
             return None
@@ -402,16 +472,25 @@ class ContextSummarizer:
         # Call model with timeout
         start_time = time.time()
         try:
+            options = {
+                "temperature": self.SUMMARY_TEMPERATURE,
+                "num_predict": self.MAX_SUMMARY_TOKENS,
+            }
+            extra = {}
+            if resident is not None:
+                # The machine's model, asked as its librarian asks it: the same context, the same residence.
+                options["num_ctx"] = resident[0]
+                extra["keep_alive"] = resident[1]
+            # Asked not to think: a model that thinks by default would spend the summary's tokens on it (block 284b).
             response = backend.generate(
                 model=summary_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": formatted},
                 ],
-                options={
-                    "temperature": self.SUMMARY_TEMPERATURE,
-                    "num_predict": self.MAX_SUMMARY_TOKENS,
-                },
+                options=options,
+                think=False,
+                **extra,
             )
 
             elapsed = time.time() - start_time
