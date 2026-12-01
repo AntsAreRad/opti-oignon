@@ -1988,4 +1988,6 @@ addopts = """
     --deselect=tests/test_onion_journal_epoch_contracts.py::test_jw4_each_event_begins_one_epoch_with_its_motive_and_an_append_begins_none
     --deselect=tests/test_drift_ab_contracts.py::test_da18_the_onion_arm_reads_what_its_spans_state_as_a_burst_does
     --deselect=tests/test_turn_index_contracts.py::test_ti1_on_as_shipped
+    --deselect=tests/test_turn_label_memory_contracts.py::test_tl39_the_writers_that_are_the_users_act_endorse_what_they_write
+    --deselect=tests/test_turn_label_memory_contracts.py::test_tl72_a_write_that_lands_on_a_fact_of_the_very_text_written_adopts_it_in_every_writer
 """

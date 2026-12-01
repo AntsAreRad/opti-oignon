@@ -12,8 +12,8 @@ path. This suite pins those bounds:
   * EX2 -- categories outside the canon coerce to the default and a
     malformed or array-less reply reads as empty;
   * EX3 -- the pattern fallback scans only the user's own turns, anchors
-    names and places on a leading capital, and fires only when the model
-    path yields nothing;
+    names and places on a leading capital, and fires only when no model
+    answered;
   * EX4 -- a failing model call is swallowed (an empty result, never an
     exception) and a non-empty model result suppresses the fallback;
   * EX5 -- persistence flows only through the coordinated store's add, with

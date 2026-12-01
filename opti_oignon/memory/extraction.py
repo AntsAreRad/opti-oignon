@@ -8,7 +8,8 @@ Two invariants govern this module:
 1. Conservative budget. At most ``MAX_FACTS`` facts per conversation, each under
    ``MAX_WORDS`` words, categorised into the six canonical categories. A regex
    fallback catches a few obvious facts (a stated name, location, preference, or
-   intent) when the model is unavailable or returns nothing.
+   intent) when no model answered: none available, or the call failed. Whatever
+   a model answered is its answer, an empty array included.
 
 2. Never raise. A missing model, a malformed reply, a timeout, or a failing
    store write is logged and swallowed; the conversation path is never broken.
@@ -202,6 +203,9 @@ Output format (strict JSON):
 ]
 """
 
+# The models whose reply came out of the form asked, said once each in a process.
+_OUT_OF_FORM_SAID: set = set()
+
 # Linear on an opening left open: one with no closing after it takes the rest at once -- no opening after it can
 # close -- and is kept, as only a block that reached its closing sets ``real``.
 _THINK_RE = re.compile(r"<think>(?:.*?</think>(?P<real>)|.*)", re.DOTALL | re.IGNORECASE)
@@ -218,7 +222,8 @@ class ExtractedFact:
     """A single extracted fact and its provenance.
 
     origin is "llm" when the model produced it and "regex" when the fallback
-    did, recorded so curation and the audit log can tell them apart.
+    did. Only the text, the category and the source reach the store: the
+    origin is not kept past the write.
     """
 
     text: str
@@ -263,36 +268,49 @@ def _dedupe_and_cap(facts: list[ExtractedFact]) -> list[ExtractedFact]:
 
 def parse_extraction_response(raw: str) -> list[ExtractedFact]:
     """Parse the model reply into validated facts. Returns [] on any problem."""
+    return _parse_reply(raw)[0]
+
+
+def _parse_reply(raw: str) -> tuple[list[ExtractedFact], bool]:
+    """``(facts, in_form)``: the reply's validated facts, and whether it was in the form asked -- a readable array,
+    empty or holding at least one item with a ``fact`` text. A reply with no readable array (prose, broken JSON, a
+    thinking block left open), or whose items carry no ``fact`` text at all, is out of form: still the model's
+    answer (``FactExtractor._extract``), said once a model."""
     if not raw:
-        return []
+        return [], False
     cleaned = _THINK_RE.sub(_drop_closed, raw)
     cleaned = _FENCE_RE.sub("", cleaned)
 
     start = cleaned.find("[")
     end = cleaned.rfind("]")
     if start == -1 or end == -1 or end <= start:
-        logger.debug("extraction: no JSON array in reply: %s", raw[:80])
-        return []
+        # Its length, never its words: a reply is drawn from the user's turns, and the log is plain text.
+        logger.debug("extraction: no JSON array in a reply of %d characters", len(raw))
+        return [], False
     try:
         data = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:  # malformed, or nested past the parser's depth
         logger.debug("extraction: malformed JSON (%s)", exc)
-        return []
+        return [], False
 
     if isinstance(data, dict):
         data = data.get("facts", [])
     if not isinstance(data, list):
-        return []
+        return [], False
+    in_form = not data or any(isinstance(item, dict) and isinstance(item.get("fact"), str) for item in data)
 
     facts: list[ExtractedFact] = []
     for item in data:
         if not isinstance(item, dict):
             continue
-        text = _normalize_text(str(item.get("fact", "")))
+        value = item.get("fact")
+        if not isinstance(value, str):
+            continue  # a fact that is no text is none: never written as its spelling ("None", "20260")
+        text = _normalize_text(value)
         if not _valid_fact_text(text):
             continue
         facts.append(ExtractedFact(text, _coerce_category(str(item.get("category", ""))), "llm"))
-    return _dedupe_and_cap(facts)
+    return _dedupe_and_cap(facts), in_form
 
 
 # Regex fallback. Conservative patterns over the user's own turns only; each
@@ -447,18 +465,28 @@ class FactExtractor:
         conversation, one for the user's typed words alone, where a single
         turn can hold a fact.
         """
+        return self._extract(messages, model=model, min_messages=min_messages)[0]
+
+    def _extract(
+        self, messages: list[dict[str, Any]], *, model: str | None = None, min_messages: int = 2
+    ) -> tuple[list[ExtractedFact], bool]:
+        """``(facts, answered)``: ``extract``'s facts, and whether a model answered -- its call returned, whatever
+        it said: an empty array, facts the validation drops, or a reply out of the form asked (said once a model,
+        its shape and length, never its words). No backend, no model, a call that failed, or too few turns: no
+        answer. Never raises."""
+        answered = False
         try:
             if not messages or len(messages) < max(1, min_messages):
-                return []
+                return [], False
             chat_fn = self._get_chat_fn()
             if chat_fn is None:
-                return []
+                return [], False
             transcript = format_conversation(messages)
             if not transcript.strip():
-                return []
+                return [], False
             chosen, resident = (model, None) if model else self._resolve()
             if not chosen:
-                return []
+                return [], False
             options = {"temperature": EXTRACTION_TEMPERATURE, "num_predict": MAX_EXTRACTION_TOKENS}
             if resident is not None and chat_fn is _registry_chat:
                 # The machine's model, asked as its librarian asks it: the same context, the same residence.
@@ -473,21 +501,32 @@ class FactExtractor:
                 ],
                 options=options,
             )
+            answered = True  # the call returned: whatever comes of its reply is the model's answer
             elapsed = time.time() - started
             if elapsed > EXTRACTION_TIMEOUT:
                 logger.warning("extraction slow: %.1fs", elapsed)
             raw = _reply_text(response)
-            return parse_extraction_response(raw)
+            facts, in_form = _parse_reply(raw)
+            if not in_form and chosen not in _OUT_OF_FORM_SAID:
+                # Said, never written over by the patterns: a model that cannot give the array shows here. Its
+                # length alone: the reply is drawn from the user's words, and the log is plain text.
+                _OUT_OF_FORM_SAID.add(chosen)
+                logger.warning("the memory's extraction: %s answered out of the form asked (%d characters); "
+                               "nothing written", chosen, len(raw or ""))
+            return facts, True
         except Exception as exc:
             logger.warning("extraction failed, swallowed: %s", exc)
-            return []
+            return [], answered
 
     def extract_with_fallback(
         self, messages: list[dict[str, Any]], *, model: str | None = None, min_messages: int = 2
     ) -> list[ExtractedFact]:
-        """Model extraction first; the regex fallback only when it yields nothing."""
-        facts = self.extract(messages, model=model, min_messages=min_messages)
-        if facts:
+        """Model extraction first; the regex fallback only when no model answered: none available, the call
+        failed, or too few turns. A model that answered -- an empty array, facts the validation dropped, a reply out
+        of the form asked -- is its answer: the patterns read the user's turns, not the reply, and cut their
+        captures at a fixed width; they never write over a model's judgement."""
+        facts, answered = self._extract(messages, model=model, min_messages=min_messages)
+        if facts or answered:
             return facts
         try:
             return regex_fallback(messages)

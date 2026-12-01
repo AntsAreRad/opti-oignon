@@ -4488,6 +4488,19 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- The memory's extraction no longer writes or proposes the pattern
+  fallback over a model's answer (block 284c, XA1-XA5). A model that judged nothing
+  durable answers an empty array, and the patterns ran anyway: they read
+  the user's turns, not the reply, and cut each capture at a fixed
+  width, so a third of the facts a capture kept were debris ("The user
+  likes yet"). Now the patterns run only when no model answered: none
+  available, the call failed, or too few turns. Whatever a model
+  answered is its answer -- an empty array, facts the validation drops,
+  a reply out of the form asked, which writes nothing and is said once a
+  model, by its length, never its words; a fact that is no text (null, a
+  number) is none, never written as its spelling. TL39 and TL72 give way
+  to TL79 and TL80, the same contracts with their model answering in the
+  form asked: their fact came from the patterns.
 - Plugins and sandbox commands start again whatever the desktop runs
   (block 277c, PN1-PN18). RLIMIT_NPROC counts every task of the real user,
   system-wide, and was installed as an absolute cap of 4096 (plugins.yaml

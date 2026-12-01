@@ -1066,3 +1066,101 @@ def test_tl61_an_endorsement_is_written_by_the_users_act_alone_and_does_not_outl
         assert [r.id for r in legacy.unendorsed()] == ["f-old"]
     finally:
         restore()
+
+
+# ---------------------------------------------------------------------------
+# TL79, TL80 -- TL39 and TL72 with the model answering in the form asked: their model answered items with no
+# ``fact`` text, and the fact they wrote came from the pattern fallback, which no longer writes over a model's
+# answer. What they pin is unchanged.
+# ---------------------------------------------------------------------------
+def test_tl79_the_writers_that_are_the_users_act_endorse_what_they_write_the_model_in_form():
+    loaded, restore = isolate(targets={"opti_oignon.memory.extraction": source("memory", "extraction.py")},
+                              packages=("opti_oignon.memory",))
+    try:
+        facts = _Facts()
+
+        def chat(model, messages, options=None):
+            return {"message": {"content": '[{"fact": "Alice lives in Lyon.", "category": "fact"}]'}}
+
+        extractor = loaded["opti_oignon.memory.extraction"].FactExtractor(store=facts, chat_fn=chat, model="m")
+        typed = [{"role": "user", "content": "I live in Lyon, by the way."}]
+        extractor.extract_and_store(typed, source="auto-capture", min_messages=1, endorsed=True)
+        extractor.extract_and_store(typed, source="other", min_messages=1)
+        assert len(facts.added) == 2 and facts.added[0] == facts.added[1], "control: the same fact twice"
+        assert facts.adopted == [("f1", _sha(facts.added[0]))], (
+            "a fact drawn from typed words is adopted by the digest of its text; a writer that does not say so "
+            "leaves it to the user"
+        )
+        merging = _Facts(merge=True)
+        extractor = loaded["opti_oignon.memory.extraction"].FactExtractor(store=merging, chat_fn=chat, model="m")
+        extractor.extract_and_store(typed, source="auto-capture", min_messages=1, endorsed=True)
+        assert merging.added and merging.adopted == [], "a merge into another fact adopts nothing"
+    finally:
+        restore()
+
+    loaded, restore = isolate(
+        targets={"opti_oignon.memory.probes": source("memory", "probes.py"),
+                 "opti_oignon.pending_writes": source("pending_writes.py")},
+        packages=("opti_oignon.memory",),
+    )
+    try:
+        pw = loaded["opti_oignon.pending_writes"]
+        facts = _Facts()
+        pw.apply_write("memory", "add", {"text": "Bob arrives at noon.", "category": "fact"},
+                       source="accepted:p1", memory_store=facts)
+        pw.apply_write("memory", "add", {"text": "Carol leads.", "category": "fact"}, source="agent",
+                       memory_store=facts)
+        pw.apply_write("memory", "update", {"fact_id": "f1", "text": "Bob arrives at one."},
+                       source="accepted:p2", memory_store=facts)
+        pw.apply_write("memory", "update", {"fact_id": "f2", "category": "project"},
+                       source="accepted:p3", memory_store=facts)
+        assert facts.added == ["Bob arrives at noon.", "Carol leads."], "control: the two facts written"
+        assert facts.adopted == [("f1", _sha("Bob arrives at noon.")), ("f2", _sha("Carol leads.")),
+                                 ("f1", _sha("Bob arrives at one."))], (
+            "an accepted proposal and the agent's words typed whole are adopted by the digest of the text written; "
+            "a change of category alone adopts nothing"
+        )
+        merging = _Facts(merge=True)
+        pw.apply_write("memory", "add", {"text": "Bob arrives at noon.", "category": "fact"},
+                       source="accepted:p4", memory_store=merging)
+        assert merging.adopted == [], "a merge into another fact's text adopts nothing"
+    finally:
+        restore()
+
+
+def test_tl80_a_write_that_lands_on_a_fact_of_the_very_text_written_adopts_it_the_model_in_form():
+    text = "Alice lives in Lyon."
+    adopted = {}
+    loaded, restore = isolate(
+        targets={"opti_oignon.memory.extraction": source("memory", "extraction.py"),
+                 "opti_oignon.memory.probes": source("memory", "probes.py"),
+                 "opti_oignon.pending_writes": source("pending_writes.py")},
+        packages=("opti_oignon.memory",),
+    )
+    try:
+        facts = _SameTextFacts()
+
+        def chat(model, messages, options=None):
+            return {"message": {"content": '[{"fact": "Alice lives in Lyon.", "category": "fact"}]'}}
+
+        extractor = loaded["opti_oignon.memory.extraction"].FactExtractor(store=facts, chat_fn=chat, model="m")
+        extractor.extract_and_store([{"role": "user", "content": "I live in Lyon."}], source="auto-capture",
+                                    min_messages=1, endorsed=True)
+        assert len(facts.added) == 1, "control: the extracted fact was written"
+        adopted["extraction"] = [(fid, digest == _sha(facts.added[0])) for fid, digest in facts.adopted]
+        facts = _SameTextFacts()
+        loaded["opti_oignon.pending_writes"].apply_write("memory", "add", {"text": text, "category": "fact"},
+                                                         source="accepted:p1", memory_store=facts)
+        adopted["queue"] = [(fid, digest == _sha(text)) for fid, digest in facts.adopted]
+    finally:
+        restore()
+    route_facts = _SameTextRouteFacts()
+    routes, schemas, restore = _memory_routes(route_facts)
+    try:
+        routes.add_fact(schemas.MemoryAddRequest(fact=text, category="context"))
+    finally:
+        restore()
+    adopted["route"] = [(fid, digest == _sha(text)) for fid, digest in route_facts.adopted]
+    assert adopted == {name: [("old", True)] for name in ("extraction", "queue", "route")}, (
+        f"the user wrote these very bytes: the fact they landed on is adopted by their digest ({adopted})"
+    )
