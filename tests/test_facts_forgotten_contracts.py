@@ -95,6 +95,7 @@ BUDGET_S = {
     "test_ft19_a_restore_racing_the_forgetting_leaves_no_vector_and_the_trash_keeps_its_clock": 5.0,
     "test_ft20_a_peers_drawn_fact_never_lands_after_its_conversations_deletion": 3.0,
     "test_ft21_a_process_that_never_opened_the_vectors_owes_them_to_the_trash": 3.0,
+    "test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones": 5.0,
 }
 # The memory modules loaded from source, in an order where each finds what it imports at its first use.
 _MEMORY = ("canonical_store", "dedup", "trash", "legacy", "migration", "auto_capture")
@@ -1252,5 +1253,70 @@ def test_ft21_a_process_that_never_opened_the_vectors_owes_them_to_the_trash(tmp
         world.mod("memory.trash").tend()
         assert drawn.id not in world.vectors.items and erased.id not in world.vectors.items, "an owed vector stayed"
         assert canonical.owed_vectors() == [], "a settled vector stayed owed"
+    finally:
+        world.restore()
+
+
+# ---------------------------------------------------------------------------
+# FT22 -- FT17 under the user's words' rule (block 284d): the user's words landing on a drawn fact replace it
+# ---------------------------------------------------------------------------
+def test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    world = _world(tmp_path, routes=True)
+    try:
+        app = FastAPI()
+        app.include_router(world.mod("api.routes_memory").memories_router)
+        client = TestClient(app)
+        store, pending = world.store(), world.mod("pending_writes")
+        gone = _conversation(world, "Zanzibar")
+        other = _conversation(world, "Kilimanjaro")
+
+        def drawn(text, source=f"extract:{gone}"):
+            return store.add(text, "fact", source=source)[0]
+
+        by_hand = drawn("The user grew up near the harbour of Zanzibar town.")
+        merged, decision = store.add("The user grew up near the harbour of Zanzibar.", "fact", source="manual")
+        assert (decision.action, merged.id, merged.text) == (
+            "replace", by_hand.id, "The user grew up near the harbour of Zanzibar."), (
+            "control: the typed words replaced")
+        asked = drawn("Spring sailing trips along the Zanzibar beaches.", f"auto-capture:{gone}")
+        pending.apply_write("memory", "add", {"text": "Spring sailing trips along the Zanzibar beaches!"},
+                            source="agent", memory_store=store)
+        accepted = drawn("A jar of Zanzibar cloves on the kitchen shelf.")
+        store.add("A jar of Zanzibar cloves on the kitchen shelf, still.", "fact", source="accepted:p7")
+        edited = drawn("Zanzibar doors are carved by hand.")
+        assert client.patch(f"/api/memories/{edited.id}", json={"text": "Zanzibar doors are carved in teak."}
+                            ).status_code == 200
+        rewritten = drawn("Zanzibar dhows sail out at dawn.")
+        pending.apply_write("memory", "update", {"fact_id": rewritten.id, "text": "Zanzibar dhows sail at dawn."},
+                            source="agent", memory_store=store)
+        _peer_fact(world, "peer-3", "Zanzibar ferries run every hour.", f"extract:{gone}", owner="local")
+        digest = hashlib.sha256(b"Zanzibar ferries run every hour.").hexdigest()
+        assert client.post("/api/memories/adopt", json={"items": [{"id": "peer-3", "digest": digest}]}
+                           ).json()["adopted"] == ["peer-3"], "control: the peer's drawn fact was adopted"
+        # A capture from another conversation merged into a drawn fact takes nothing: the fact is still drawn.
+        twice = drawn("Zanzibar spice tours start at nine.")
+        store.add("Zanzibar spice tours start at nine sharp.", "fact", source=f"auto-capture:{other}")
+        plain = drawn("Zanzibar tides rise twice a day.")
+        # A fact that is already the user's keeps its own source when another act of theirs merges into it.
+        agents = store.add("Lamu donkeys carry the shopping uphill.", "fact", source="agent")[0]
+        store.add("Lamu donkeys carry the shopping uphill!", "fact", source="manual")
+        # An old fact moved in service makes a drawn fact it merges into the user's; one out of service does not.
+        kept_old = drawn("Zanzibar markets close at noon on Fridays.")
+        withdrawn = drawn("Zanzibar buses leave from the old fort.")
+        old, marker = _old(world, tmp_path, [("Zanzibar markets close at noon on Fridays!", "fact", True),
+                                             ("Zanzibar buses leave from the old fort!", "fact", False)])
+        moved = world.mod("memory.migration").migrate_legacy_to_store(manager=old, store=store, marker_path=marker)
+        assert moved["merged"] == 2, f"control: both old facts merged into the drawn ones: {moved}"
+        assert world.manager.delete_conversation(gone) is True
+        rows = _rows(world.data / "memory_facts.db")
+        assert {fact_id: source_ for fact_id, (_t, source_, _a) in rows.items()} == {
+            by_hand.id: "manual", asked.id: "agent", accepted.id: "accepted:p7", edited.id: "manual",
+            rewritten.id: "agent", "peer-3": "manual", agents.id: "agent", kept_old.id: "legacy-import"}, (
+            f"a fact the user made theirs went with its conversation, or a drawn one stayed: {rows}")
+        assert withdrawn.id not in rows, "an old fact out of service made a drawn fact the user's"
+        assert twice.id not in rows and plain.id not in rows
     finally:
         world.restore()

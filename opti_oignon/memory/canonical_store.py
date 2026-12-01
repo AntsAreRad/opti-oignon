@@ -576,10 +576,15 @@ class CanonicalMemoryStore:
             ).fetchall()
         return [(str(row["id"]), str(row["user_id"])) for row in rows]
 
-    def empty_log(self, what: str) -> None:
+    def empty_log(self, what: str, *, answers: bool = False) -> None:
         """Empty the write-ahead log after an erasure: while another connection keeps the log, its older frames
         still hold the erased facts. Never waits: a read in progress keeps the log, said, until the next erasure or
-        the last connection's close removes it. ``what`` names the erasure in what is said."""
+        the last connection's close removes it. ``what`` names the erasure in what is said. ``answers`` also empties
+        the answers the caches keep (``_forget_cached_answers``), outside the store's lock: for an erasure that
+        erased no row here -- a conversation's older words the user's own replaced -- and that erase never
+        asked."""
+        if answers:
+            self._forget_cached_answers()
         with self._lock:
             conn = self._connect()
             try:
@@ -602,6 +607,8 @@ class CanonicalMemoryStore:
         fact_id: str,
         *,
         user_id: str | None = None,
+        active_only: bool = False,
+        unchanged: tuple[str, str] | None = None,
         **fields: Any,
     ) -> MemoryRecord | None:
         """Update one or more allowlisted columns; refreshes updated_at.
@@ -609,6 +616,11 @@ class CanonicalMemoryStore:
         An endorsement names the text in service: a change of the text, or the
         fact leaving service, clears it, and the fact is no longer the user's
         until a writer that is their act adopts it again (see ``adopt``).
+        ``active_only`` updates the fact only while it is in service: one put
+        in the trash meanwhile is left as it is (None), its days not restarted.
+        ``unchanged`` (a text and a source) updates it only while it still
+        reads so: a fact another process changed meanwhile is left as it is
+        (None).
         """
         if "category" in fields and fields["category"] not in CATEGORIES:
             raise ValueError("Invalid category: " + repr(fields["category"]))
@@ -643,8 +655,12 @@ class CanonicalMemoryStore:
         if keep:
             set_clause += f", endorsed = CASE WHEN {' AND '.join(keep)} THEN endorsed ELSE NULL END"
         uid = effective_user_id(user_id, self._single_user_mode)
-        sql = f"UPDATE memory_facts SET {set_clause} WHERE id = ? AND user_id = ?"
+        # The clauses are constant: in service only, as it was read, or every row of the id.
+        sql = (f"UPDATE memory_facts SET {set_clause} WHERE id = ? AND user_id = ?"
+               + (" AND active = 1" if active_only else "") + (" AND text = ? AND source = ?" if unchanged else ""))
         values.extend([fact_id, uid])
+        if unchanged:
+            values.extend([str(unchanged[0]), str(unchanged[1])])
         with self._lock:
             with self._conn() as conn:
                 cur = conn.execute(sql, values)
@@ -964,7 +980,7 @@ class CanonicalMemoryStore:
         upd = fact.get("updated_at") or updated_at or ""
         active = 1 if fact.get("active", True) else 0
         with self._lock, self._conn() as conn:
-            prior = conn.execute("SELECT active FROM memory_facts WHERE id = ?", (fid,)).fetchone()
+            prior = conn.execute("SELECT active, text FROM memory_facts WHERE id = ?", (fid,)).fetchone()
             conn.execute(
                 "INSERT INTO memory_facts "
                 "(id, text, category, source, user_id, created_at, "
@@ -990,6 +1006,12 @@ class CanonicalMemoryStore:
                 self.owe_vector(fid, "drop")
         elif prior is not None and not prior["active"]:
             # Back in service on the peer: its vector comes back here.
+            self.owe_vector(fid, "add")
+        elif prior is not None and prior["text"] != text:
+            # Its text changed on the peer (an edit, the user's words that replaced it): this device's vector of
+            # the old text goes at once -- it held the old words, which a later forgetting by source would never
+            # find -- and the new text's is owed, settled over whatever is held (a drop that failed included).
+            _drop_vector(fid)
             self.owe_vector(fid, "add")
         return True
 

@@ -2,7 +2,7 @@
 
 After a finished conversation a background task extracts at most a couple of
 durable facts and writes each through the coordinated ``MemoryStore`` so the
-double deduplication (Jaccard 0.6 then cosine 0.92) decides insert-versus-merge.
+double deduplication (Jaccard 0.6 then cosine 0.92) decides insert, merge or replace.
 Two invariants govern this module:
 
 1. Conservative budget. At most ``MAX_FACTS`` facts per conversation, each under
@@ -535,7 +535,7 @@ class FactExtractor:
             return []
 
     # Extraction + storage. Each candidate goes through MemoryStore.add so dedup
-    # decides insert-versus-merge. Never raises; one failing add does not abort.
+    # decides insert, merge or replace. Never raises; one failing add does not abort.
 
     def extract_and_store(
         self,

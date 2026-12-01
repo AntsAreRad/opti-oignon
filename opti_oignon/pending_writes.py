@@ -767,6 +767,9 @@ def apply_write(store: str, action: str, arguments: dict, *, source: str, memory
             _endorse_written(target, record, arguments["text"])
             if getattr(decision, "action", "") == "merge":
                 return f"Memory merged into existing fact {_fact_line(record)}."
+            if getattr(decision, "action", "") == "replace":
+                # The newer words took the place of a fact the model drew: said where they landed.
+                return f"Memory replaced the fact the model drew {_fact_line(record)}."
             return f"Memory added {_fact_line(record)}."
         if action == "update":
             # Words of the user's act: a fact the model drew becomes theirs first, and stays when its conversation

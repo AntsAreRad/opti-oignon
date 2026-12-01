@@ -5,8 +5,13 @@ Two responsibilities:
 1. Double deduplication. On every add, two stages run in order: a Jaccard text
    similarity check at threshold 0.6, then a vector near-duplicate check via the
    vector layer's ``find_similar`` at cosine 0.92. A candidate that trips either
-   check is merged into the existing fact rather than duplicated. The text stage
-   runs first because it is cheap and needs no embedding.
+   check lands on the existing fact rather than duplicating it: one the model
+   drew from a conversation takes the words of the user's own act that lands
+   on it (its text, source and vector), the import of the old store excepted;
+   a write the model draws, and any write landing on a fact that is the
+   user's, only reinforces it; the same text, spaces collapsed, is only
+   reinforced. The text stage runs first because it is cheap and needs no
+   embedding.
 
 2. Coordinated CRUD. ``MemoryStore`` wraps the canonical store and the vector
    layer and keeps them consistent: an insert writes to both, a merge reinforces
@@ -86,6 +91,28 @@ def write_lock() -> Any:
     return _WRITE_LOCK
 
 
+# The writer of the user's own acts whose statement never replaces a fact: the import of the old store, whose last
+# written is not the last said.
+_NEVER_REPLACES = ("legacy-import",)
+_SPACES_RE = re.compile(r"\s+")
+
+
+def same_text(a: str, b: str) -> bool:
+    """Whether two statements are the same text: their bytes, spaces collapsed -- never their set of words, which
+    drops the order ("Alice is older than Bob") and every accented letter."""
+    return _SPACES_RE.sub(" ", (a or "").strip()) == _SPACES_RE.sub(" ", (b or "").strip())
+
+
+def replaces(target: Any, text: str, source: str) -> bool:
+    """Whether a statement landing on ``target`` replaces it: the target was drawn by the model from a conversation,
+    the statement is another text, and its writer is one of the user's own acts -- by hand, through the agent, a
+    proposal accepted -- never the import of the old store. A write the model draws merges, as the last written is
+    not the last said (a capture re-reads the last turns of its conversation: an older value would come back); a fact
+    that is the user's is never rewritten by a write that lands on it."""
+    return (drawn_from(str(getattr(target, "source", "") or "")) is not None and users_own(source)
+            and source not in _NEVER_REPLACES and not same_text(str(getattr(target, "text", "") or ""), text))
+
+
 def _tokens(text: str) -> set[str]:
     return set(_TOKEN_RE.findall((text or "").lower()))
 
@@ -106,14 +133,18 @@ def jaccard_similarity(a: str, b: str) -> float:
 class DedupDecision:
     """The outcome of a duplicate check.
 
-    action is "insert" or "merge"; on a merge, target_id names the existing fact,
-    reason is "jaccard" or "cosine", and score is the similarity that tripped it.
+    action is "insert", "merge" (the existing fact reinforced, its text kept) or
+    "replace" (a fact the model drew took the user's words); on a merge or a
+    replacement, target_id names the existing fact, reason is "jaccard" or
+    "cosine", and score is the similarity that tripped it.
     """
 
     action: str
     target_id: str | None = None
     reason: str = ""
     score: float = 0.0
+    # The existing fact's text as the search read it: a replacement takes place only while the fact still reads so.
+    seen: str | None = None
 
 
 class MemoryDeduplicator:
@@ -144,12 +175,13 @@ class MemoryDeduplicator:
         # Stage 1: Jaccard over the user's active facts (cheap, no embedding).
         best_id: str | None = None
         best_score = 0.0
+        best_text: str | None = None
         for record in self._canonical.list(active_only=True, user_id=user_id):
             score = jaccard_similarity(text, record.text)
             if score >= self._jaccard_threshold and score > best_score:
-                best_id, best_score = record.id, score
+                best_id, best_score, best_text = record.id, score, record.text
         if best_id is not None:
-            return DedupDecision("merge", best_id, "jaccard", best_score)
+            return DedupDecision("merge", best_id, "jaccard", best_score, best_text)
 
         # Stage 2: cosine near-duplicate via the vector layer.
         if embedding is not None:
@@ -161,7 +193,11 @@ class MemoryDeduplicator:
             )
             if neighbours:
                 top = neighbours[0]
-                return DedupDecision("merge", top.id, "cosine", top.similarity)
+                try:
+                    seen = getattr(self._canonical.get(top.id, user_id=user_id), "text", None)
+                except Exception:  # noqa: BLE001 - unread: decided again under the lock
+                    seen = None
+                return DedupDecision("merge", top.id, "cosine", top.similarity, seen)
 
         return DedupDecision("insert")
 
@@ -215,18 +251,25 @@ class MemoryStore:
     ) -> tuple[Any, DedupDecision]:
         """Add a fact unless it duplicates an existing one, in which case merge.
 
-        Returns the resulting record and the dedup decision. A merge keeps the
-        existing fact's text, and so its endorsement or the lack of one: a
-        writer that adopts what it wrote adopts the bytes it wrote, never the
-        existing fact's. A fact drawn from a conversation this process forgot
-        raises ``ConversationForgotten``, nothing written. One of the user's
-        own acts merged into a fact the model drew makes it theirs (``claim``),
-        unless ``claim`` is False; a fact erased or put in the trash meanwhile
-        takes no merge, and the fact is written anew.
+        Returns the resulting record and the dedup decision. A fact the model
+        drew takes the words of the user's own act that lands on it
+        (``replaces``): its text, its source and its vector, reinforced, the
+        decision ``replace``; its endorsement named the old text and falls with
+        it, and the writer adopts the new one. Otherwise a merge
+        keeps the existing fact's text, and so its endorsement or the lack of
+        one: a writer that adopts what it wrote adopts the bytes it wrote, never
+        the existing fact's. A fact drawn from a conversation this process
+        forgot raises ``ConversationForgotten``, nothing written. One of the
+        user's own acts merged into a fact the model drew makes it theirs
+        (``claim``), unless ``claim`` is False; a fact erased or put in the
+        trash meanwhile takes no merge, and the fact is written anew.
         """
         uid = self._uid(user_id)
         emb = self._embed(text, embedding)
         decision = self._dedup.find_duplicate(text, embedding=emb, user_id=uid)
+        # The text the decision was made on: a fact rewritten before the lock below is decided on again. A finder
+        # that does not say it (one handed in) is taken at its word, as before.
+        seen = getattr(decision, "seen", None)
 
         with _WRITE_LOCK:
             drawn = drawn_from(source)
@@ -234,6 +277,21 @@ class MemoryStore:
                 raise ConversationForgotten(f"conversation {drawn} was deleted; a fact drawn from it is not kept")
             if decision.action == "merge" and decision.target_id is not None:
                 target = self._canonical.get(decision.target_id, user_id=uid)
+                if target is not None and seen is not None and not same_text(str(getattr(target, "text", "") or ""),
+                                                                             seen):
+                    # Another writer changed it since: no longer the duplicate found. Decided again on what the
+                    # store reads now (reads alone, the embedding already in hand).
+                    decision = self._dedup.find_duplicate(text, embedding=emb, user_id=uid)
+                    target = (self._canonical.get(decision.target_id, user_id=uid)
+                              if decision.action == "merge" and decision.target_id is not None else None)
+                if target is not None and getattr(target, "active", True):
+                    if replaces(target, text, source):
+                        record = self._replace(target, text, category, source, emb, uid)
+                        if record is not None:
+                            return record, DedupDecision("replace", target.id, decision.reason, decision.score)
+                        # Out of service or changed between the read and the write: as it reads now, a merge or
+                        # a write anew below.
+                        target = self._canonical.get(target.id, user_id=uid)
                 if target is not None and getattr(target, "active", True):
                     # Conservative merge: reinforce the existing fact, keep its text.
                     self._canonical.touch(target.id, user_id=uid)
@@ -252,6 +310,61 @@ class MemoryStore:
                     source=source,
                 )
         return record, decision
+
+    def _replace(self, target: Any, text: str, category: str, source: str, emb: list[float] | None,
+                 uid: str) -> Any | None:
+        """The user's words written over a fact the model drew, under the writes' lock: its text and its source
+        (the act's: the fact is the user's now), its category kept, only while the fact is in service and reads as
+        it was judged (another process may have changed it); then its vector -- the words' own embedding, the one the
+        duplicate search used; with none, or a layer that fails, this device's vector of the old text is dropped and
+        the add stays owed (``settle_vectors``): never the vector of another text. The add is owed before the text
+        changes and settled once the vector is the new text's, so no failure in between leaves the old vector
+        unowed. Reinforced last. None when the fact left service or changed meanwhile."""
+        owe = getattr(self._canonical, "owe_vector", None)
+        settle = getattr(self._canonical, "settle_vector", None)
+        if callable(owe):
+            owe(target.id, "add")
+        record = self._canonical.update(target.id, user_id=uid, active_only=True,
+                                        unchanged=(str(target.text), str(target.source)), text=text, source=source)
+        if record is None:
+            if callable(settle):
+                settle(target.id)  # the fact left service: nothing written, nothing owed by this write
+            return None
+        held = False
+        if emb is not None:
+            try:
+                self._write_vector(target.id, text, emb, user_id=record.user_id, category=record.category,
+                                   source=source)
+                held = True
+            except Exception as exc:  # noqa: BLE001 - owed below, never another text's vector kept
+                logger.warning("fact %s: its new vector could not be written (%s); owed", target.id,
+                               type(exc).__name__)
+        if held:
+            if callable(settle):
+                settle(target.id)
+        else:
+            try:
+                self._vector.delete(target.id, user_id=uid)
+            except Exception as exc:  # noqa: BLE001 - the owed add replaces it at the next pass
+                logger.warning("fact %s: the old text's vector could not be dropped (%s); its add is owed",
+                               target.id, type(exc).__name__)
+        try:
+            self._canonical.touch(target.id, user_id=uid)
+        except Exception as exc:  # noqa: BLE001 - a reinforcement lost, the statement written
+            logger.warning("fact %s: replaced, not reinforced (%s)", target.id, type(exc).__name__)
+        return self._canonical.get(target.id, user_id=uid)
+
+    def _write_vector(self, fact_id: str, text: str, embedding: list[float], *, user_id: Any, category: str,
+                      source: str) -> None:
+        """``fact_id``'s vector made ``text``'s, ``embedding`` its vector: the one held replaced (an add of an id
+        held is skipped by the layer), else added."""
+        reader = getattr(self._vector, "get", None)
+        held = reader(fact_id) if callable(reader) else None
+        if held is not None:
+            self._vector.update(fact_id, text=text, embedding=embedding, user_id=user_id, category=category,
+                                source=source)
+        else:
+            self._vector.add(fact_id, text, embedding=embedding, user_id=user_id, category=category, source=source)
 
     # Read (canonical is the source of truth)
 
@@ -304,6 +417,8 @@ class MemoryStore:
         vector_embedding = embedding
         if text is not None and vector_embedding is None:
             vector_embedding = self._vector.embed(text)
+        owe = getattr(self._canonical, "owe_vector", None) if text is not None else None
+        settle = getattr(self._canonical, "settle_vector", None)
         with _WRITE_LOCK:
             # A fact in the trash is not edited: an edit would restart the days it waits there. (A fact not there
             # is the canonical update's to say.)
@@ -311,19 +426,41 @@ class MemoryStore:
             current = reader(fact_id, user_id=uid) if callable(reader) else None
             if current is not None and not getattr(current, "active", True):
                 return None
+            if callable(owe):
+                # A text that changes owes its vector first: no failure below leaves the old text's vector unowed.
+                owe(fact_id, "add")
             record = self._canonical.update(fact_id, user_id=uid, **fields)
             if record is None:
+                if callable(owe) and callable(settle):
+                    settle(fact_id)
                 return None
         # After the lock: an update re-creates no vector a forgetting erased meanwhile, and the embedder, asked
-        # again when it gave nothing before, is never called under the lock.
-        self._vector.update(
-            fact_id,
-            text=text,
-            embedding=vector_embedding,
-            category=category,
-            source=source,
-            user_id=uid,
-        )
+        # again when it gave nothing before, is never called under the lock. A new text with no embedding, or a
+        # layer that fails, drops the old text's vector, its add left owed: never the vector of another text.
+        drop = getattr(self._vector, "delete", None)
+        if text is not None and vector_embedding is None:
+            if callable(drop):
+                drop(fact_id, user_id=uid)
+            return record
+        try:
+            written = self._vector.update(
+                fact_id,
+                text=text,
+                embedding=vector_embedding,
+                category=category,
+                source=source,
+                user_id=uid,
+            )
+        except Exception:
+            if text is not None and callable(drop):
+                try:
+                    drop(fact_id, user_id=uid)
+                except Exception as exc:  # noqa: BLE001 - the owed add replaces it at the next pass
+                    logger.warning("fact %s: the old text's vector could not be dropped (%s); its add is owed",
+                                   fact_id, type(exc).__name__)
+            raise
+        if written and callable(owe) and callable(settle):
+            settle(fact_id)
         return record
 
     def claim(self, fact_id: str, source: str, *, user_id: str | None = None) -> bool:
@@ -351,16 +488,33 @@ class MemoryStore:
                 embedding = None
                 if act == "add" and fact is not None and fact.active:
                     embedding = self._vector.embed(fact.text)
-                    if embedding is None:
-                        continue
                 with _WRITE_LOCK:
+                    # Judged on the fact as it reads now, under the lock: a write made while the embedder was asked
+                    # is never undone, and a debt it left is kept.
                     current = self._canonical.by_id(fact_id)
-                    if act == "drop" and (current is None or not current.active):
+                    if current is None or not current.active:
+                        if act == "drop":
+                            self._vector.delete(fact_id)
+                        self._canonical.settle_vector(fact_id)
+                        settled += 1
+                        continue
+                    reader = getattr(self._vector, "get", None)
+                    held = reader(fact_id) if callable(reader) else None
+                    other = held is not None and (held.get("document") if isinstance(held, dict) else None) != \
+                        current.text
+                    if other:
+                        # A vector of another text: never kept, whatever is owed.
                         self._vector.delete(fact_id)
-                    elif (act == "add" and embedding is not None and current is not None and current.active
-                          and current.text == fact.text):
-                        self._vector.add(current.id, current.text, embedding=embedding, user_id=current.user_id,
-                                         category=current.category, source=current.source)
+                    if act == "drop":
+                        if other:
+                            self._canonical.owe_vector(fact_id, "add")  # in service: its own text's vector owed
+                            continue
+                    elif fact is None or current.text != fact.text or embedding is None:
+                        continue  # changed meanwhile, or no vector for the text now: the add stays owed
+                    else:
+                        # Over a vector held of another text (a replacement, a peer's edit): replaced, never kept.
+                        self._write_vector(current.id, current.text, embedding, user_id=current.user_id,
+                                           category=current.category, source=current.source)
                     self._canonical.settle_vector(fact_id)
                 settled += 1
             except Exception as exc:  # noqa: BLE001 - owed still, for the next pass
@@ -399,14 +553,9 @@ class MemoryStore:
                 record = self._canonical.get(fact_id, user_id=uid)
                 # A vector only for the text it was made from.
                 if record is not None and record.text == held.text:
-                    self._vector.add(
-                        record.id,
-                        record.text,
-                        embedding=embedding,
-                        user_id=record.user_id,
-                        category=record.category,
-                        source=record.source,
-                    )
+                    # Over a vector held of another text (a peer's change while it was in the trash): replaced.
+                    self._write_vector(record.id, record.text, embedding, user_id=record.user_id,
+                                       category=record.category, source=record.source)
         return ok
 
     def hard_delete(self, fact_id: str, *, user_id: str | None = None) -> bool:
@@ -484,8 +633,9 @@ def _erase_drawn(canonical: Any, vector: Any, conversation_id: str) -> int:
         else:
             canonical.owe_vector(fact_id, "drop")
         canonical.erase(fact_id)
-    if held:
-        canonical.empty_log(f"the facts drawn from conversation {conversation_id} erased")
+    # Always, even with nothing held: the user's words that replaced one of its facts took the fact out of it, and its
+    # older words still lie in the log and in the answers the caches keep (each erasure above emptied those already).
+    canonical.empty_log(f"the facts drawn from conversation {conversation_id} erased", answers=not held)
     return len(held)
 
 

@@ -81,6 +81,7 @@ BUDGET_S = {
     "test_fi9_no_store_keeps_a_fallback_of_its_own_for_a_layer_that_fails": 6.0,
     "test_fi10_the_terminal_session_with_the_layer_absent": 6.0,
     "test_fi11_a_layer_the_covered_tree_lacks_reads_as_absent": 4.0,
+    "test_fi12_the_memory_routes_given_their_authentication_the_users_words_rule": 12.0,
 }
 
 _SM = "opti_oignon.security_mode"
@@ -609,3 +610,31 @@ def test_fi11_a_layer_the_covered_tree_lacks_reads_as_absent():
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = module
+
+
+# ---------------------------------------------------------------------------
+# FI12 -- FI7 over FT22, FT17 under the user's words' rule (block 284d)
+# ---------------------------------------------------------------------------
+def test_fi12_the_memory_routes_given_their_authentication_the_users_words_rule(tmp_path, monkeypatch):
+    import test_facts_forgotten_contracts as ft
+
+    auth = types.ModuleType("opti_oignon.api.routes_auth")
+    auth._get_current_user = lambda: {"sub": None}
+    real = ft.isolate
+
+    def given(*, targets, seeded=None, **kwargs):
+        seeded = dict(seeded or {})
+        if "opti_oignon.api.routes_memory" in targets:
+            seeded["opti_oignon.api.routes_auth"] = auth
+        return real(targets=targets, seeded=seeded, **kwargs)
+
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    with pytest.raises(AssertionError, match="503"):
+        ft.test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones(bare)
+    monkeypatch.setattr(ft, "isolate", given)
+    for test in (ft.test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones,
+                 ft.test_ft19_a_restore_racing_the_forgetting_leaves_no_vector_and_the_trash_keeps_its_clock):
+        directory = tmp_path / test.__name__[5:9]
+        directory.mkdir()
+        test(directory)

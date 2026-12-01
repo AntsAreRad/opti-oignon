@@ -227,7 +227,8 @@ def extract_facts(conv_id: str) -> dict:
             _extract_and_store(typed, source=f"extract:{conv_id}", min_messages=1, endorsed=True) if typed else []
         )
         added = sum(
-            1 for _r, d in results if getattr(d, "action", "add") != "merge"
+            # A merge reinforced a fact, a replacement rewrote one the model drew: neither is a fact added.
+            1 for _r, d in results if getattr(d, "action", "add") not in ("merge", "replace")
         )
         rest = pending_writes.rest_turns(mirror)
         try:
@@ -620,12 +621,26 @@ def adopt_memories(request: MemoryAdoptRequest, current_user: dict = Depends(_ge
     store = get_memory_store()
     user_id = current_user.get("sub")
     adopted, refused = [], []
+    try:
+        from ..memory.dedup import write_lock
+    except Exception:  # noqa: BLE001 - a store handed in without the memory package: no writes' lock to take
+        import contextlib
+
+        def write_lock():
+            return contextlib.nullcontext()
+
     for item in request.items:
-        if store.adopt(item.id, item.digest, user_id=user_id):
-            # Confirmed as theirs: a fact the model drew stays when its conversation goes.
+        # Confirmed as theirs, in one act under the writes' lock: a fact the model drew stays when its conversation
+        # goes, and a later statement never replaces it. A claim that fails leaves the adoption written, said.
+        with write_lock():
+            took = store.adopt(item.id, item.digest, user_id=user_id)
             claim = getattr(store, "claim", None)
-            if callable(claim):
-                claim(item.id, "manual", user_id=user_id)
+            if took and callable(claim):
+                try:
+                    claim(item.id, "manual", user_id=user_id)
+                except Exception as exc:  # noqa: BLE001 - adopted; the fact stays drawn until claimed again
+                    logger.warning("fact %s: adopted, not made the user's (%s)", item.id, type(exc).__name__)
+        if took:
             adopted.append(item.id)
         else:
             refused.append(item.id)

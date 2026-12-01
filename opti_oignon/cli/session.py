@@ -179,6 +179,18 @@ def _default_new_conversation(title, model):
     return create_conversation(title=title, model=model).id
 
 
+def _as_one_act():
+    """The memory's writes' lock (``dedup.write_lock``), so an adoption and its claim are one act no newer
+    statement comes between; a process without the memory store has none to take."""
+    try:
+        from ..memory.dedup import write_lock
+    except Exception:  # noqa: BLE001 - loaded alone: no writes' lock to take
+        import contextlib
+
+        return contextlib.nullcontext()
+    return write_lock()
+
+
 class ChatSession:
     """A conversation driven line by line; every command is a user action."""
 
@@ -524,9 +536,26 @@ class ChatSession:
         if len(digest) < 16 or not full.startswith(digest):
             raise _Refused(f"the digest {digest or '(none)'} does not name the text of fact {fact_id} as it reads now: "
                            "/adopt-memory shows it again")
-        if not store.adopt(fact_id, full):
+        # Confirmed as theirs, as the route's adoption does, in one act under the writes' lock: a fact the model drew
+        # stays when its conversation goes, and a later statement never replaces it. A claim that fails leaves the
+        # adoption written, said.
+        failed = None
+        with _as_one_act():
+            adopted = store.adopt(fact_id, full)
+            claim = getattr(store, "claim", None)
+            if adopted and callable(claim):
+                try:
+                    claim(fact_id, "manual")
+                except Exception as exc:  # noqa: BLE001 - adopted; said below, once the lock is let go
+                    failed = type(exc).__name__
+        if not adopted:
             raise _Refused(f"fact {fact_id} changed before it could be adopted: /adopt-memory shows it again")
-        yield _info(f"adopted fact {fact_id} ({full[:16]}): it no longer lowers the turns it is placed in")
+        if failed is not None:
+            yield _info(f"adopted fact {fact_id} ({full[:16]}): it no longer lowers the turns it is placed in; not yet "
+                        f"made yours ({failed}): it may still go with its conversation")
+            return
+        yield _info(f"adopted fact {fact_id} ({full[:16]}): it no longer lowers the turns it is placed in, stays when "
+                    "its conversation goes, and no later statement replaces it")
 
     def _withdraw_source(self, rest):
         """Withdraw a source: every turn and branch message it reached is lowered; a fact of memory is set aside."""

@@ -2944,6 +2944,47 @@ package costs.
 
 ### Changed
 
+- The user's words replace the fact the model drew (block 284d,
+  NR1-NR22). A write landing on a near duplicate merged into it and kept
+  the old text: the user's own words -- typed by hand, added through the
+  agent, a proposal accepted -- landing on a fact the model drew ("30
+  videos" on "completed 20 videos") were claimed onto the old text, and
+  the 30 was never written. Now such a fact takes the user's words: its
+  text and its source (it is the user's now, and stays when its
+  conversation goes), its category kept, its vector, the decision saying
+  `replace`; the endorsement named the old text and falls with it, and
+  the writer adopts the new one. A write the model draws still merges,
+  its text kept: a capture re-reads the last turns of its conversation,
+  so the last written is not the last said, and a newer value would be
+  written over by an older one on a return to the older conversation
+  (dating each statement comes next). The import of the old store
+  merges as before; a fact that is the user's is never rewritten by a
+  write that lands on it; the same text is its bytes, spaces collapsed,
+  never its set of words. The write lands only on the fact as it was
+  judged: one changed since the duplicate was found is decided again,
+  one put in the trash or changed by another process meanwhile is not
+  rewritten. A fact's vector follows its text: a replacement, an edit or
+  a restore writes the new text's vector over the one held; with no
+  embedding, or a vector layer that fails, the old one is dropped and the
+  add owed, and a pass of the trash that finds a vector of another text
+  drops it; where this process cannot reach the vector layer, the old
+  vector stays until that pass. A peer's change of a fact's text drops
+  this device's vector of it at once (it held the old words, which a
+  later deletion by source would not find); the fact arrives there
+  unendorsed, and lowers the turns it is placed in until adopted on that
+  device. Deleting a conversation now always empties the facts' log and
+  the caches' answers, a fact of it replaced or not. The terminal's
+  `/adopt-memory` now claims the fact, as the route's adoption does,
+  both as one act under the writes' lock; a claim that fails is said and
+  the adoption stands (the route answered 500 before). A fact adopted at
+  the terminal before this change stays the model's, a later act of the
+  user replacing it. The agent is told when its add replaced a fact; the
+  extraction route counts only facts added. Not yet handled on paired
+  devices: a device that deletes the older conversation before it
+  received the user's words erases the fact, and that erasure reaches the
+  device that holds the words and erases them there too. FI7 gives way to
+  FI12, which runs FT22 (FT17 with the user's words replacing the drawn
+  fact they land on) and FT19.
 - The memory's background passes -- the extraction of facts, the audit
   of the facts and the summary of the path without the onion -- ask the
   chat model this machine names for its librarian in `local.yaml`

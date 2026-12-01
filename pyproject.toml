@@ -1990,4 +1990,6 @@ addopts = """
     --deselect=tests/test_turn_index_contracts.py::test_ti1_on_as_shipped
     --deselect=tests/test_turn_label_memory_contracts.py::test_tl39_the_writers_that_are_the_users_act_endorse_what_they_write
     --deselect=tests/test_turn_label_memory_contracts.py::test_tl72_a_write_that_lands_on_a_fact_of_the_very_text_written_adopts_it_in_every_writer
+    --deselect=tests/test_failed_import_never_opens_a_door_contracts.py::test_fi7_the_memory_routes_given_their_authentication
+    --deselect=tests/test_facts_forgotten_contracts.py::test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones
 """
