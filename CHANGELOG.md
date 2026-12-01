@@ -2944,6 +2944,52 @@ package costs.
 
 ### Changed
 
+- A statement the model draws replaces a fact the model drew when a
+  number it brings was said after the fact (block 284e, DT1-DT29). A
+  capture re-reads its conversation's last thirty typed turns, so the
+  last written is not the last said, and an update ("completed 30
+  videos" after "completed 20 videos") merged into the older fact. Each
+  fact now carries when it was said (`said_at`, a column a store from
+  before gains, published with the fact): the user's act, its own
+  moment; a statement the model drew, the last typed turn of the window
+  the extraction showed (the very slice the prompt holds) -- an upper
+  bound, never the turn that seems to say it, which can be an earlier
+  one. A statement the model draws replaces a fact the model drew only
+  when it brings a number the fact lacks and a turn of that window later
+  than the fact's moment holds every number of the statement and two of
+  its other words ("back in 30 minutes" proves no "30 videos", "4 dogs
+  now" no "2 cats and 4 dogs"); it takes the window's end. Otherwise it
+  merges, and moves the fact's moment forward to its own, never back, on
+  this device alone (never published, so no peer takes this device's
+  text, maybe older than its own, for a newer version; a peer's version
+  of the same text keeps the later of the two moments). So an error
+  loses an update, never writes an older value over a newer one: a
+  return to an older conversation, a restart or an extraction asked
+  again re-read older numbers and merge; two values read for the first
+  time from one window keep the first written; an older number said
+  again later beside every number and two words of its statement still
+  replaces. A change in words alone merges as before: a word a statement
+  brings can be any of its details, met again in any later turn, and the
+  third person the facts are written in rarely meets the first person
+  they were said in ("lives" and "live"); a model naming the turn of
+  each fact would be the way for those. The replacement takes the fact
+  to the statement's conversation, whose deletion then erases it. A fact
+  written before the moment was kept takes its last write as its moment,
+  fixed once, by the opening that finds it empty; an opening with
+  nothing to fill asks for no write, one that cannot write (another
+  process writing, a read-only or full store) fills it next time, and
+  two openers adding the column together leave it added. A message's
+  moment, written naive in local time, is read in UTC with the time zone
+  in force when it is read: a move to another time zone, or the hour a
+  change of clock repeats, can read an older turn later. Moments out of
+  the clock's range read as none; words are read composed and keep their
+  accents, a closed list of words that say nothing (the negations never
+  among them, the French elisions and "utilisateur" in it) left out. A
+  peer from before sends no moment, or one may not hold (unreadable, or
+  after its version): the fact keeps this device's moment for the same
+  text and takes its version's time for another. The capture and the
+  extraction route hand the moments of the typed turns to the store; a
+  caller handing none dates a fact by its write and lands as a merge.
 - The user's words replace the fact the model drew (block 284d,
   NR1-NR22). A write landing on a near duplicate merged into it and kept
   the old text: the user's own words -- typed by hand, added through the
@@ -2957,7 +3003,7 @@ package costs.
   its text kept: a capture re-reads the last turns of its conversation,
   so the last written is not the last said, and a newer value would be
   written over by an older one on a return to the older conversation
-  (dating each statement comes next). The import of the old store
+  (dated, it replaces when said after: the entry above). The import of the old store
   merges as before; a fact that is the user's is never rewritten by a
   write that lands on it; the same text is its bytes, spaces collapsed,
   never its set of words. The write lands only on the fact as it was

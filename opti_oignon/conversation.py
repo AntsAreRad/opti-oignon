@@ -31,7 +31,7 @@ import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from dataclasses import replace as _replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1108,6 +1108,17 @@ def _forget_runs(conv_id: str) -> None:
 # ============================================================================
 # CONVERSATION MANAGER
 # ============================================================================
+
+def _utc_moment(stamp: Any) -> str | None:
+    """A message's moment in UTC: written naive in this machine's local time (``datetime.now().isoformat()``), read so
+    and converted; one written with its offset kept as it is. None when it does not read."""
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        at = datetime.fromisoformat(stamp)
+        return (at if at.tzinfo is not None else at.astimezone()).astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError, OSError):  # out of the clock's range reads as none
+        return None
 
 class ConversationManager:
     """
@@ -2474,13 +2485,14 @@ class ConversationManager:
 
         Returns:
             List of dicts with 'role', 'content', 'origin', 'segments',
-            'context' and 'lineage'
+            'context', 'lineage' and 'at' (when the turn was written, in UTC;
+            None when it does not read)
         """
         with self._lock:
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """SELECT role, content, origin, segments, context, lineage FROM messages
+                    """SELECT role, content, origin, segments, context, lineage, timestamp FROM messages
                        WHERE conversation_id = ?
                        ORDER BY timestamp ASC, id ASC""",
                     (conv_id,),
@@ -2506,6 +2518,7 @@ class ConversationManager:
                 "segments": segments,
                 "context": context,
                 "lineage": lineage,
+                "at": _utc_moment(row["timestamp"]),
             })
         return turns
 

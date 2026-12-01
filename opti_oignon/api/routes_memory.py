@@ -217,14 +217,15 @@ def extract_facts(conv_id: str) -> dict:
         # Imported here: the module-scope imports above stay the ones every
         # other memory route needs.
         from .. import pending_writes
-        from ..memory.auto_capture import typed_turns
+        from ..memory.auto_capture import typed_turns, typed_window
         from ..memory.extraction import get_extractor
 
         mirror = _conv_manager.get_mirror_messages(conv_id)
         typed = typed_turns(mirror)
         # The user's typed words alone: one turn of them is enough to ask the model.
         results = (
-            _extract_and_store(typed, source=f"extract:{conv_id}", min_messages=1, endorsed=True) if typed else []
+            _extract_and_store(typed, source=f"extract:{conv_id}", min_messages=1, endorsed=True,
+                               said=typed_window(mirror)) if typed else []
         )
         added = sum(
             # A merge reinforced a fact, a replacement rewrote one the model drew: neither is a fact added.

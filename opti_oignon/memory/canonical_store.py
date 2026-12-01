@@ -104,7 +104,7 @@ TABLE_NAME = "memory_facts"
 # travels as a "?" placeholder. What makes those two statements safe is the
 # allowlist, not the formatting mechanism -- see the comment at each site.
 _UPDATABLE_COLUMNS: frozenset[str] = frozenset(
-    {"text", "category", "source", "active", "use_count", "updated_at"}
+    {"text", "category", "source", "active", "use_count", "updated_at", "said_at"}
 )
 _ORDERABLE_COLUMNS: frozenset[str] = frozenset(
     {"created_at", "updated_at", "use_count", "category"}
@@ -129,6 +129,10 @@ class MemoryRecord:
             writing it by hand, accepting a proposal of it, or adopting it
             -- or None. The fact is endorsed while its text is still those
             bytes (see ``is_endorsed``). Device-local: never published.
+        said_at: ISO-8601 moment of the typed turn that proves the fact's
+            text, or of the user's act that wrote it; None for a fact from
+            before the moment was kept (its ``updated_at`` bounds it).
+            Published with the fact.
     """
 
     id: str
@@ -141,6 +145,7 @@ class MemoryRecord:
     active: bool = True
     use_count: int = 0
     endorsed: str | None = None
+    said_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -160,6 +165,18 @@ def is_endorsed(record: Any) -> bool:
 def _now() -> str:
     """ISO-8601 UTC timestamp with microseconds; lexically sortable."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def moment(text: Any) -> datetime | None:
+    """An ISO-8601 moment read in UTC -- a naive one (a message's, written in local time) read as this machine's local
+    time --, or None when it does not read. Moments are compared so, never as strings."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        at = datetime.fromisoformat(text)
+        return (at if at.tzinfo is not None else at.astimezone()).astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):  # out of the clock's range reads as none
+        return None
 
 
 def _default_db_path() -> Path:
@@ -194,6 +211,7 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
         active=bool(row["active"]),
         use_count=int(row["use_count"]),
         endorsed=row["endorsed"] if "endorsed" in row.keys() else None,
+        said_at=row["said_at"] if "said_at" in row.keys() else None,
     )
 
 
@@ -327,6 +345,48 @@ def _forget_in_feed(fact_id: str) -> None:
     forget_record("memory_canonical", fact_id)
 
 
+def _fill_moments(conn: Any) -> None:
+    """Give each fact with no moment its last write, once. Nothing to fill asks for no write; a store this opening
+    cannot write now (busy with another process's write, read-only, full) is filled at its next opening, the opening
+    held: a fact with no moment is bounded by its last write meanwhile, which only moves later (an update may be
+    lost, no older value written over a newer one)."""
+    try:
+        if conn.execute("SELECT 1 FROM memory_facts WHERE said_at IS NULL LIMIT 1").fetchone() is None:
+            return
+        conn.execute("UPDATE memory_facts SET said_at = updated_at WHERE said_at IS NULL")
+    except sqlite3.OperationalError as exc:
+        logger.info("memory facts: moments not filled (%s); filled at its next opening", type(exc).__name__)
+
+
+def _add_column(conn: Any, column: str) -> None:
+    """Add a text column to the facts' table, one of the two the table gained (a closed list): another opener that
+    added it first, between this one's reading of the columns and its own addition, leaves it added."""
+    if column not in ("endorsed", "said_at"):
+        raise ValueError(f"not a column the facts' table gains: {column!r}")
+    try:
+        conn.execute(f"ALTER TABLE memory_facts ADD COLUMN {column} TEXT")  # one of two constant names
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc).lower():
+            raise
+
+
+def _said_at_received(fact: dict, prior: Any, text: str, updated_at: str) -> str | None:
+    """When a peer's version of a fact was said: the moment it sends, when it reads and is not after its version --
+    for the same text, the later of it and this device's, whose moment a statement said again moved forward here
+    alone (``said_again``) and no peer moves back; else -- none sent (a peer from before the moment was kept), or one
+    that does not hold -- this device's for the same text, and its version's time for another text or a fact new here
+    (an upper bound: an error leans to a merge)."""
+    version = moment(updated_at)
+    sent = moment(fact.get("said_at"))
+    same = prior is not None and prior["text"] == text
+    if sent is not None and version is not None and sent <= version:
+        mine = moment(prior["said_at"]) if same else None
+        return prior["said_at"] if mine is not None and mine > sent else fact["said_at"]
+    if same:
+        return prior["said_at"]
+    return updated_at if version is not None else None
+
+
 def _drop_vector(fact_id: str) -> bool:
     """Drop this device's vector of a fact a peer put out of service or erased: the vector layer keeps its text.
     False when the layer is not open in this process, or fails: the drop is then owed."""
@@ -411,7 +471,8 @@ class CanonicalMemoryStore:
                     updated_at TEXT NOT NULL,
                     active INTEGER NOT NULL DEFAULT 1,
                     use_count INTEGER NOT NULL DEFAULT 0,
-                    endorsed TEXT
+                    endorsed TEXT,
+                    said_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_memory_facts_category
                     ON memory_facts(category);
@@ -431,7 +492,14 @@ class CanonicalMemoryStore:
             # adopt it by the digest of the text shown.
             present = {row[1] for row in conn.execute("PRAGMA table_info(memory_facts)")}
             if "endorsed" not in present:
-                conn.execute("ALTER TABLE memory_facts ADD COLUMN endorsed TEXT")
+                _add_column(conn, "endorsed")
+            # When a fact was said arrived after both: an older file gains the column, added, never rebuilt, and
+            # each fact it holds takes its last write as its moment, fixed once -- a use touches the fact and moves
+            # its last write, never its moment -- with nothing published and no time moved. At every opening that
+            # finds one missing, not only the one that adds the column (an end between the two).
+            if "said_at" not in present:
+                _add_column(conn, "said_at")
+            _fill_moments(conn)
 
     @property
     def db_path(self) -> Path:
@@ -461,12 +529,14 @@ class CanonicalMemoryStore:
         source: str = "",
         user_id: str | None = None,
         fact_id: str | None = None,
+        said_at: str | None = None,
     ) -> MemoryRecord:
         """Insert a fact and return its record. Unknown categories are coerced.
 
         The fact is written unendorsed: a writer that is the user's own act --
         their typing, their hand, a proposal they accepted -- adopts it next,
-        by the digest of the very text it wrote (see ``adopt``).
+        by the digest of the very text it wrote (see ``adopt``). ``said_at``:
+        when its text was said (the coordinated store's to say).
         """
         category = category if category in CATEGORIES else DEFAULT_CATEGORY
         uid = effective_user_id(user_id, self._single_user_mode)
@@ -482,14 +552,15 @@ class CanonicalMemoryStore:
             updated_at=ts,
             active=True,
             use_count=0,
+            said_at=said_at,
         )
         with self._lock:
             with self._conn() as conn:
                 conn.execute(
                     "INSERT INTO memory_facts "
-                    "(id, text, category, source, user_id, created_at, updated_at, active, use_count) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)",
-                    (rid, text, category, source, uid, ts, ts),
+                    "(id, text, category, source, user_id, created_at, updated_at, active, use_count, said_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?)",
+                    (rid, text, category, source, uid, ts, ts, said_at),
                 )
             # Domain commit first (the inner ``with`` commits on
             # exit), then the sync publish under the store lock. The payload
@@ -712,6 +783,22 @@ class CanonicalMemoryStore:
                 "SELECT * FROM memory_facts WHERE user_id = ? AND active = 1 ORDER BY created_at, id", (uid,)
             ).fetchall()
         return [record for record in map(_row_to_record, rows) if not is_endorsed(record)]
+
+    def said_again(self, fact_id: str, said_at: str, *, user_id: str | None = None,
+                   held: tuple[str, str, str | None]) -> bool:
+        """Move a fact's moment to ``said_at``, on this device alone: written like a use (``touch``), never published
+        and no time refreshed, so no peer takes this device's version of the fact -- its text maybe older than the
+        peer's -- for a newer one. Only while the fact is in service and reads as ``held`` (its text, its source, its
+        moment): another writer meanwhile leaves it as it is (False)."""
+        uid = effective_user_id(user_id, self._single_user_mode)
+        text, source, prior = held
+        with self._lock, self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE memory_facts SET said_at = ? "
+                "WHERE id = ? AND user_id = ? AND active = 1 AND text = ? AND source = ? AND said_at IS ?",
+                (said_at, fact_id, uid, text, source, prior),
+            )
+            return cur.rowcount > 0
 
     def touch(self, fact_id: str, *, user_id: str | None = None) -> bool:
         """Increment the use counter and refresh updated_at."""
@@ -980,24 +1067,26 @@ class CanonicalMemoryStore:
         upd = fact.get("updated_at") or updated_at or ""
         active = 1 if fact.get("active", True) else 0
         with self._lock, self._conn() as conn:
-            prior = conn.execute("SELECT active, text FROM memory_facts WHERE id = ?", (fid,)).fetchone()
+            prior = conn.execute("SELECT active, text, said_at FROM memory_facts WHERE id = ?", (fid,)).fetchone()
+            said_at = _said_at_received(fact, prior, text, upd)
             conn.execute(
                 "INSERT INTO memory_facts "
                 "(id, text, category, source, user_id, created_at, "
-                "updated_at, active, use_count) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0) "
+                "updated_at, active, use_count, said_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
                 "ON CONFLICT(id) DO UPDATE SET "
                 "text=excluded.text, category=excluded.category, "
                 "source=excluded.source, user_id=excluded.user_id, "
                 "created_at=excluded.created_at, "
                 "updated_at=excluded.updated_at, active=excluded.active, "
+                "said_at=excluded.said_at, "
                 # A peer never brings an endorsement: this device's stays
                 # only while the fact stays in service, its text and its
                 # owner unchanged.
                 "endorsed=CASE WHEN memory_facts.active = 1 AND excluded.active = 1 "
                 "AND memory_facts.text = excluded.text AND memory_facts.user_id = excluded.user_id "
                 "THEN memory_facts.endorsed ELSE NULL END",
-                (fid, text, category, source, uid, created_at, upd, active),
+                (fid, text, category, source, uid, created_at, upd, active, said_at),
             )
         if not active:
             # Out of service on the peer: this device's vector of it goes,

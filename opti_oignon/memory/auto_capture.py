@@ -123,6 +123,17 @@ def typed_turns(messages: list[dict[str, Any]] | None) -> list[dict[str, str]]:
     unknown base, a legacy turn that carries segments, a label its role
     cannot carry): the mirror's reader holds it legacy, with no segment.
     """
+    return [{"role": "user", "content": text} for _message, text in _typed(messages)]
+
+
+def typed_window(messages: list[dict[str, Any]] | None) -> list[tuple[Any, str]]:
+    """The user's typed words in ``messages`` with when each turn was written (``at``, the mirror's, in UTC), one
+    for one with ``typed_turns``: the window a statement the model draws is proved in (block 284e)."""
+    return [(message.get("at"), text) for message, text in _typed(messages)]
+
+
+def _typed(messages: list[dict[str, Any]] | None) -> list[tuple[dict[str, Any], str]]:
+    """Each turn ``typed_turns`` keeps, and its typed words."""
     turns = []
     for message in messages or ():
         if not isinstance(message, dict) or message.get("role") != "user":
@@ -167,7 +178,7 @@ def typed_turns(messages: list[dict[str, Any]] | None) -> list[dict[str, str]]:
                     run_start = run_end
         text = "\n".join(part.strip() for part in parts if part.strip())
         if text:
-            turns.append({"role": "user", "content": text})
+            turns.append((message, text))
     return turns
 
 
@@ -196,7 +207,8 @@ def _default_runner(
             # Typed words alone: a single turn of them is worth the model pass,
             # and the facts drawn from them are the user's own.
             extract_and_store(
-                typed, source=source, user_id=user_id, model=model, min_messages=1, endorsed=True
+                typed, source=source, user_id=user_id, model=model, min_messages=1, endorsed=True,
+                said=typed_window(messages)
             )
         except Exception:  # noqa: BLE001
             logger.debug("auto-capture extraction failed", exc_info=True)

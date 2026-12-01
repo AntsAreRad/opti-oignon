@@ -397,9 +397,9 @@ STORES = {
     "facts_canonical": _store(
         "opti_oignon/memory/canonical_store.py", classes=("CanonicalMemoryStore",),
         accesses=("get_canonical_store",),
-        writes=("add", "update", "touch", "soft_delete", "restore", "hard_delete", "clear",
+        writes=("add", "update", "touch", "said_again", "soft_delete", "restore", "hard_delete", "clear",
                 "apply_synced_memory_canonical", "adopt", "erase"),
-        quiet=("touch", "soft_delete", "hard_delete", "clear", "erase"),
+        quiet=("touch", "said_again", "soft_delete", "hard_delete", "clear", "erase"),
         aside={"settle_vector": "what the vector layer owed a fact is settled; it carries no content",
                "owe_vector": "a fact's vector owed a drop or an add, for the trash's pass; it carries no content"},
         reason="the rows behind the facts, which the retriever reads",

@@ -364,9 +364,15 @@ def regex_fallback(messages: list[dict[str, Any]]) -> list[ExtractedFact]:
     return _dedupe_and_cap(valid)
 
 
+def shown(items: Any) -> list:
+    """The most recent ``MAX_INPUT_MESSAGES`` of ``items``: the turns the model reads, and the same slice of their
+    moments (a turn before them never proves a statement)."""
+    return list(items)[-MAX_INPUT_MESSAGES:]
+
+
 def format_conversation(messages: list[dict[str, Any]]) -> str:
     """Render the most recent turns as a plain transcript for the prompt."""
-    recent = messages[-MAX_INPUT_MESSAGES:]
+    recent = shown(messages)
     lines: list[str] = []
     for msg in recent:
         role = (msg.get("role") or "user").strip().lower()
@@ -546,8 +552,13 @@ class FactExtractor:
         model: str | None = None,
         min_messages: int = 2,
         endorsed: bool = False,
+        said: Any = None,
     ) -> list[tuple[Any, Any]]:
         """Extract and persist; return the (record, decision) pairs that succeeded.
+
+        ``said``: when each of ``messages`` was written (``(at, text)`` pairs, one for one): the store dates each
+        fact by the turn the model read that proves it, and a statement the model draws replaces a fact the model
+        drew only when said after it (block 284e). Without it, a fact is dated by its write and lands as a merge.
 
         ``endorsed`` says ``messages`` are the user's typed words alone, so the
         facts drawn from them are the user's own: the fact each lands as is
@@ -561,10 +572,12 @@ class FactExtractor:
                 return results
             store = self._get_store()
             provenance = source or "extraction"
+            # The moments of the very turns the model read.
+            window = {"said": shown(said)} if said is not None else {}
             for fact in facts:
                 try:
                     record, decision = store.add(
-                        fact.text, fact.category, source=provenance, user_id=user_id
+                        fact.text, fact.category, source=provenance, user_id=user_id, **window
                     )
                     adopt = getattr(store, "adopt", None)
                     if endorsed and callable(adopt) and getattr(record, "text", None) == fact.text:
@@ -633,10 +646,12 @@ def extract_and_store(
     model: str | None = None,
     min_messages: int = 2,
     endorsed: bool = False,
+    said: Any = None,
 ) -> list[tuple[Any, Any]]:
     """Module-level convenience over the singleton extractor (never raises)."""
     return get_extractor().extract_and_store(
-        messages, source=source, user_id=user_id, model=model, min_messages=min_messages, endorsed=endorsed
+        messages, source=source, user_id=user_id, model=model, min_messages=min_messages, endorsed=endorsed,
+        said=said,
     )
 
 

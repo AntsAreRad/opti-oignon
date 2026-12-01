@@ -25,10 +25,13 @@ loads and tests in isolation without ollama or fastapi.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -95,6 +98,120 @@ def write_lock() -> Any:
 # written is not the last said.
 _NEVER_REPLACES = ("legacy-import",)
 _SPACES_RE = re.compile(r"\s+")
+
+
+# The words a statement's proof reads: letters and digits, the accents kept (never [a-z0-9]+, which splits
+# "pr\u00e9f\u00e8re"); the closed list of words that say nothing of a fact, one word of the splitting each. The
+# negations stay out of it ("is not vegetarian" brings a word); the French elisions and "utilisateur" are in it.
+_WORDS_RE = re.compile(r"[^\W_]+")
+STOP_WORDS = frozenset("""a an the and or but of to in on at by for with from as is are was were be been being has have
+had do does did this that these those it its i me my you your he she they them their we our user s so if than then
+there here who whom which what when where how all any some more most other such very can will just also into about over
+after before up down out off again further once only own same too both each few de la le les un une des du et en est
+pour que qui dans sur par au aux ce cette ces son sa ses il elle ils elles on se l d j m n t c qu utilisateur
+utilisatrice""".split())
+
+
+def split_words(text: str) -> list[str]:
+    """A text's words as a statement's proof reads them, lowered, composed first (a letter typed as a base and its
+    accent reads as one letter)."""
+    return _WORDS_RE.findall(unicodedata.normalize("NFC", str(text or "")).lower())
+
+
+def content_words(text: str) -> set[str]:
+    """The words of a text that can say something of a fact: its words outside ``STOP_WORDS``."""
+    return {word for word in split_words(text) if word not in STOP_WORDS}
+
+
+def _moment(text: Any) -> datetime | None:
+    """An ISO-8601 moment read in UTC -- a naive one read as this machine's local time --, or None (the canonical
+    store's ``moment``, word for word: this module imports no sibling at module scope)."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        at = datetime.fromisoformat(text)
+        return (at if at.tzinfo is not None else at.astimezone()).astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):  # out of the clock's range reads as none
+        return None
+
+
+def proved_at(statement_words: set[str], window: Any) -> str | None:
+    """The moment of the latest typed turn of ``window`` (``(moment, text)`` pairs: the turns the extraction showed),
+    by its moment, never by its spelling, that holds every number of a statement and two of its other words ("back
+    in 30 minutes" proves no "30 videos"; "4 dogs now" proves no "2 cats and 4 dogs"). None when no turn does."""
+    numbers = {word for word in statement_words if word.isdigit()}
+    others = statement_words - numbers
+    best: tuple | None = None
+    for at, text in window or ():
+        when = _moment(at)
+        if when is None:
+            continue
+        words = content_words(text)
+        if numbers <= words and len(words & others) >= 2 and (best is None or when > best[0]):
+            best = (when, at)
+    return best[1] if best is not None else None
+
+
+def window_end(window: Any) -> str | None:
+    """The moment of the last typed turn of ``window``, by its moment: an upper bound on when anything the model drew
+    from it was said. None when no turn's moment reads."""
+    best: tuple | None = None
+    for at, _text in window or ():
+        when = _moment(at)
+        if when is not None and (best is None or when > best[0]):
+            best = (when, at)
+    return best[1] if best is not None else None
+
+
+def _bound(target: Any) -> datetime | None:
+    """A fact's moment as the dating reads it: when it was said, else its last write (one from before the moment was
+    kept); None when neither reads."""
+    return _moment(getattr(target, "said_at", None)) or _moment(getattr(target, "updated_at", None))
+
+
+def said_later(target: Any, text: str, source: str, said: Any) -> str | None:
+    """The moment a statement the model drew replaces a fact the model drew (block 284e), or None. Only when it brings
+    a number the fact lacks, and a turn of the window the extraction showed, later than the fact's moment, holds every
+    number of the statement and two of its other words; the replacement then takes the window's end. Every moment the
+    model's statements set is an upper bound, so an error loses an update, never writes an older value over a newer
+    one. A change in words alone is never proved: a word a statement brings can be any of its details, met again in
+    any later turn. None as well for no window, the user's act or the import of the old store (their own rules), the
+    same text."""
+    if not said or users_own(source) or source in _NEVER_REPLACES:
+        return None
+    if drawn_from(str(getattr(target, "source", "") or "")) is None:
+        return None
+    held_text = str(getattr(target, "text", "") or "")
+    if same_text(held_text, text):
+        return None
+    bound = _bound(target)
+    if bound is None:
+        return None
+    words = content_words(text)
+    if not any(word.isdigit() for word in words - content_words(held_text)):
+        return None
+    proof = _moment(proved_at(words, said))
+    return window_end(said) if proof is not None and proof > bound else None
+
+
+def _said_at(source: str, said: Any) -> str:
+    """When a statement was said, as the store keeps it: the user's act, or a writer that hands no window, now; a
+    statement the model drew, the last typed turn of the window it was read from -- an upper bound, never the turn
+    that seems to say it, which can be an earlier one (a later turn said it tersely) and would let an older value said
+    in between replace it."""
+    now = datetime.now(timezone.utc).isoformat()
+    if users_own(source) or not said:
+        return now
+    return window_end(said) or now
+
+
+def _takes(method: Any, keyword: str) -> bool:
+    """Whether ``method`` takes ``keyword`` (a store handed in may predate it)."""
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return keyword in parameters or any(p.kind is p.VAR_KEYWORD for p in parameters.values())
 
 
 def same_text(a: str, b: str) -> bool:
@@ -248,6 +365,7 @@ class MemoryStore:
         user_id: str | None = None,
         embedding: list[float] | None = None,
         claim: bool = True,
+        said: Any = None,
     ) -> tuple[Any, DedupDecision]:
         """Add a fact unless it duplicates an existing one, in which case merge.
 
@@ -285,8 +403,12 @@ class MemoryStore:
                     target = (self._canonical.get(decision.target_id, user_id=uid)
                               if decision.action == "merge" and decision.target_id is not None else None)
                 if target is not None and getattr(target, "active", True):
-                    if replaces(target, text, source):
-                        record = self._replace(target, text, category, source, emb, uid)
+                    # The user's act replaces at its moment; a statement the model drew, at its window's end, when a
+                    # new number of it was said after the fact (``said_later``).
+                    stated = (datetime.now(timezone.utc).isoformat() if replaces(target, text, source)
+                              else said_later(target, text, source, said))
+                    if stated is not None:
+                        record = self._replace(target, text, category, source, emb, uid, stated)
                         if record is not None:
                             return record, DedupDecision("replace", target.id, decision.reason, decision.score)
                         # Out of service or changed between the read and the write: as it reads now, a merge or
@@ -295,11 +417,13 @@ class MemoryStore:
                 if target is not None and getattr(target, "active", True):
                     # Conservative merge: reinforce the existing fact, keep its text.
                     self._canonical.touch(target.id, user_id=uid)
+                    self._said_again(target, source, said, uid)
                     if claim:
                         self.claim(target.id, source, user_id=uid)
                     return self._canonical.get(target.id, user_id=uid), decision
                 decision = DedupDecision("insert")
-            record = self._canonical.add(text, category, source=source, user_id=uid)
+            dated = {"said_at": _said_at(source, said)} if _takes(self._canonical.add, "said_at") else {}
+            record = self._canonical.add(text, category, source=source, user_id=uid, **dated)
             if emb is not None:
                 self._vector.add(
                     record.id,
@@ -311,21 +435,42 @@ class MemoryStore:
                 )
         return record, decision
 
+    def _said_again(self, target: Any, source: str, said: Any, uid: str) -> None:
+        """A statement the model drew that lands on a fact the model drew without replacing it moves the fact's moment
+        forward to its own, never back, and never from a moment that does not read: what the fact says was said again
+        by then, so an older value read after is not said after it. On this device alone (``said_again``: never
+        published), and only on the fact as it was judged and in service (another writer meanwhile: left as it is). A
+        store handed in that cannot do it is left as it is."""
+        if users_own(source) or drawn_from(str(getattr(target, "source", "") or "")) is None:
+            return
+        advance = getattr(self._canonical, "said_again", None)
+        if not callable(advance):
+            return
+        bound, stated = _bound(target), _said_at(source, said)
+        at = _moment(stated)
+        if bound is None or at is None or at <= bound:
+            return
+        advance(target.id, stated, user_id=uid,
+                held=(str(target.text), str(target.source), getattr(target, "said_at", None)))
+
     def _replace(self, target: Any, text: str, category: str, source: str, emb: list[float] | None,
-                 uid: str) -> Any | None:
-        """The user's words written over a fact the model drew, under the writes' lock: its text and its source
-        (the act's: the fact is the user's now), its category kept, only while the fact is in service and reads as
-        it was judged (another process may have changed it); then its vector -- the words' own embedding, the one the
-        duplicate search used; with none, or a layer that fails, this device's vector of the old text is dropped and
-        the add stays owed (``settle_vectors``): never the vector of another text. The add is owed before the text
-        changes and settled once the vector is the new text's, so no failure in between leaves the old vector
-        unowed. Reinforced last. None when the fact left service or changed meanwhile."""
+                 uid: str, said_at: str | None = None) -> Any | None:
+        """A newer statement written over a fact the model drew, under the writes' lock: the user's act (which makes
+        the fact theirs) or a statement the model drew said after the fact (which takes it to its conversation, whose
+        deletion then erases it). Its text, its source, its moment (``said_at``), its category kept, only while the
+        fact is in service and reads as it was judged (another process may have changed it); then its vector -- the
+        statement's own embedding, the one the duplicate search used; with none, or a layer that fails, this device's
+        vector of the old text is dropped and the add stays owed (``settle_vectors``): never the vector of another
+        text. The add is owed before the text changes and settled once the vector is the new text's, so no failure in
+        between leaves the old vector unowed. Reinforced last. None when the fact left service or changed meanwhile."""
         owe = getattr(self._canonical, "owe_vector", None)
         settle = getattr(self._canonical, "settle_vector", None)
         if callable(owe):
             owe(target.id, "add")
+        dated = {"said_at": said_at} if said_at is not None else {}
         record = self._canonical.update(target.id, user_id=uid, active_only=True,
-                                        unchanged=(str(target.text), str(target.source)), text=text, source=source)
+                                        unchanged=(str(target.text), str(target.source)), text=text, source=source,
+                                        **dated)
         if record is None:
             if callable(settle):
                 settle(target.id)  # the fact left service: nothing written, nothing owed by this write
