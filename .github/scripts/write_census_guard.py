@@ -704,7 +704,8 @@ EXEMPT = {
         "gesture", "the user adopts a skill's bytes not admitted here, named by their digest, on the command "
                    "line"),
     ("opti_oignon/cli/session.py", "facts"): (
-        "gesture", "the user adopts a fact of memory, its text named by its digest, on the command line"),
+        "gesture", "the user adopts a fact of memory, its text named by its digest, or sets aside the facts in a "
+                   "form the patterns wrote, each named with the list's digest, on the command line"),
     ("opti_oignon/conversation.py", "conversation"): ("script", "the module's self-test, run only as a program"),
     ("opti_oignon/conversation_wipe.py", "conversation"): ("quiet", "the wipe deletes conversations"),
     ("opti_oignon/veilid/change_feed.py", "notes"): (
@@ -824,7 +825,7 @@ ARGUED_SITES = {
     ("opti_oignon/cli/session.py", "skills"): (
         ("ChatSession._adopt", "adopt"),),
     ("opti_oignon/cli/session.py", "facts"): (
-        ("ChatSession._adopt_memory", "adopt"),),
+        ("ChatSession._adopt_memory", "adopt"), ("ChatSession._set_aside_patterns", "soft_delete"),),
     ("opti_oignon/executor.py", "semantic_cache"): (
         ("Executor.execute_cascade", "put"), ("Executor.execute_speculative", "put"),),
     ("opti_oignon/executor.py", "turn_index"): (

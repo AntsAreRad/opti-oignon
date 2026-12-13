@@ -364,6 +364,43 @@ def regex_fallback(messages: list[dict[str, Any]]) -> list[ExtractedFact]:
     return _dedupe_and_cap(valid)
 
 
+# The forms the patterns write: each fact's text, its capture's class as the pattern held it and ``_clean_capture``
+# left it, and the category it is written under, named. The store keeps no mark of the patterns, so a fact of exactly
+# one of these forms is all that tells their leftovers (block 284f); the model can write the same form, and the user
+# can have corrected one, so a fact of a form is never set aside unless the user names it.
+_NAME_FORM = r"[A-Z][a-zA-Z'\-]+(?: [A-Z][a-zA-Z'\-]+)?"
+_PLACE_FORM = r"[A-Z][a-zA-Z'\- ]{0,30}"
+_PATTERN_FORMS = (
+    ("name", re.compile("The user's name is " + _NAME_FORM), "identity"),
+    ("lives", re.compile("The user lives in " + _PLACE_FORM), "identity"),
+    ("from", re.compile("The user is from " + _PLACE_FORM), "identity"),
+    ("prefers", re.compile(r"The user prefers [^.,;:!?\n]{1,40}"), "preference"),
+    ("likes", re.compile(r"The user likes [^.,;:!?\n]{1,40}"), "preference"),
+    ("goal", re.compile(r"The user's goal is to [^.,;:!?\n]{1,50}"), "goal"),
+    ("wants", re.compile(r"The user wants to [^.,;:!?\n]{1,50}"), "goal"),
+)
+# A capture of blanks alone, cleaned to nothing: the form's words and the space after them, written as they stand.
+_EMPTY_FORMS = {"The user prefers ": ("prefers", "preference"), "The user likes ": ("likes", "preference"),
+                "The user's goal is to ": ("goal", "goal"), "The user wants to ": ("wants", "goal")}
+
+
+def pattern_form(text: Any, category: Any) -> str | None:
+    """The name of the form the patterns write that a fact is exactly of, under the category they write it with (its
+    spaces as ``_normalize_text`` leaves them, no closing mark, its capture within the pattern's class); None when
+    it is of none."""
+    if not isinstance(text, str) or not isinstance(category, str):
+        return None
+    empty = _EMPTY_FORMS.get(text)
+    if empty is not None:
+        return empty[0] if category == empty[1] else None
+    if text != _clean_capture(text):
+        return None
+    for name, form, written in _PATTERN_FORMS:
+        if category == written and form.fullmatch(text) is not None:
+            return name
+    return None
+
+
 def shown(items: Any) -> list:
     """The most recent ``MAX_INPUT_MESSAGES`` of ``items``: the turns the model reads, and the same slice of their
     moments (a turn before them never proves a statement)."""

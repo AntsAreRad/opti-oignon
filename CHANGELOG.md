@@ -11,6 +11,27 @@ package costs.
 
 ### Added
 
+- The console's `/set-aside-patterns` puts in the trash the facts the
+  memory's patterns wrote that the user names (block 284f,
+  `opti_oignon/cli/session.py`, `memory/extraction.py`; contracts
+  DB1-DB10). Before a chat model answered the extraction, the patterns
+  wrote a fact at each pass, and the store keeps no mark of them. With no
+  argument the command lists, whole and grouped by form (`@likes`,
+  `@wants`...), every fact in service drawn from a conversation
+  (`auto-capture`, `auto-capture:<id>`, `extract:<id>`) whose text is
+  exactly of a form the patterns write: the form's words, the capture
+  within the pattern's class, the pattern's category, no closing mark.
+  The store cannot tell such a fact from one of the same form the model
+  wrote, or one the user corrected, adopted or wrote: a capture written
+  before it named its conversation (`auto-capture`, marked "old
+  capture") never becomes the user's, whatever they do to it. So nothing
+  goes that the user does not name: typed back with the list's digest,
+  ids or groups (less the ids kept with `-ID`) go to the trash, for its
+  days, where each can be restored and then waits for an adoption
+  again. A list changed since it was shown is refused. The act runs
+  under the memory's writes' lock, and each fact is read again just
+  before it goes: one another process changed, adopted, put away or
+  erased by then stays, and is named.
 - The turn index lays an excerpt of the conversation's own earlier
   turns in the onion's window (block 280, `opti_oignon/turn_index.py`,
   `memory/librarian.py` and `memory/peels.py`; contracts TI1-TI17). On

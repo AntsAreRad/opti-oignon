@@ -71,6 +71,8 @@ HELP = (
     "/skill NAME ARGS  run ARGS as a turn with a published skill as the system suffix\n"
     "/adopt NAME [DIGEST]  show a skill's bytes not adopted here, then adopt those bytes\n"
     "/adopt-memory [ID DIGEST]  the facts of memory you have not endorsed: list them whole, adopt one by its digest\n"
+    "/set-aside-patterns [DIGEST NAMES...]  the facts of memory in a form the patterns wrote: list them whole by\n"
+    "                  form, then put in the trash the ones you name (ids, @groups, -ID to keep one)\n"
     "/withdraw KIND VALUE  withdraw a source (a web address, a document's text, a fact's id, or kind:digest):\n"
     "                  every turn it reached is lowered\n"
     "/review [ID [DIGEST|decline]]  the agent's writes waiting for you: list, show one, accept it by its digest\n"
@@ -191,6 +193,65 @@ def _as_one_act():
     return write_lock()
 
 
+def _pattern_facts(store):
+    """The facts in service drawn from a conversation (the capture's, before and after it named its conversation; the
+    extraction the user asks of one) whose text is exactly of a form the patterns write, each with its form's name,
+    grouped by form (block 284f)."""
+    from opti_oignon.memory.dedup import drawn_from
+    from opti_oignon.memory.extraction import pattern_form
+
+    records = store.list(active_only=True, order_by="created_at", descending=False)
+    kept = []
+    for record in records:
+        source = str(getattr(record, "source", "") or "")
+        if source != "auto-capture" and drawn_from(source) is None:
+            continue
+        form = pattern_form(getattr(record, "text", None), getattr(record, "category", None))
+        if form is not None:
+            kept.append((form, record))
+    kept.sort(key=lambda pair: (str(getattr(pair[1], "created_at", "") or ""), str(pair[1].id)))
+    # Shown grouped by form, each form where its oldest fact comes, oldest first within: the order the digest names.
+    forms = list(dict.fromkeys(form for form, _record in kept))
+    return [pair for form in forms for pair in kept if pair[0] == form]
+
+
+def _still_listed(record, now):
+    """Whether ``now`` (the fact read again) is still the fact listed: in service, the same text and source, of the
+    same form; a fact another process changed, adopted or put away meanwhile is not."""
+    from opti_oignon.memory.extraction import pattern_form
+
+    return (now is not None and bool(getattr(now, "active", True)) and now.text == record.text
+            and str(getattr(now, "source", "") or "") == str(getattr(record, "source", "") or "")
+            and pattern_form(now.text, getattr(now, "category", None)) is not None)
+
+
+def _list_digest(listed):
+    """The digest a list of facts is named by: each fact's form, id and text, in the order shown, written so that no
+    two lists share it."""
+    import json
+
+    from opti_oignon.memory.canonical_store import fact_digest
+
+    return fact_digest(json.dumps([[form, str(record.id), str(record.text)] for form, record in listed],
+                                  ensure_ascii=True))
+
+
+def _one_line(text):
+    """``text`` as ``_visible`` writes it, its line breaks escaped too: an id a peer chose never draws a line of its
+    own in a listing."""
+    return _visible(text).replace("\n", "\\n")
+
+
+def _trash_days():
+    """The days a fact waits in the trash, as the trash reads them; None when they cannot be read here."""
+    try:
+        from opti_oignon.memory.trash import trash_days
+
+        return int(trash_days())
+    except Exception:  # noqa: BLE001 - said as "the trash's days" when not known
+        return None
+
+
 class ChatSession:
     """A conversation driven line by line; every command is a user action."""
 
@@ -277,6 +338,7 @@ class ChatSession:
             "skill": self._skill,
             "adopt": self._adopt,
             "adopt-memory": self._adopt_memory,
+            "set-aside-patterns": self._set_aside_patterns,
             "withdraw": self._withdraw_source,
             "review": self._review,
             "help": self._help,
@@ -556,6 +618,122 @@ class ChatSession:
             return
         yield _info(f"adopted fact {fact_id} ({full[:16]}): it no longer lowers the turns it is placed in, stays when "
                     "its conversation goes, and no later statement replaces it")
+
+    def _set_aside_patterns(self, rest):
+        """The facts of memory in a form the patterns wrote (block 284f): list them whole, grouped by form, with the
+        list's digest; with the digest, put in the trash the facts the user names -- ids, or groups (``@likes``)
+        less the ids they keep (``-ID``) -- and nothing else.
+
+        Before a chat model answered the extraction, the patterns wrote a fact at each pass, and the store keeps no
+        mark of them: a fact drawn from a conversation whose text is exactly one of their forms may be one, the
+        model's own words in the same form, or a fact the user corrected or adopted before such acts made it theirs
+        -- the store cannot tell, so nothing goes that the user does not name. A fact goes to the trash, where it can
+        be restored, never erased; a list changed since it was shown is refused. The act is one under the writes'
+        lock, and each fact is read again before it goes: one another process changed meanwhile stays, and is named.
+        """
+        parts = rest.split()
+        store = self._memory_seam()
+        if not parts:
+            yield _info(self._pattern_listing(store))
+            return
+        digest, names = parts[0], parts[1:]
+        if not names:
+            raise _Refused("name the facts to put in the trash after the list's digest: ids, or groups (@likes), and "
+                           "-ID for one of a group you keep; /set-aside-patterns shows the list")
+        done, kept, failed, inside, unknown = [], [], None, None, None
+        with _as_one_act():
+            listed = _pattern_facts(store)
+            if len(digest) < 16 or not _list_digest(listed).startswith(digest):
+                raise _Refused(f"the digest {_one_line(digest)} does not name the list as it reads now: "
+                               "/set-aside-patterns shows it again")
+            chosen = self._named_facts(listed, names)
+            for record in chosen:
+                try:
+                    now = store.get(record.id)
+                    if not _still_listed(record, now):
+                        kept.append(record.id)
+                        continue
+                    (done if store.soft_delete(record.id) else kept).append(record.id)
+                except Exception as exc:  # noqa: BLE001 - what went is said below, with the failure's name
+                    failed = _named(exc)
+                    # Where the fact is now, read once more: in the trash (this act's write before its failure, or
+                    # another's), or not known.
+                    try:
+                        after = store.get(record.id)
+                    except Exception:  # noqa: BLE001 - not known, and said so
+                        unknown = record.id
+                    else:
+                        if after is not None and not getattr(after, "active", True):
+                            inside = record.id
+                    break
+        days = _trash_days()
+        said = (f"set aside {len(done)} fact(s): in the trash for "
+                f"{f'{days} days' if days is not None else 'the days it keeps them'}, where each can be restored, "
+                "then waits for your adoption again")
+        if kept:
+            said += (f"; {len(kept)} changed or gone when read again just before going, left as they are: "
+                     f"{', '.join(_one_line(fact_id) for fact_id in kept)}")
+        if failed is not None:
+            where = ""
+            if inside is not None:
+                where = (f" (fact {_one_line(inside)} is in the trash now, by this act or another; its vector may "
+                         "remain)")
+            elif unknown is not None:
+                where = f" (fact {_one_line(unknown)}: not known whether it went)"
+            raise _Refused(f"{said}; then the store failed ({failed}){where}: the facts named after it are in service")
+        yield _info(said)
+
+    def _pattern_listing(self, store):
+        """The listing ``/set-aside-patterns`` shows: the facts of a form, whole, grouped by form, and the digest."""
+        from opti_oignon.memory.canonical_store import fact_digest
+
+        listed = _pattern_facts(store)
+        if not listed:
+            return "no fact of memory is in a form the patterns wrote: there is nothing to set aside"
+        lines = [f"{len(listed)} fact(s) of memory drawn from a conversation are exactly in a form the patterns wrote "
+                 "when no model answered (no closing mark). Any of them may be one the model wrote, or one you "
+                 "corrected, adopted or wrote yourself: the store cannot tell. A capture written before it named its "
+                 "conversation (marked \"old capture\") never becomes yours, whatever you do to it. Nothing goes that "
+                 "you do not name: read each before naming a group. Every character a screen hides is written as its "
+                 "escape."]
+        groups = {}
+        for form, record in listed:
+            groups.setdefault(form, []).append(record)
+        for form, records in groups.items():
+            lines.append(f"@{form} ({len(records)}):")
+            for record in records:
+                old = ", old capture" if str(getattr(record, "source", "") or "") == "auto-capture" else ""
+                lines.append(f"  {_one_line(record.id)}  digest {fact_digest(record.text)[:16]}  "
+                             f"[{record.category}{old}]  {_visible(record.text)}")
+        lines.append(f"/set-aside-patterns {_list_digest(listed)[:16]} NAMES... puts in the trash the facts named: "
+                     "ids, or groups (@likes), and -ID for one of a group you keep; nothing else goes")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _named_facts(listed, names):
+        """The listed facts ``names`` name, in the list's order: the ids and the groups' facts, less the ids kept;
+        a name the list does not hold is refused, as is an id kept that no group named."""
+        by_id = {str(record.id): (form, record) for form, record in listed}
+        forms = {form for form, _record in listed}
+        wanted, groups, keep = set(), set(), set()
+        for name in names:
+            if name.startswith("@"):
+                if name[1:] not in forms:
+                    raise _Refused(f"no group {_one_line(name)} in the list: /set-aside-patterns shows the groups")
+                groups.add(name[1:])
+            elif name.startswith("-"):
+                if name[1:] not in by_id:
+                    raise _Refused(f"no fact {_one_line(name[1:])} in the list to keep")
+                keep.add(name[1:])
+            else:
+                if name not in by_id:
+                    raise _Refused(f"no fact {_one_line(name)} in the list: /set-aside-patterns shows it")
+                wanted.add(name)
+        stray = sorted(fact_id for fact_id in keep if by_id[fact_id][0] not in groups)
+        if stray:
+            raise _Refused(f"kept but in no group named: {', '.join(_one_line(fact_id) for fact_id in stray)}")
+        return [record for form, record in listed
+                if (str(record.id) in wanted or form in groups) and str(record.id) not in keep]
 
     def _withdraw_source(self, rest):
         """Withdraw a source: every turn and branch message it reached is lowered; a fact of memory is set aside."""
