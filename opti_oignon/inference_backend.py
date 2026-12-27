@@ -25,7 +25,10 @@ import time
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections import deque
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -778,6 +781,83 @@ _REPORTED_FIELDS = (
     "eval_count", "prompt_eval_count", "total_duration", "load_duration",
     "prompt_eval_duration", "eval_duration",
 )
+
+
+class CallStoppedError(RuntimeError):
+    """The turn was stopped while the model answered: the request is closed, and what it said is dropped."""
+
+
+class _TurnCall:
+    """What a turn says of the model calls its tools make, which are asked whole and carry no word of it."""
+
+    __slots__ = ("think", "stopped", "draft")
+
+    def __init__(self, think: bool | None, stopped: Callable[[], bool] | None,
+                 draft: Callable[[str, bool], None] | None) -> None:
+        self.think, self.stopped, self.draft = think, stopped, draft
+
+
+_TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=None)
+
+
+@contextmanager
+def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = None,
+              draft: Callable[[str, bool], None] | None = None) -> Iterator[None]:
+    """The model calls made inside, by this thread, are a turn's. Ollama's backend alone hears it: the others ask
+    and answer as they did.
+
+    ``think`` answers a call that says nothing of thinking: without it a model that thinks by default thinks unseen,
+    against the reader's choice. ``stopped`` closes the request at the first piece that comes after the turn is
+    stopped, so the engine stops writing; while the model loads or reads, no piece comes. ``draft`` is handed each piece of a free answer as it is written, and whether it is the first of its
+    request: the answer itself still comes whole, once the caller has read whether the model called a tool.
+    """
+    token = _TURN_CALL.set(_TurnCall(think, stopped, draft))
+    try:
+        yield
+    finally:
+        _TURN_CALL.reset(token)
+
+
+@contextmanager
+def no_turn_call() -> Iterator[None]:
+    """The model calls made inside are a tool's own: asked as they are written there, and shown to nobody."""
+    token = _TURN_CALL.set(None)
+    try:
+        yield
+    finally:
+        _TURN_CALL.reset(token)
+
+
+def _said_as_written(pieces: Any, turn: _TurnCall, drafted: bool, within: float | None) -> dict:
+    """A whole answer read from its stream: the response ``chat`` would have returned, the stream closed at the
+    turn's stop, or once it has taken ``within`` seconds: the transport's own limit bounds each piece alone."""
+    until = time.monotonic() + within if within else None
+    content: list[str] = []
+    thinking: list[str] = []
+    calls: list = []
+    ended: dict[str, Any] = {}
+    try:
+        for piece in pieces:
+            if turn.stopped is not None and turn.stopped():
+                raise CallStoppedError("the turn was stopped")
+            if until is not None and time.monotonic() > until:
+                raise TimeoutError(f"the answer took more than {within:g} s")
+            message = _field(piece, "message") or {}
+            text = _field(message, "content") or ""
+            if text and drafted and turn.draft is not None:
+                turn.draft(text, not content)
+            if text:
+                content.append(text)
+            thinking.append(_field(message, "thinking") or "")
+            calls.extend(_field(message, "tool_calls") or [])
+            ended.update(_reported(piece))
+            if _field(piece, "total_duration") is not None:
+                ended["total_duration"] = _field(piece, "total_duration")
+    finally:
+        close = getattr(pieces, "close", None)
+        if callable(close):
+            close()
+    return {**ended, "message": {"content": "".join(content), "thinking": "".join(thinking), "tool_calls": calls or None}}
 
 
 def _reported(entry: Any) -> dict:
@@ -1545,6 +1625,10 @@ class OllamaBackend(InferenceBackend):
         """Non-streaming chat via ollama.chat()."""
         if not OLLAMA_AVAILABLE:
             raise RuntimeError("Ollama is not installed (pip install ollama)")
+        # Before the admission: a turn already stopped asks nothing, and nothing is started for it.
+        turn = _TURN_CALL.get()
+        if turn is not None and turn.stopped is not None and turn.stopped():
+            raise CallStoppedError("the turn was stopped")
 
         # Before the admission hook and before any telemetry: a malformed
         # schema is a refusal, and a refusal must not leave a started request
@@ -1573,7 +1657,7 @@ class OllamaBackend(InferenceBackend):
             "options": _with_threads(_with_layers(_with_resident_ctx(engine_options, decision), decision), decision),
             "keep_alive": keep_alive,
         }
-        flag = self._think_flag(model, think)
+        flag = self._think_flag(model, turn.think if think is None and turn is not None else think)
         if flag is not None:
             kwargs["think"] = flag
         if schema is not None:
@@ -1582,7 +1666,16 @@ class OllamaBackend(InferenceBackend):
             kwargs["tools"] = tools
 
         transport = self._transport(timeout)
-        response = transport.chat(**kwargs)
+        # A turn's answer is read as it is written, any other one whole.
+        streamed = turn is not None and turn.stopped is not None
+        response: Any = transport.chat(**kwargs, **({"stream": True} if streamed else {}))
+        if streamed:
+            try:
+                response = _said_as_written(response, turn, drafted=schema is None, within=timeout)
+            except CallStoppedError:
+                if tel and rid:
+                    tel.on_inference_end(request_id=rid, model=model, latency_ms=(time.time() - t0) * 1000.0)
+                raise
 
         msg = response.get("message", {}) if isinstance(response, dict) else getattr(response, "message", {})
         content = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
@@ -1659,7 +1752,8 @@ class OllamaBackend(InferenceBackend):
             "stream": True,
             "keep_alive": keep_alive,
         }
-        flag = self._think_flag(model, think)
+        turn = _TURN_CALL.get()
+        flag = self._think_flag(model, turn.think if think is None and turn is not None else think)
         if flag is not None:
             kwargs["think"] = flag
         if schema is not None:
@@ -1839,9 +1933,8 @@ class LlamaCppBackend(InferenceBackend):
     (opti_oignon.speculative_decoding); the prompt-level draft-verify path
     lives in opti_oignon.speculative. The external path is wired here: the argv
     is materialised by speculative_decoding.build_llama_server_command and the
-    running server is consumed through LlamaServerBackend below (launching the
-    process stays host-side -- this codebase never
-    spawns the server itself).
+    running server is consumed through LlamaServerBackend below, or started on
+    a GGUF file by gguf_server.GgufServerBackend, without a draft model.
 
     Thread safety (IB-02): a per-model load lock serializes concurrent
     first-use loads of the same model, so each model is constructed
@@ -2429,6 +2522,43 @@ def _server_reported(body: Any) -> dict:
     return out
 
 
+def _openai_messages(messages: list[dict]) -> list[dict]:
+    """``messages`` as an OpenAI-compatible server reads them: a call an assistant made carries an id, its type and its
+    arguments as text, and the result that follows names the call. Every other message is handed on as it is."""
+    out: list[dict] = []
+    waiting: deque[str] = deque()
+    made = 0
+    for message in messages:
+        calls = message.get("tool_calls")
+        if message.get("role") == "assistant" and calls:
+            waiting.clear()
+            said = []
+            for call in calls:
+                function = call.get("function") or {}
+                arguments = function.get("arguments")
+                made += 1
+                waiting.append(str(call.get("id") or f"call_{made}"))
+                said.append({"id": waiting[-1], "type": "function", "function": {
+                    "name": function.get("name", ""),
+                    "arguments": arguments if isinstance(arguments, str) else json.dumps(arguments or {}, ensure_ascii=False)}})
+            out.append({**message, "tool_calls": said})
+        elif message.get("role") == "tool" and "tool_call_id" not in message and waiting:
+            out.append({**message, "tool_call_id": waiting.popleft()})
+        else:
+            out.append(message)
+    return out
+
+
+def _server_words(exc: urllib.error.HTTPError) -> str:
+    """The server's own words for a request it refuses, else the status it answered."""
+    try:
+        said = json.loads(exc.read(20_000)).get("error")
+        words = said.get("message") if isinstance(said, dict) else said
+    except Exception:  # noqa: BLE001 - a refusal without words is its status
+        words = None
+    return str(words)[:300] if words else f"HTTP {exc.code}"
+
+
 class LlamaServerBackend(InferenceBackend):
     """Backend speaking to an EXTERNAL llama-server over HTTP.
 
@@ -2440,7 +2570,9 @@ class LlamaServerBackend(InferenceBackend):
     flash attention), and is consumed here through the server's
     OpenAI-compatible endpoints using only the stdlib.
 
-    Launching the server is deliberately NOT this class's job: the argv
+    Launching the server is deliberately NOT this class's job (its
+    subclass in gguf_server.py does it, for the GGUF files of this
+    machine): the argv
     is built by speculative_decoding.build_llama_server_command and the
     process lifecycle is host-side, the same
     external_advisory posture as the governor's ollama_limits. Every
@@ -2546,6 +2678,32 @@ class LlamaServerBackend(InferenceBackend):
 
     # -- transport ---------------------------------------------------------
 
+    def _headers(self) -> dict[str, str]:
+        """What every request carries beside its own headers: nothing, unless the server was given a key."""
+        return {}
+
+    def _more(self, model: str, options: dict | None, think: bool | None) -> dict:
+        """What a request says beyond the keys ``_payload`` forwards: nothing, for a server started elsewhere."""
+        return {}
+
+    def _payload(self, model: str, messages: list[dict], options: dict | None, schema: dict | None, tools: list | None,
+                 think: bool | None) -> dict[str, Any]:
+        """One chat request, the same for a whole answer and for a streamed one."""
+        payload: dict[str, Any] = {"model": model, "messages": _openai_messages(messages)}
+        if schema is not None:
+            payload["response_format"] = _response_format(schema)
+        if tools is not None:
+            payload["tools"] = tools
+        # ``cache_prompt`` is the server's prompt-KV reuse switch and
+        # ``id_slot`` names the slot whose cache is reused: both are
+        # forwarded verbatim when the caller sets them, never invented.
+        # Choosing the slot is a policy the caller owns, not this seam.
+        for key in ("temperature", "top_p", "max_tokens", "cache_prompt", "id_slot"):
+            if options and key in options:
+                payload[key] = options[key]
+        payload.update(self._more(model, options, think))
+        return payload
+
     def _request(
         self,
         path: str,
@@ -2558,7 +2716,7 @@ class LlamaServerBackend(InferenceBackend):
         self._bulbe_gate()
         url = f"{self._host}{path}"
         data = None
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", **self._headers()}
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -2668,28 +2826,7 @@ class LlamaServerBackend(InferenceBackend):
         # request has gone to the server is a log line, not a refusal.
         _governor_admission(model, options)
         options = engine_options
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": msgs,
-            "stream": False,
-        }
-        if schema is not None:
-            payload["response_format"] = _response_format(schema)
-        if tools is not None:
-            payload["tools"] = tools
-        # ``cache_prompt`` is the server's prompt-KV reuse switch and
-        # ``id_slot`` names the slot whose cache is reused: both are
-        # forwarded verbatim when the caller sets them, never invented.
-        # Choosing the slot is a policy the caller owns, not this seam.
-        for key in (
-            "temperature",
-            "top_p",
-            "max_tokens",
-            "cache_prompt",
-            "id_slot",
-        ):
-            if options and key in options:
-                payload[key] = options[key]
+        payload = {**self._payload(model, msgs, options, schema, tools, think), "stream": False}
         start = time.time()
         data = self._request(
             "/v1/chat/completions", payload,
@@ -2744,27 +2881,7 @@ class LlamaServerBackend(InferenceBackend):
         # ``next`` is where admission is decided.
         _governor_admission(model, options)
         options = engine_options
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": list(messages or []),
-            "stream": True,
-        }
-        if schema is not None:
-            payload["response_format"] = _response_format(schema)
-        if tools is not None:
-            payload["tools"] = tools
-        # Same forwarding contract as the non-streaming path: the
-        # prompt-KV switch and the slot number ride only when the caller
-        # set them.
-        for key in (
-            "temperature",
-            "top_p",
-            "max_tokens",
-            "cache_prompt",
-            "id_slot",
-        ):
-            if options and key in options:
-                payload[key] = options[key]
+        payload = {**self._payload(model, list(messages or []), options, schema, tools, think), "stream": True}
         url = f"{self._host}/v1/chat/completions"
         req = urllib.request.Request(
             url,
@@ -2772,12 +2889,15 @@ class LlamaServerBackend(InferenceBackend):
             headers={
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
+                **self._headers(),
             },
         )
         try:
             resp = urllib.request.urlopen(
                 req, timeout=timeout if timeout is not None else self._timeout_s
             )
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"llama-server refused the request: {_server_words(exc)}") from exc
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise RuntimeError(
                 f"llama-server unreachable at {self._host}: {exc}"
@@ -2820,8 +2940,9 @@ class LlamaServerBackend(InferenceBackend):
                     if called:
                         reported["tool_calls"] = len(called)
                 content = str(delta.get("content") or "")
-                if content:
-                    yield StreamChunk(content=content, model=model)
+                thinking = str(delta.get("reasoning_content") or "")
+                if content or thinking:
+                    yield StreamChunk(content=content, thinking=thinking, model=model)
         # No end marker: the answer is whole only when the server said why it
         # stopped.
         if "done_reason" not in reported:
@@ -2968,7 +3089,9 @@ class BackendRegistry:
         if active is not None and any(active is c for c in candidates):
             chosen = active
         else:
-            chosen = candidates[0]
+            # A GGUF file both llama.cpp engines know runs in a process of its
+            # own: a load that fails there leaves the application up.
+            chosen = next((c for c in candidates if getattr(c, "RUNS_FILES", False) is True), candidates[0])
         self._route_cache[model] = chosen.name
         return chosen
 
@@ -3147,18 +3270,26 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
                 "configured but llama.cpp backend unavailable"
             )
 
-    # Register the external llama-server seam when configured.
-    # Registration is config presence, not reachability -- availability
-    # is the backend's health_check, asked at use time; the process
-    # itself is launched host-side, never here.
+    # Register the llama-server seam when configured. Registration is config
+    # presence, not reachability -- availability is the backend's
+    # health_check, asked at use time. With ``start`` the backend starts the
+    # server itself, on the GGUF file a request names (gguf_server.py);
+    # without it the process is launched host-side.
     server_cfg = cfg.get("llama_server", {})
     if isinstance(server_cfg, dict) and server_cfg:
-        registry.register(
-            LlamaServerBackend(
-                host=str(server_cfg.get("host", "http://127.0.0.1:8080")),
-                timeout_s=float(server_cfg.get("timeout_s", 5.0) or 5.0),
-            )
-        )
+        at = {
+            "host": str(server_cfg.get("host", "http://127.0.0.1:8080")),
+            "timeout_s": float(server_cfg.get("timeout_s", 5.0) or 5.0),
+        }
+        if server_cfg.get("start") is True:
+            from .gguf_server import GgufServerBackend
+
+            registry.register(GgufServerBackend(
+                **at, model_dirs=(llama_cfg or {}).get("model_dirs") or [], binary=server_cfg.get("binary") or None,
+                n_ctx=int(server_cfg.get("n_ctx") or 8192), idle_minutes=float(server_cfg.get("idle_minutes", 30)),
+            ))
+        else:
+            registry.register(LlamaServerBackend(**at))
 
     # Apply default backend selection
     default_backend = cfg.get("default_backend")

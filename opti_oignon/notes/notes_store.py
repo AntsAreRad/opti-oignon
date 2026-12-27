@@ -460,6 +460,10 @@ def _row_to_attachment(row: sqlite3.Row) -> AttachmentRecord:
     )
 
 
+class NoteChangedError(Exception):
+    """A note was changed since the version a write was made over."""
+
+
 class NotesStore:
     """SQLite-backed notes metadata/text store (the per-user source of truth)."""
 
@@ -715,9 +719,12 @@ class NotesStore:
         note_id: str,
         *,
         user_id: str | None = None,
+        base_updated_at: str | None = None,
         **fields: Any,
     ) -> NoteRecord | None:
-        """Update one or more allowlisted columns; refreshes updated_at."""
+        """Update one or more allowlisted columns of a live note; refreshes updated_at. A deleted note keeps no words:
+        its tombstone is returned as it is. With ``base_updated_at``, only the version it names is written over: a
+        later one raises ``NoteChangedError``, and nothing is written."""
         uid = effective_user_id(user_id, self._single_user_mode)
         columns: list[str] = []
         params: list[Any] = []
@@ -734,12 +741,19 @@ class NotesStore:
         columns.append("updated_at = ?")
         params.append(ts)
         params.extend([note_id, uid])
-        sql = "UPDATE note SET {} WHERE id = ? AND user_id = ?".format(
+        sql = "UPDATE note SET {} WHERE id = ? AND user_id = ? AND deleted = 0".format(
             ", ".join(columns)
         )
+        if base_updated_at is not None:
+            sql += " AND updated_at = ?"
+            params.append(base_updated_at)
         with self._lock, self._conn() as conn:
-            conn.execute(sql, params)
+            written = conn.execute(sql, params).rowcount
         record = self.get_note(note_id, user_id=uid)
+        if not written:
+            if base_updated_at is not None and record is not None and not record.deleted:
+                raise NoteChangedError(note_id)
+            return record
         # Journal the fresh state (with the current attachment manifest),
         # best-effort, only when the row exists.
         self._republish_note_full_state(note_id, record, user_id=uid)

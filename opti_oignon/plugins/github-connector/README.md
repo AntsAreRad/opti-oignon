@@ -44,10 +44,10 @@ issue/PR titles and status.
 
 ## Permissions
 
-- `network_outbound` -- make HTTPS requests to api.github.com
-- `conversation_read` -- access conversation for gist creation
-- `tool_register` -- register /gh commands
-- `filesystem_plugin_dir` -- store auth token in plugin directory
+- `network_outbound` -- reaches the internet
+- `conversation_read` -- declared for the conversation; the answers themselves need `inference_content`
+- `tool_register` -- answers its commands
+- `filesystem_plugin_dir` -- keeps its data in its own folder
 
 ## Security
 

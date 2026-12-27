@@ -17,6 +17,7 @@ import type {
 	SandboxExecuteRequest,
 	SandboxExecuteResponse,
 	SandboxDestroyResponse,
+	SandboxSavedInfo,
 	SandboxSessionInfo,
 	SandboxAuditResponse,
 	SandboxConfirmDegradedResponse,
@@ -83,6 +84,23 @@ export async function executeSandboxTool(
 /** Destroy a sandbox session. */
 export async function destroySandbox(sessionId: string): Promise<SandboxDestroyResponse> {
 	return apiDelete(`/api/sandbox/${sessionId}`);
+}
+
+/** Put a workspace away: its files stay, encrypted, and its place is free. */
+export async function saveWorkspace(sessionId: string): Promise<SandboxDestroyResponse> {
+	return apiPost(`/api/sandbox/${encodeURIComponent(sessionId)}/save`);
+}
+
+export async function listSaved(): Promise<SandboxSavedInfo[]> {
+	return apiGet('/api/sandbox/saved');
+}
+
+export async function openSaved(vaultId: string): Promise<SandboxCreateResponse> {
+	return apiPost(`/api/sandbox/saved/${encodeURIComponent(vaultId)}/open`);
+}
+
+export async function deleteSaved(vaultId: string): Promise<SandboxDestroyResponse> {
+	return apiDelete(`/api/sandbox/saved/${encodeURIComponent(vaultId)}`);
 }
 
 /** List all sandbox sessions. */

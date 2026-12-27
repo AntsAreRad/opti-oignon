@@ -1,16 +1,26 @@
 name: task-extractor
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Automatically extracts action items and TODOs from LLM responses.
-  Maintains a persistent task list in SQLite. Manage tasks via slash
-  commands: /tasks, /tasks done, /tasks clear.
+  Finds the things to do in the answers and keeps them as a list. They stay on this machine, unencrypted.
 entry_point: entry_point.py
 hooks:
   - post_inference
   - tool_call
+commands:
+  - usage: "/tasks"
+    about: The tasks still to do
+  - usage: "/tasks all"
+    about: Every task
+  - usage: "/tasks done <number>"
+    about: Mark a task done
+  - usage: "/tasks clear done"
+    about: Remove the tasks done
+  - usage: "/tasks clear"
+    about: Remove every task
 dependencies: []
 permissions:
+  - inference_content
   - conversation_read
   - tool_register
   - filesystem_plugin_dir

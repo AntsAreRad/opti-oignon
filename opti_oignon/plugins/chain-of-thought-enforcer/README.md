@@ -31,7 +31,7 @@ a clear visual separation between the thought process and conclusion.
 
 ## Permissions
 
-None required. Only reads and modifies prompt/response data.
+- `inference_content` -- reads your questions and the answers
 
 ## Format Styles
 

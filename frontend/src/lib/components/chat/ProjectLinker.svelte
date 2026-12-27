@@ -1,7 +1,7 @@
 <!--
   ProjectLinker.svelte
   Dropdown selector to link/unlink the current conversation to a project.
-  Displayed in the ContextBar alongside the project badge.
+  Shown in the Inspector's Context tab.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';

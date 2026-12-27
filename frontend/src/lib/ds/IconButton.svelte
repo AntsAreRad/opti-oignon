@@ -76,9 +76,9 @@
 	}
 	/* The box sets its own minimum too, so no wider rule stretches it out of square. */
 	.oo-icon-btn[data-size='md'] {
-		width: 36px;
-		height: 36px;
-		min-height: 36px;
+		width: var(--oo-control-md);
+		height: var(--oo-control-md);
+		min-height: var(--oo-control-md);
 	}
 	.oo-icon-btn[data-size='lg'] {
 		width: 44px;

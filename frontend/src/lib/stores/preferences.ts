@@ -1,8 +1,9 @@
 /**
- * Preferences store -- the appearance choices and the status footer.
+ * Preferences store -- the appearance choices.
  *
  * The palette choice ("Match system", day, night or high contrast), the
- * density, the text size and the motion choice are stored here when the
+ * density, the text size, the motion choice, the style, the accent, where
+ * the garden's drawings show and whether the componion does are stored here when the
  * user makes them, and nowhere else. What the root element carries is
  * decided and written by the theme path, lib/theme/apply.ts: every change
  * here resolves the stored choices again and applies the result, and the
@@ -16,6 +17,9 @@
 import { writable, get } from 'svelte/store';
 import { darkMode, prefersReducedMotion } from './ui';
 import {
+	ACCENTS,
+	ACCENT_KEY,
+	ACCENT_LABELS,
 	CHOICES,
 	CHOICE_LABELS,
 	DENSITIES,
@@ -25,23 +29,32 @@ import {
 	DENSITY_KEY,
 	TEXT_SIZE_KEY,
 	MOTION_KEY,
+	COMPONION_KEY,
+	DRAWINGS,
+	DRAWINGS_KEY,
+	STYLES,
+	STYLE_KEY,
+	STYLE_LABELS,
 	applyTo,
 	browserEnvironment,
 	browserStorage,
 	followSystem,
 	resolve,
 	retireLegacyTheme,
+	type Accent,
 	type Choice,
 	type Density,
+	type Drawings,
 	type Motion,
 	type Palette,
 	type Resolved,
 	type StorageReader,
+	type Style,
 	type TextSize
 } from '$lib/theme/apply';
 
-export { CHOICES, CHOICE_LABELS, DENSITIES };
-export type { Choice, Density, Palette };
+export { ACCENTS, ACCENT_LABELS, CHOICES, CHOICE_LABELS, DENSITIES, DRAWINGS, STYLES, STYLE_LABELS };
+export type { Accent, Choice, Density, Drawings, Palette, Style };
 /** The text size: the root font size every rem follows. */
 export type TypeScale = TextSize;
 /** Motion preference: follow the system, force reduced, or force full motion. */
@@ -75,7 +88,15 @@ export const MOTION_LABELS: Record<MotionPref, string> = {
 	full: 'Full motion'
 };
 
-const FOOTER_KEY = 'oo-status-footer';
+/** Labels of where the drawings show. */
+export const DRAWINGS_LABELS: Record<Drawings, string> = {
+	all: 'Everywhere',
+	home: 'Home only',
+	none: 'None'
+};
+
+/** The retired status footer's choice, removed from the browser at startup. */
+const RETIRED_FOOTER_KEY = 'oo-status-footer';
 
 /** Choices made in this visit, read before the browser's storage. */
 const chosen = new Map<string, string>();
@@ -105,18 +126,14 @@ export const density = writable<Density>(initial.density);
 export const typeScale = writable<TypeScale>(initial.size);
 /** Currently selected motion preference. */
 export const motionPref = writable<MotionPref>(initial.motion);
-/** Whether the optional status footer is shown. */
-export const statusFooterVisible = writable<boolean>(initialFooter());
-
-function initialFooter(): boolean {
-	const storage = browserStorage();
-	try {
-		const value = storage ? storage.getItem(FOOTER_KEY) : null;
-		return value === null ? true : value === 'true';
-	} catch {
-		return true;
-	}
-}
+/** The look of the interface. */
+export const style = writable<Style>(initial.style);
+/** The accent worn over day and night. */
+export const accent = writable<Accent>(initial.accent);
+/** Where the garden's drawings show. */
+export const drawings = writable<Drawings>(initial.drawings);
+/** Whether the componion is shown. */
+export const componionShown = writable<boolean>(initial.componion);
 
 /** The stores follow what the theme path applied. */
 function follow(resolved: Resolved): void {
@@ -126,6 +143,10 @@ function follow(resolved: Resolved): void {
 	typeScale.set(resolved.size);
 	motionPref.set(resolved.motion);
 	darkMode.set(resolved.dark);
+	style.set(resolved.style);
+	accent.set(resolved.accent);
+	drawings.set(resolved.drawings);
+	componionShown.set(resolved.componion);
 	if (resolved.motion === 'reduced') prefersReducedMotion.set(true);
 	else if (resolved.motion === 'full') prefersReducedMotion.set(false);
 	else if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -197,14 +218,49 @@ export function setMotionPref(choice: MotionPref): void {
 	applyNow();
 }
 
-/** Show or hide the optional status footer, and store the choice. */
-export function setStatusFooterVisible(visible: boolean): void {
-	statusFooterVisible.set(visible);
+/** Choose a style: kept, stored, and applied. */
+export function setStyle(choice: Style): void {
+	chosen.set(STYLE_KEY, choice);
 	try {
-		localStorage.setItem(FOOTER_KEY, String(visible));
+		localStorage.setItem(STYLE_KEY, choice);
 	} catch {
 		// Kept for this visit only.
 	}
+	applyNow(true);
+}
+
+/** Choose an accent: kept, stored, and applied. */
+export function setAccent(choice: Accent): void {
+	chosen.set(ACCENT_KEY, choice);
+	try {
+		localStorage.setItem(ACCENT_KEY, choice);
+	} catch {
+		// Kept for this visit only.
+	}
+	applyNow(true);
+}
+
+/** Choose where the garden's drawings show: kept, stored, and applied. */
+export function setDrawings(choice: Drawings): void {
+	chosen.set(DRAWINGS_KEY, choice);
+	try {
+		localStorage.setItem(DRAWINGS_KEY, choice);
+	} catch {
+		// Kept for this visit only.
+	}
+	applyNow();
+}
+
+/** Show or hide the componion: kept, stored, and applied. */
+export function setComponionShown(shown: boolean): void {
+	const choice = shown ? 'on' : 'off';
+	chosen.set(COMPONION_KEY, choice);
+	try {
+		localStorage.setItem(COMPONION_KEY, choice);
+	} catch {
+		// Kept for this visit only.
+	}
+	applyNow();
 }
 
 /**
@@ -218,6 +274,11 @@ export function setStatusFooterVisible(visible: boolean): void {
  * choosing Match system stores it.
  */
 export function initPreferences(): () => void {
+	try {
+		browserStorage()?.removeItem(RETIRED_FOOTER_KEY);
+	} catch {
+		// Storage refused: nothing reads the key anyway.
+	}
 	const pinned = retireLegacyTheme(browserStorage(), browserEnvironment());
 	if (pinned !== null && !chosen.has(PALETTE_KEY)) chosen.set(PALETTE_KEY, pinned);
 	applyNow();

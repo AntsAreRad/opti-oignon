@@ -433,7 +433,11 @@ class WorkspaceManifests:
                 self._cloned_roots[key] = cloned_root
                 if cloned_mount:
                     self._cloned_mounts[key] = cloned_mount
-            return len(manifest)
+            size = len(manifest)
+            kept = {"entries": dict(manifest), "cloned_root": self._cloned_roots.get(key),
+                    "cloned_mount": self._cloned_mounts.get(key)}
+        _keep_baseline(session_id, workspace, kept)
+        return size
 
     def _drop_gone_locked(self, session_id: str, workspace: str) -> None:
         """Drop the entries of the id's other workspaces whose folder is gone
@@ -486,6 +490,36 @@ class WorkspaceManifests:
                 sizes[sid] = sizes.get(sid, 0) + len(manifest)
             return sizes
 
+
+def _keep_baseline(session_id: str, workspace: str, baseline: dict[str, Any]) -> None:
+    """Keep the baseline of a workspace that lasts, sealed beside its files and out of the sandbox's reach."""
+    manager = _default_sandbox_manager
+    vaults = getattr(manager, "vaults", None)
+    session = manager.get_session(session_id) if vaults is not None else None
+    if session is None or session.vault_id is None or session.workspace_path != workspace:
+        return
+    try:
+        vaults.keep_baseline(session.vault_id, baseline)
+    except (OSError, RuntimeError) as exc:
+        # Opened again, its review would have an older baseline or none: more to review, never less.
+        logger.warning("The baseline of a workspace could not be kept: %s", exc)
+
+
+def _reopened(session: Any, card: dict[str, Any]) -> None:
+    """Give a workspace opened again the baseline and the conversation it had."""
+    held = _default_sandbox_manager.vaults.baseline(session.vault_id)
+    if held is not None:
+        get_workspace_manifests().record(
+            session.session_id, held["entries"], cloned_root=held.get("cloned_root"),
+            cloned_mount=held.get("cloned_mount"), workspace=session.workspace_path)
+    chat = card.get("conversation_id")
+    bindings = get_workspace_bindings()
+    if chat and bindings.get_sandbox_for(chat) is None:
+        bindings.bind(chat, session.session_id, user_id=session.owner_user_id)
+
+
+if _default_sandbox_manager is not None:
+    _default_sandbox_manager.on_reopened = _reopened
 
 _MANIFESTS: WorkspaceManifests | None = None
 _MANIFESTS_LOCK = threading.Lock()

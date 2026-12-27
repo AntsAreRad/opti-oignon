@@ -92,8 +92,12 @@ function actionableMessage(status: number, serverDetail: string, path: string): 
 			return `Access denied for ${resource}. You may not have permission for this action.`;
 		case 404:
 			return `${capitalize(resource)} not found. It may have been deleted or the URL is incorrect.`;
-		case 409:
+		case 409: {
+			// Every place taken: reloading the page frees none, saving a workspace does.
+			const places = /^Maximum concurrent sessions reached \((\d+)\)/.exec(serverDetail);
+			if (places) return `All ${places[1]} places for open workspaces are taken. Save one under Automate, Sandbox: its files are kept and its place is free.`;
 			return `Conflict updating ${resource}: ${serverDetail}. Try refreshing first.`;
+		}
 		case 422:
 			return `Invalid data for ${resource}: ${serverDetail}. Check your input values.`;
 		case 429:

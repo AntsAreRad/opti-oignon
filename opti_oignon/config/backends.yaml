@@ -93,14 +93,16 @@ llama_cpp:
   n_batch: 512
 
 # -----------------------------------------------------------------------------
-# EXTERNAL LLAMA-SERVER
+# LLAMA-SERVER (GGUF FILES)
 # -----------------------------------------------------------------------------
-# The server process is launched host-side, from the command that
-# scripts/placement_recipe.py prints for a model's placement plan; this
-# repository never starts it. Presence of this section REGISTERS the backend;
-# whether it is available is the backend's own health check, asked at use
-# time, so a host that never launches the server loses nothing by leaving
-# the section in.
+# Runs the GGUF files of llama_cpp.model_dirs, listed with the other models.
+# With `start: true` the application starts llama-server on the file a
+# request names, one file at a time, and stops it when idle or when it ends
+# itself. A server already listening at `host` (launched by hand, from the
+# command scripts/placement_recipe.py prints) is used as it is, and is never
+# started or stopped from here. With `start: false` only such a server is
+# used. Presence of this section REGISTERS the backend; whether it is
+# available is its own health check, asked at use time.
 # -----------------------------------------------------------------------------
 llama_server:
   # Where the launched server listens
@@ -108,6 +110,20 @@ llama_server:
 
   # Seconds allowed for a health or slot query; generation waits longer
   timeout_s: 5.0
+
+  # Start the server when a GGUF file is asked for
+  start: true
+
+  # The llama-server program. null: the one on the PATH, else the one Ollama
+  # ships beside itself
+  binary: null
+
+  # Tokens of context a file is loaded with, never more than it was made for;
+  # the resource governor may admit another
+  n_ctx: 8192
+
+  # Minutes without a request before the file leaves the memory; 0: never
+  idle_minutes: 30
 
 # -----------------------------------------------------------------------------
 # PER-MODEL BACKEND OVERRIDES

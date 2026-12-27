@@ -1,40 +1,28 @@
 /**
- * Svelte stores for side panel state (artifacts, code execution).
- *
- * Gere le panneau lateral droit: type actif, largeur, toggle.
- * Mobile: le panneau devient un overlay plein ecran.
+ * The panel open beside the conversation (Inspector or Automate), its tab
+ * and its width. The rules live in lib/chat/panelState.ts.
  */
 
-import { writable, derived } from 'svelte/store';
-import type { PanelType } from '$lib/types';
+import { writable, type Readable } from 'svelte/store';
+import { CLOSED, reducePanels, type PanelAction, type PanelState } from '$lib/chat/panelState';
 
-/** Panneau actif (none = ferme). */
-export const activePanel = writable<PanelType>('none');
+const state = writable<PanelState>({ ...CLOSED });
 
-/** Largeur du panneau en pixels (desktop). */
-export const panelWidth = writable<number>(420);
+/** Which panel is open, and the tab each one is on. */
+export const panels: Readable<PanelState> = { subscribe: state.subscribe };
 
-/** Largeur minimale et maximale du panneau. */
-export const PANEL_MIN_WIDTH = 300;
+/** Applies one action to the panels. */
+export function dispatchPanel(action: PanelAction): void {
+	state.update((current) => reducePanels(current, action));
+}
+
+/** The panel's width in pixels, on a desktop. */
+export const panelWidth = writable<number>(428);
+
+export const PANEL_MIN_WIDTH = 320;
 export const PANEL_MAX_WIDTH = 800;
 
-/** Le panneau est-il ouvert? */
-export const isPanelOpen = derived(activePanel, ($p) => $p !== 'none');
-
-/**
- * Toggle un panneau: ouvre s'il est ferme ou different,
- * ferme si c'est le meme deja ouvert.
- */
-export function togglePanel(panel: PanelType): void {
-	activePanel.update((current) => (current === panel ? 'none' : panel));
-}
-
-/** Ferme le panneau. */
-export function closePanel(): void {
-	activePanel.set('none');
-}
-
-/** Met a jour la largeur du panneau (clampee aux limites). */
+/** Sets the width, kept between its bounds. */
 export function setPanelWidth(width: number): void {
 	panelWidth.set(Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, width)));
 }

@@ -75,31 +75,24 @@
 
 {#if !submitted && conversationId && messageId}
 	<div class="inline-flex items-center gap-0.5">
-		<!-- Thumbs up -->
-		<button
+		<Button
+			variant="ghost"
+			shape="round"
+			iconOnly="thumbs-up"
+			ariaLabel="Thumbs up"
+			pressed={feedbackState === 'up'}
+			disabled={submitting}
 			on:click={() => handleThumb(1)}
+		/>
+		<Button
+			variant="ghost"
+			shape="round"
+			iconOnly="thumbs-down"
+			ariaLabel="Thumbs down"
+			pressed={feedbackState === 'down'}
 			disabled={submitting}
-			class="p-1 rounded-md transition-colors"
-			style="color: {feedbackState === 'up' ? 'var(--oo-acc-ink)' : 'var(--oo-fg-muted)'};
-				background-color: {feedbackState === 'up' ? 'var(--oo-accent-bg)' : 'transparent'};"
-			title="Good response"
-			aria-label="Thumbs up"
-		>
-			<Icon name="thumbs-up" size="sm" />
-		</button>
-
-		<!-- Thumbs down -->
-		<button
 			on:click={() => handleThumb(0)}
-			disabled={submitting}
-			class="p-1 rounded-md transition-colors"
-			style="color: {feedbackState === 'down' ? 'var(--oo-error)' : 'var(--oo-fg-muted)'};
-				background-color: {feedbackState === 'down' ? 'var(--oo-error-bg)' : 'transparent'};"
-			title="Poor response"
-			aria-label="Thumbs down"
-		>
-			<Icon name="thumbs-down" size="sm" />
-		</button>
+		/>
 	</div>
 
 	<!-- Expanded text input for negative feedback -->

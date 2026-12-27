@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print the llama-server command for a model's placement plan.
 
-The repository never launches llama-server. This prints the recipe so the
-maintainer can run it on the host, and run the identical one again later: the
+This starts nothing: it prints the recipe so the maintainer can run it on the
+host, and run the identical one again later: the
 plan resolves to the same argv every time, which is what makes two runs
 comparable.
 

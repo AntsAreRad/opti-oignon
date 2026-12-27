@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-oo-theme="night" class="dark">
+<html lang="en" data-oo-style="sheet" data-oo-theme="night" class="dark">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-		<meta name="theme-color" content="#1F1A17" />
+		<meta name="theme-color" content="#302F2D" />
 		<title>Opti-Oignon</title>
 		<link rel="icon" type="image/x-icon" href="/favicon.ico" />
 		<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
@@ -17,8 +17,10 @@
 			// <html> stands and the tokens still exist.
 			(function () {
 				try {
-					// Each palette's ground, for the browser's theme-color.
-					var colours = { day: '#F2EDE4', night: '#1F1A17', 'high-contrast': '#0B0A09' };
+					// Each palette's ground, for the browser's theme-color: the
+					// Sheet style has a day and a night of its own.
+					var colours = { day: '#EDE3D4', night: '#302F2D', 'high-contrast': '#0B0A09' };
+					var sheet = { day: '#F7F5EE', night: '#302F2D' };
 					var choices = ['system', 'day', 'night', 'high-contrast'];
 					var retired = { anthracite: 'night', slate: 'night', parchment: 'day', linen: 'day' };
 					var densities = ['compact', 'comfortable', 'spacious'];
@@ -61,9 +63,17 @@
 					if (densities.indexOf(density) < 0) density = 'comfortable';
 					var size = read('oo-type-scale');
 					var motion = read('oo-motion');
+					var style = read('oo-style') === 'classic' ? 'classic' : 'sheet';
+					var accents = ['sage', 'moss', 'cornflower', 'heather', 'bark'];
+					var accent = read('oo-accent');
+					if (accents.indexOf(accent) < 0) accent = 'own';
+					var drawings = read('oo-drawings');
+					if (drawings !== 'home' && drawings !== 'none') drawings = 'all';
 
 					var root = document.documentElement;
+					root.setAttribute('data-oo-style', style);
 					root.setAttribute('data-oo-theme', shown);
+					root.setAttribute('data-oo-accent', accent);
 					root.classList.toggle('dark', shown !== 'day');
 					for (var i = 0; i < densities.length; i++) root.classList.remove('oo-density-' + densities[i]);
 					root.classList.add('oo-density-' + density);
@@ -71,8 +81,9 @@
 					root.classList.toggle('oo-reduce-motion', motion === 'reduced');
 					root.classList.toggle('oo-motion-full', motion === 'full');
 					root.setAttribute('data-oo-componion', read('oo-componion') === 'off' ? 'off' : 'on');
+					root.setAttribute('data-oo-drawings', drawings);
 					var meta = document.querySelector('meta[name="theme-color"]');
-					if (meta) meta.setAttribute('content', colours[shown]);
+					if (meta) meta.setAttribute('content', (style === 'sheet' && sheet[shown]) || colours[shown]);
 				} catch (e) {
 					// The static night palette stands.
 				}

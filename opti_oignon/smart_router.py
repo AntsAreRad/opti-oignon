@@ -161,6 +161,24 @@ def _get_available_ram_mb() -> float:
         return 0.0
 
 
+def _full_name(name: str) -> str:
+    """A model's name with its tag: the engine reads a name without one as its ``latest``."""
+    name = str(name).strip()
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
+def _installed_names() -> frozenset[str] | None:
+    """The models the engine serves now; None when nobody can say, and no model is then ruled out."""
+    try:
+        from .registry_clients import installed_model_names
+
+        names = installed_model_names()
+    except Exception as exc:  # noqa: BLE001 - an unread catalogue rules nothing out
+        logger.debug("Installed models unreadable: %s", exc)
+        return None
+    return None if names is None else frozenset(_full_name(name) for name in names)
+
+
 def _estimate_model_ram_mb(parameter_count: str | None) -> float:
     """Estimate resident RAM (MB) for a model from its parameter-count label.
 
@@ -392,8 +410,13 @@ class SmartRouter:
                 fallback=True,
             )
 
+        # A profile describes a model; only an installed one can answer. The
+        # catalogue is read at each selection, so a choice made before a model
+        # was removed or added is not served again.
+        installed = _installed_names()
+
         # Cache lookup
-        cache_key = f"{step_type}:{required_context}:{prefer_speed}"
+        cache_key = f"{step_type}:{required_context}:{prefer_speed}:{hash(installed)}"
         if cache_key in self._cache and not excluded_models:
             return self._cache[cache_key]
 
@@ -429,6 +452,8 @@ class SmartRouter:
 
         for profile in profiles:
             if profile.name in excluded:
+                continue
+            if installed is not None and _full_name(profile.name) not in installed:
                 continue
             # Skip embedding-only models
             if profile.capabilities == ["embeddings"]:

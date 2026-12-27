@@ -217,12 +217,10 @@ UX14_LEDGER = {
     'frontend/src/lib/components/chat/ToolCallDisplay.svelte': 2,
     'frontend/src/lib/components/health/CacheManager.svelte': 1,
     'frontend/src/lib/components/panels/CompressionSettings.svelte': 1,
-    'frontend/src/lib/components/panels/ProjectList.svelte': 1,
     'frontend/src/lib/components/panels/SandboxSettingsStrip.svelte': 5,
     'frontend/src/lib/components/panels/SyncPanel.svelte': 6,
     'frontend/src/lib/components/settings/FineTunePanel.svelte': 1,
-    'frontend/src/lib/components/settings/PluginsPanel.svelte': 5,
-    'frontend/src/lib/stores/chat.ts': 4,
+    'frontend/src/lib/stores/chat.ts': 2,
 }
 
 

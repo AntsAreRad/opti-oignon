@@ -1,12 +1,9 @@
-# Pipeline: Thorough Analyst
-# Sequence pour l analyse approfondie avec validation croisee.
-# REASONING -> CONSENSUS -> SELF_CORRECT
+# Reasons in branches, asks several models, then writes the conclusion.
 id: thorough-analyst
 name: Thorough Analyst
 description: >
-  Pipeline d analyse exhaustive. Raisonnement structure suivi
-  d un consensus multi-modele pour valider les conclusions,
-  puis auto-correction finale.
+  Compares several lines of reasoning, asks more than one model, then
+  writes the conclusion.
 steps:
   - step_type: reasoning
     label: Deep Analysis
@@ -18,4 +15,5 @@ steps:
       strategy: weighted_vote
   - step_type: self_correct
     label: Final Review
-    parameters: {}
+    instructions: >
+      Write the conclusion: the answer first, the reasons that hold it, then what would change it.

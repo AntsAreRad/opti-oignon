@@ -156,6 +156,17 @@ except ImportError:
     PLUGIN_HOOKS_AVAILABLE = False
     _hook_manager = None
 
+try:
+    from opti_oignon import plugin_answers as _plugin_answers
+except ImportError:
+    _plugin_answers = None
+
+# A conversation's project may name the model that answers in it.
+try:
+    from opti_oignon.projects import project_store as _project_store
+except Exception:  # noqa: BLE001 - optional: without projects a turn is routed as any other
+    _project_store = None
+
 # Import conditionnel du quick sandbox
 try:
     from opti_oignon.quick_sandbox import (
@@ -247,7 +258,9 @@ def _trim_backlog(chunks: list, sent_index: int, max_size: int = _BP_MAX_SIZE) -
     dropped = 0
     kept = []
     for event in chunks[sent_index:end]:
-        if dropped < drop_target and event[0] not in _BP_CRITICAL_EVENTS:
+        # A draft's first words are kept: without them the next ones would follow the draft before.
+        begins = event[0] == "draft" and event[1][1]
+        if dropped < drop_target and event[0] not in _BP_CRITICAL_EVENTS and not begins:
             dropped += 1
         else:
             kept.append(event)
@@ -301,10 +314,13 @@ class ChatTurn:
     the turn as the route composed it -- the words sent, who wrote them,
     the files after them -- and every path that saves the user's words
     reads it from the turn; a retry sets it first, to the stored turn it
-    regenerates. ``demand`` is the turn's way to ask the user about one tool
+    regenerates. ``again`` says the turn is a retry, whose exchange is set
+    aside in the store until its new answer is there. ``draft`` shows the
+    words of an answer that comes whole, while it is written. ``rows`` is where a pipeline keeps its steps' rows
+    until its one exchange is saved. ``demand`` is the turn's way to ask the user about one tool
     call, the same hook in every mode; None when it could not be set up."""
 
-    __slots__ = ("conversation_id", "stop", "results", "steps", "user_turn", "demand")
+    __slots__ = ("conversation_id", "stop", "results", "steps", "user_turn", "demand", "again", "draft", "rows")
 
     def __init__(self, conversation_id: str) -> None:
         self.conversation_id = conversation_id
@@ -313,6 +329,37 @@ class ChatTurn:
         self.steps = None
         self.user_turn = None
         self.demand = None
+        self.again = False
+        self.draft = None
+        self.rows = None
+
+
+def _stored_rows(turn: ChatTurn) -> list[int]:
+    """The rows this turn's save wrote, or none."""
+    return [row for row in turn.results.get("stored_rows") or () if type(row) is int]
+
+
+def _pipeline_behind(message) -> dict | None:
+    """The record of the pipeline that wrote this answer, or None: a question, and an answer of one call, have none."""
+    metadata = getattr(message, "metadata", None)
+    if getattr(message, "role", None) != "assistant" or not isinstance(metadata, dict):
+        return None
+    record = metadata.get("pipeline_run")
+    if record is None:
+        return None
+    from opti_oignon import pipeline_record
+
+    kept = pipeline_record.clean(record)
+    return kept if kept is not None and kept["id"] else None
+
+
+async def _settle_retry(turn: ChatTurn, done: dict) -> None:
+    """A retry over, before its ``done`` is sent: a client that reads the conversation on it finds the exchange
+    replaced, and ``done`` says so, or back when no answer was stored."""
+    if turn.again and await asyncio.to_thread(
+        conversation_manager.settle_aside, turn.conversation_id, _stored_rows(turn)
+    ):
+        done["replaced"] = True
 
 
 # What a chat turn may carry beside the typed words.
@@ -611,8 +658,12 @@ def _make_approval_hook(manager, turn: ChatTurn, conversation_id: str, emit, tim
     says approved for a call that did not run.
     The request and its socket event carry the label of each argument and
     the call's class when the gate gives them.
+    The hook keeps, in ``refused``, the tools it was not allowed to run in
+    this turn: the chat's own web search, which asks for nothing when it
+    sends the typed words alone, reads there that a search was refused.
     """
     takes_labels = _submit_takes_labels(manager)
+    refused: set[str] = set()
 
     def _approval_hook(tool_name: str, arguments: dict, labels: dict | None = None,
                        effect: str | None = None) -> bool:
@@ -652,6 +703,8 @@ def _make_approval_hook(manager, turn: ChatTurn, conversation_id: str, emit, tim
             and status == _ApprovalStatus.APPROVED
             and not stopped
         )
+        if not approved:
+            refused.add(tool_name)
         emit(("tool_call_resolved", {
             "approval_id": aid,
             "tool_name": tool_name,
@@ -659,6 +712,7 @@ def _make_approval_hook(manager, turn: ChatTurn, conversation_id: str, emit, tim
         }))
         return approved
 
+    _approval_hook.refused = refused
     return _approval_hook
 
 
@@ -741,6 +795,26 @@ def _resolve_model_and_route(message: str, request: ChatRequest):
         return None, f"Routing error: {e}"
 
 
+def _in_its_project(request: ChatRequest, conversation_id: str) -> ChatRequest:
+    """``request`` as its project's settings complete it: a turn that names neither a model nor a preset asks for the
+    model its project names, when that model is installed. Unchanged otherwise, and whenever the projects cannot say."""
+    if request.model or request.preset or _project_store is None:
+        return request
+    try:
+        project_id = _project_store.get_project_for_conversation(conversation_id)
+        project = _project_store.get_project(project_id) if project_id else None
+        wished = str((project.settings or {}).get("default_model") or "").strip() if project else ""
+        if not wished:
+            return request
+        if not model_router.is_model_available(wished):
+            logger.warning("The model a project names is not installed; the turn is routed as any other")
+            return request
+        return request.model_copy(update={"model": wished})
+    except Exception as exc:  # noqa: BLE001 - a turn never fails on its project's settings
+        logger.warning("The project's model was not read (%s); the turn is routed as any other", type(exc).__name__)
+        return request
+
+
 def _turn_refusal() -> str | None:
     """Why a turn is refused before it runs because the store could not save it, or None.
 
@@ -784,6 +858,7 @@ async def _stream_response(
     message: str,
     request: ChatRequest,
     prior=None,
+    again: bool = False,
 ) -> None:
     """Stream one chat turn: open it, run it, and always close it.
 
@@ -797,6 +872,7 @@ async def _stream_response(
     """
     turn = _open_turn(conversation_id)
     turn.user_turn = prior
+    turn.again = again
     watcher = None
     if callable(getattr(websocket, "receive", None)):
         watcher = asyncio.ensure_future(_watch_disconnect(websocket, turn))
@@ -806,6 +882,9 @@ async def _stream_response(
         turn.stop.set()
         if watcher is not None:
             watcher.cancel()
+        if again:
+            # Harmless once settled: a turn that failed, or whose client left before ``done``, is settled here.
+            await _settle_retry(turn, {})
         _close_turn(turn)
 
 
@@ -840,7 +919,8 @@ async def _stream_turn(
 
     # Routage: the files say what the turn is about as much as the words do.
     routing, routing_error = _resolve_model_and_route(
-        _compose_user_turn(message, documents)[0] if documents else message, request
+        _compose_user_turn(message, documents)[0] if documents else message,
+        _in_its_project(request, conversation_id),
     )
     if routing_error or routing is None:
         await _send_token(websocket, "error", routing_error or "Routing failed")
@@ -849,6 +929,7 @@ async def _stream_turn(
     # Activate quick sandbox mode if requested
     _qs_session = None
     _qs_active = False
+    _qs_refusal = None
     if (
         QUICK_SANDBOX_AVAILABLE
         and _quick_sandbox_manager is not None
@@ -872,12 +953,11 @@ async def _stream_turn(
                         )
                     except Exception:
                         _bound_workspace_id = None
-                _qs_session = _quick_sandbox_manager.get_or_create_session(
+                # Off the loop: making room may walk and remove a workspace.
+                _qs_session = await asyncio.to_thread(
+                    _quick_sandbox_manager.get_or_create_session,
                     request_id=conversation_id or None,
                     bound_sandbox_id=_bound_workspace_id,
-                )
-                _tool_registry.set_quick_sandbox_mode(
-                    True, session=_qs_session
                 )
                 _qs_active = True
                 logger.info(
@@ -887,6 +967,7 @@ async def _stream_turn(
             except Exception as exc:
                 logger.warning("Quick sandbox activation failed: %s", exc)
                 _qs_session = None
+                _qs_refusal = str(exc)
 
     # Detect chat coding agent activation
     _cc_active = False
@@ -917,9 +998,7 @@ async def _stream_turn(
             _cc_active = True
             # When Code Agent is ON, Quick Sandbox is implicitly disabled
             # (the coding session owns its own sandbox)
-            if _qs_active and _tool_registry is not None:
-                _tool_registry.set_quick_sandbox_mode(False)
-                _qs_active = False
+            _qs_active = False
 
     # Send the routing metadata
     await _send_token(websocket, "metadata", metadata={
@@ -937,6 +1016,9 @@ async def _stream_turn(
         "has_images": bool(getattr(routing, "images", None)),
         # Quick sandbox status
         "quick_sandbox": _qs_active,
+        # Why the sandbox asked for is not there: the tools that need one
+        # refuse, and the page says so.
+        **({"sandbox_refused": _qs_refusal} if _qs_refusal and not _cc_active else {}),
         # Chat coding agent status
         "chat_coding": _cc_active,
     })
@@ -1057,6 +1139,9 @@ async def _stream_turn(
         if _qs_active and _qs_session is not None:
             _qs_session.begin_turn()
         try:
+            # Given in this thread, and seen from it alone.
+            if _qs_active and _tool_registry is not None:
+                _tool_registry.set_quick_sandbox_mode(True, session=_qs_session)
             # Retrieve the images from routing
             _images = getattr(routing, "images", None) or (request.images if request else None)
 
@@ -1093,6 +1178,8 @@ async def _stream_turn(
                     on_consensus_model=_on_consensus_model_callback,
                     approval_fn=_approval_fn,
                     run=turn,
+                    # A model the user picked answers every step that names none.
+                    keep_model=bool(getattr(request, "model", None)),
                 )
             elif use_agentic:
                 # Execution via AgenticExecutor, under this turn
@@ -1210,6 +1297,8 @@ async def _stream_turn(
             chunks.append(("error", str(e)))
             error_occurred = True
         finally:
+            if _qs_active and _tool_registry is not None:
+                _tool_registry.set_quick_sandbox_mode(False)
             if _qs_active and _qs_session is not None:
                 _qs_session.end_turn()
             # No done leaves while a step is open.
@@ -1274,6 +1363,7 @@ async def _stream_turn(
         except Exception as exc:
             logger.warning("Failed to set up the turn's tool approval hook: %s", exc)
     turn.demand = _turn_hook
+    turn.draft = lambda text, first: chunks.append(("draft", (text, first)))
     if SECURITY_POLICY_AVAILABLE and _get_security_policy is not None:
         try:
             approval_required = bool(getattr(_get_security_policy(), "tool_call_approval_required", False))
@@ -1328,8 +1418,6 @@ async def _stream_turn(
             )
             turn.stop.set()
             await _await_until(generation_done.is_set, 5.0)
-            if _qs_active and _tool_registry is not None:
-                _tool_registry.set_quick_sandbox_mode(False)
             return
 
         # Send les chunks en attente
@@ -1344,8 +1432,6 @@ async def _stream_turn(
                 if not alive:
                     turn.stop.set()
                     await _await_until(generation_done.is_set, 5.0)
-                    if _qs_active and _tool_registry is not None:
-                        _tool_registry.set_quick_sandbox_mode(False)
                     return
             elif event_type == "thinking":
                 # Send the thinking content over the WebSocket
@@ -1354,9 +1440,10 @@ async def _stream_turn(
                 if not alive:
                     turn.stop.set()
                     await _await_until(generation_done.is_set, 5.0)
-                    if _qs_active and _tool_registry is not None:
-                        _tool_registry.set_quick_sandbox_mode(False)
                     return
+            elif event_type == "draft":
+                # Words of an answer that comes whole once it is written: shown until then, and part of nothing.
+                await _send_token(websocket, "draft", content[0], metadata={"start": content[1]})
             elif event_type == "cancel":
                 await _send_token(websocket, "token", "\n\n[Generation cancelled]")
                 break
@@ -1457,8 +1544,6 @@ async def _stream_turn(
                     await _send_token(websocket, "pipeline_step", "", metadata=content)
             elif event_type == "error":
                 await _send_token(websocket, "error", content)
-                if _qs_active and _tool_registry is not None:
-                    _tool_registry.set_quick_sandbox_mode(False)
                 return
 
         # Wait briefly before rechecking.
@@ -1485,8 +1570,6 @@ async def _stream_turn(
                     _bp_last_consumer_time = time.time()
                 except Exception:
                     turn.stop.set()
-                    if _qs_active and _tool_registry is not None:
-                        _tool_registry.set_quick_sandbox_mode(False)
                     return
 
     # Wait for the generation thread to end, without holding the loop
@@ -1512,6 +1595,7 @@ async def _stream_turn(
     # redact_sensitive=True applies per-plugin data redaction. A stopped
     # partial reply is neither annotated nor extended.
     plugin_annotations: list[dict] = []
+    plugin_text: dict | None = None
     if (
         PLUGIN_HOOKS_AVAILABLE
         and _hook_manager
@@ -1519,7 +1603,8 @@ async def _stream_turn(
         and _hook_manager.has_hooks("post_inference")
     ):
         try:
-            post_report = _hook_manager.execute(
+            post_report = await asyncio.to_thread(
+                _hook_manager.execute,
                 "post_inference",
                 conversation_id=conversation_id,
                 model=routing.model,
@@ -1531,6 +1616,8 @@ async def _stream_turn(
                 },
                 redact_sensitive=True,
             )
+            # The answer as the plugins changed it, kept beside the model's words.
+            plugin_text = _plugin_answers.text_of(post_report, full_response) if _plugin_answers is not None else None
             # Collect plugin annotations (e.g. auto-tldr)
             for result in post_report.results:
                 if result.success and result.modified_data:
@@ -1580,6 +1667,10 @@ async def _stream_turn(
     # PIP-06: record which execution pipeline ran, if any
     if _exec_pipeline_obj is not None:
         done_metadata["exec_pipeline"] = _exec_pipeline_obj.id
+        # Its steps as they ended, with what each wrote: a step can be read
+        # under the answer.
+        if turn.results.get("pipeline_run"):
+            done_metadata["pipeline_run"] = turn.results["pipeline_run"]
     # The last state of every step the reply emitted, when it emitted one
     if _pipeline_step is not None:
         _steps_summary = _pipeline_step.emit(turn.steps, "summary")
@@ -1589,6 +1680,10 @@ async def _stream_turn(
     # name), said again under the answer: on every path that had a project.
     if turn.results.get("project_context"):
         done_metadata["project_context"] = turn.results["project_context"]
+    # The pages of the turn's web search, by the numbers the answer cites.
+    _pages = turn.results.get("web_sources") or turn.results.get("run_web_sources")
+    if _pages:
+        done_metadata["web_sources"] = _pages
     # Add the agentic information: this turn's own results
     if use_agentic and _agentic_executor is not None:
         done_metadata["pipeline"] = turn.results.get("pipeline") or PIPELINE_DIRECT
@@ -1618,6 +1713,15 @@ async def _stream_turn(
     # Include plugin annotations if any
     if plugin_annotations:
         done_metadata["plugin_annotations"] = plugin_annotations
+    if plugin_text:
+        done_metadata[_plugin_answers.KEY] = plugin_text
+        rows = _stored_rows(turn)
+        if rows and conversation_manager is not None:
+            try:
+                await asyncio.to_thread(conversation_manager.keep_with_answer, conversation_id, rows[-1],
+                                        _plugin_answers.KEY, plugin_text)
+            except Exception as exc:  # noqa: BLE001 - the answer is saved; the plugins' text is shown this once
+                logger.warning("the plugins' text could not be kept with its answer: %s", type(exc).__name__)
     # Include quick sandbox metadata if sandbox was used
     if _qs_active and _qs_session is not None:
         sandbox_files = _qs_session.get_sandbox_files()
@@ -1628,16 +1732,11 @@ async def _stream_turn(
         done_metadata["sandbox_session_id"] = _qs_session.effective_sandbox_id
         done_metadata["sandbox_files"] = sandbox_files
         done_metadata["sandbox_files_created"] = _qs_session.files_created
+    await _settle_retry(turn, done_metadata)
     _refine_title(conversation_id)
     await _send_token(websocket, "done", full_response, metadata=done_metadata)
 
     # Nettoyage
-    # Deactivate quick sandbox mode (restore original tool handlers)
-    if _qs_active and _tool_registry is not None:
-        try:
-            _tool_registry.set_quick_sandbox_mode(False)
-        except Exception as exc:
-            logger.warning("Quick sandbox deactivation failed: %s", exc)
     # EX-02: the approval gate was request-scoped (passed into the
     # executor call), so there is no shared singleton attribute to reset here.
 
@@ -1902,6 +2001,12 @@ async def _stream_chat_coding(
     execution_done = threading.Event()
     final_result: dict = {}
 
+    def _whole(gen):
+        # What the session returns names the rows its save wrote.
+        ended = yield from gen
+        if isinstance(ended, dict) and ended.get("stored_rows"):
+            turn.results["stored_rows"] = ended["stored_rows"]
+
     def _run_coding():
         nonlocal final_result
         try:
@@ -1916,7 +2021,7 @@ async def _stream_chat_coding(
                 llm_call=rich_callback,
                 user_turn=turn.user_turn,
             )
-            for event in gen:
+            for event in _whole(gen):
                 events.append(event)
                 # Capture final result from coding_done event
                 if event.event_type == "coding_done":
@@ -2006,6 +2111,7 @@ async def _stream_chat_coding(
     if final_result.get("plugin_annotations"):
         done_metadata["plugin_annotations"] = final_result["plugin_annotations"]
 
+    await _settle_retry(turn, done_metadata)
     _refine_title(conversation_id)
     await _send_token(
         websocket, "done", full_response_text, metadata=done_metadata
@@ -2204,6 +2310,10 @@ def _typed_at(claim, start: int, stop: int) -> bool:
 # WebSocket: /api/chat/retry
 # ---------------------------------------------------------------------------
 
+# How long a retry waits for the one before it to end.
+_RETRY_WAITS = 40
+_RETRY_WAIT_S = 0.25
+
 @router.websocket("/retry")
 async def chat_retry(websocket: WebSocket) -> None:
     """WebSocket endpoint to regenerate the last response.
@@ -2265,10 +2375,33 @@ async def chat_retry(websocket: WebSocket) -> None:
             await websocket.close()
             return
 
+        # A retry of this conversation still ending -- the client lost its
+        # connection and asks once more -- is waited for: the exchange it set
+        # aside is the one asked again, not the one before it.
+        for _ in range(_RETRY_WAITS):
+            if not conversation_manager.is_aside(conv_id):
+                break
+            await asyncio.sleep(_RETRY_WAIT_S)
+        else:
+            await _send_token(websocket, "error", "This answer is already being written again")
+            await websocket.close()
+            return
+
         # Retrieve the messages to find the last user message
         messages = conversation_manager.get_messages(conv_id)
         if not messages:
             await _send_token(websocket, "error", "No messages in conversation")
+            await websocket.close()
+            return
+
+        # An answer a pipeline wrote is asked of that pipeline again, whole.
+        kept_run = _pipeline_behind(messages[-1])
+        if kept_run is not None and (get_pipeline_store is None or get_pipeline_store().get(kept_run["id"]) is None):
+            await _send_token(
+                websocket, "error",
+                f"The pipeline that wrote this answer, {kept_run['name'] or kept_run['id']}, is not there any more: "
+                "nothing was asked again",
+            )
             await websocket.close()
             return
 
@@ -2283,13 +2416,7 @@ async def chat_retry(websocket: WebSocket) -> None:
                     retry_model = msg.model
                     break
 
-        # Supprimer le dernier message assistant
-        conversation_manager.delete_last_message(conv_id, role="assistant")
-
-        # Trouver le dernier message utilisateur
         last_user_message = None
-        # Re-lire les messages apres suppression
-        messages = conversation_manager.get_messages(conv_id)
         for msg in reversed(messages):
             if msg.role == "user":
                 last_user_message = msg.content
@@ -2300,23 +2427,29 @@ async def chat_retry(websocket: WebSocket) -> None:
             await websocket.close()
             return
 
-        # The stored turn's origin and segments, read before it is removed:
+        # The stored turn's origin and segments, read before it is set aside:
         # the turn the executor re-creates carries them.
         prior = _stored_user_turn(conv_id, last_user_message) if UserTurn is not None else None
 
-        # Supprimer also le dernier user message (executor va le re-creer)
-        conversation_manager.delete_last_message(conv_id, role="user")
+        # The exchange stays stored, out of every read, until the new answer
+        # is: a model that fails, a Stop or a closed app loses nothing.
+        if not await asyncio.to_thread(conversation_manager.set_aside_last_turn, conv_id):
+            await _send_token(websocket, "error", "There is no last answer to ask again")
+            await websocket.close()
+            return
 
         # Construire une ChatRequest pour le re-envoi
         chat_request = ChatRequest(
             conversation_id=conv_id,
             message=last_user_message,
-            model=retry_model,
+            # A pipeline chooses the model of each step, unless the user picks one.
+            model=retry_req.model if kept_run is not None else retry_model,
+            exec_pipeline=kept_run["id"] if kept_run is not None else None,
         )
 
         # Stream la new reponse
         await _stream_response(
-            websocket, conv_id, last_user_message, chat_request,
+            websocket, conv_id, last_user_message, chat_request, again=True,
             **({"prior": prior} if prior is not None else {}),
         )
 

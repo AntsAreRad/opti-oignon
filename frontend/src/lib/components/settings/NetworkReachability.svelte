@@ -81,7 +81,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--oo-space-3);
-		margin-bottom: var(--oo-space-4);
+		max-width: 880px;
+		margin: 0 auto var(--oo-space-6);
 		padding: var(--oo-space-4) var(--oo-space-5);
 		border: 1px solid var(--oo-edge);
 		border-radius: var(--oo-radius-2xl);

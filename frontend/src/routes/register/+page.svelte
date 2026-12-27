@@ -17,6 +17,7 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Emblem from '$lib/components/sheet/Emblem.svelte';
 	import { doRegister, authStatus } from '$lib/stores/auth';
 	import type { TwoFactorEnrolment } from '$lib/types';
 	import Card from '$lib/ds/Card.svelte';
@@ -67,7 +68,7 @@
 				confirmPassword = '';
 				return;
 			}
-			goto('/chat');
+			goto('/');
 		} catch (e: unknown) {
 			const msg = e instanceof Error ? e.message : 'Registration failed';
 			errorMsg = msg.includes('400')
@@ -83,11 +84,15 @@
 	}
 </script>
 
+<svelte:head>
+	<title>Create an account</title>
+</svelte:head>
+
 <main id="main-content" class="oo-auth-page">
 	<div class="oo-auth-card">
 		<Card variant="raised" padding="lg">
 			<div class="oo-auth-logo">
-				<img src="/bousier-oignon.png" alt="Opti-Oignon" class="oo-auth-icon oo-logo-adaptive" />
+				<Emblem />
 				<h1 class="oo-auth-title">Opti-Oignon</h1>
 			</div>
 
@@ -96,7 +101,7 @@
 			</p>
 
 			{#if enrolment}
-				<EnrolSecondFactor {enrolment} on:done={() => goto('/chat')} on:restart={() => goto('/login')} />
+				<EnrolSecondFactor {enrolment} on:done={() => goto('/')} on:restart={() => goto('/login')} />
 			{:else if registrationDisabled}
 				<div class="oo-auth-error" role="alert">
 					Registration is closed: the platform's owner adds accounts, in Workshop > Security > Authentication mode.
@@ -176,14 +181,6 @@
 		flex-direction: column;
 		align-items: center;
 		margin-bottom: var(--oo-space-2);
-	}
-
-	.oo-auth-icon {
-		width: 80px;
-		height: 80px;
-		margin-bottom: var(--oo-space-3);
-		object-fit: contain;
-		border-radius: var(--oo-radius-md);
 	}
 
 	.oo-auth-title {

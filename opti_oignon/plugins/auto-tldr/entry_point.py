@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 __plugin_name__: str = "auto-tldr"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 logger = logging.getLogger(__name__)
 

@@ -50,8 +50,8 @@ export default defineConfig({
 					if (id.includes('Telemetry') || id.includes('Profiler') || id.includes('Observability')) {
 						return 'chunk-telemetry';
 					}
-					// Plugin marketplace
-					if (id.includes('Plugin') || id.includes('plugin')) {
+					// Plugin marketplace alone: the composer and the messages hold plugin parts of their own
+					if (id.includes('PluginMarketplace') || id.includes('pluginMarketplace')) {
 						return 'chunk-plugins';
 					}
 					// Security panels

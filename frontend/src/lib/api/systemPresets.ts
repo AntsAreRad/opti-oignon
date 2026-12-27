@@ -35,6 +35,11 @@ export async function getOnboardingState(): Promise<OnboardingStateResponse> {
 	return apiGet<OnboardingStateResponse>('/api/system-presets/onboarding');
 }
 
+/** Remember that the first-run dialog was set aside. */
+export async function skipOnboarding(): Promise<{ skipped: boolean }> {
+	return apiPost<{ skipped: boolean }>('/api/system-presets/onboarding/skip');
+}
+
 /** Reset onboarding state to re-trigger overlay. */
 export async function resetOnboarding(): Promise<{ reset: boolean }> {
 	return apiPost<{ reset: boolean }>('/api/system-presets/onboarding/reset');

@@ -1,229 +1,269 @@
 <!--
-  CodePanel.svelte
-  Panneau d'execution de code: editeur, selecteur de langage,
-  bouton execute, affichage stdout/stderr, duree.
+  CodePanel.svelte -- the Inspector's Code tab: code to run in the sandbox,
+  written here, taken from the last reply, or opened from a block of one, and
+  what the run gave: its text, its errors, its pictures.
 -->
 <script lang="ts">
-	import { closePanel } from '$lib/stores/panels';
+	import { onMount } from 'svelte';
+	import { Button, InlineError, Select, TextButton } from '$lib/ds';
+	import { executeCode, extractCodeBlocks, whatRuns } from '$lib/api/code';
+	import { parseApiError } from '$lib/api/errorHandler';
+	import { updateSetting } from '$lib/api/settings';
+	import { runsAs, took } from '$lib/chat/runnable';
 	import { activeConversationId, messages } from '$lib/stores/conversations';
-	import { toastError, toastSuccess } from '$lib/stores/notifications';
-	import { executeCode, extractCodeBlocks, resetWorkdir } from '$lib/api/code';
+	import { bringBack, codeBefore, codeDraft, takeCode } from '$lib/stores/codeDraft';
 	import type { CodeBlockInfo, CodeExecuteResponse } from '$lib/types';
 
-	let code = '';
-	let language = 'python';
-	let executing = false;
+	const NAMES: Record<string, string> = { python: 'Python', r: 'R', bash: 'Bash' };
+
+	let languages: string[] = ['python'];
+	/** Whether the reader lets code run; off until they say so. */
+	let enabled = true;
+	let turning = false;
+	let running = false;
 	let result: CodeExecuteResponse | null = null;
-	let extractedBlocks: CodeBlockInfo[] = [];
-	let showExtracted = false;
+	let failure = '';
+	let note = '';
+	let blocks: CodeBlockInfo[] = [];
 
-	const languages = ['python', 'javascript', 'bash', 'r', 'sql'];
+	$: options = languages.map((value) => ({ value, label: NAMES[value] ?? value }));
+	$: missing = !languages.includes($codeDraft.language);
+	$: canRun = enabled && !running && !missing && $codeDraft.code.trim().length > 0;
+	/** The files a run made that are not shown as pictures. */
+	$: others = (result?.output_files ?? [])
+		.map((path) => path.split('/').pop() ?? path)
+		.filter((name) => !result?.images?.some((image) => image.name === name));
 
-	async function handleExecute() {
-		if (!code.trim()) return;
-		executing = true;
-		result = null;
+	onMount(async () => {
 		try {
-			// The run's images are kept by the conversation the panel is open on, and go with it.
-			result = await executeCode({ code, language, conv_id: $activeConversationId ?? undefined });
-		} catch (err) {
-			toastError('Code execution failed');
+			({ languages, enabled } = await whatRuns());
+		} catch (error) {
+			failure = parseApiError(error, 'asking what can be run').message;
+		}
+	});
+
+	async function turnOn() {
+		turning = true;
+		failure = '';
+		try {
+			await updateSetting('code_execution', true);
+			({ languages, enabled } = await whatRuns());
+		} catch (error) {
+			failure = parseApiError(error, 'turning code execution on').message;
 		} finally {
-			executing = false;
+			turning = false;
 		}
 	}
 
-	async function handleReset() {
+	async function run() {
+		if (!canRun) return;
+		running = true;
+		result = null;
+		failure = '';
 		try {
-			await resetWorkdir();
-			result = null;
-			toastSuccess('Workdir reset');
-		} catch {
-			toastError('Failed to reset workdir');
+			// The run's pictures are kept by the conversation the panel is open on, and go with it.
+			result = await executeCode({ ...$codeDraft, conv_id: $activeConversationId ?? undefined });
+		} catch (error) {
+			failure = parseApiError(error, 'running the code').message;
+		} finally {
+			running = false;
 		}
 	}
 
-	async function handleExtract() {
-		// Trouve le dernier message assistant
-		const lastAssistant = [...$messages].reverse().find((m) => m.role === 'assistant');
-		if (!lastAssistant) {
-			toastError('No assistant message found');
-			return;
-		}
+	/** Takes the code of the last reply: at once when it has one block, else by a choice. */
+	async function fromReply() {
+		note = '';
+		blocks = [];
+		const reply = $messages.findLast((message) => message.role === 'assistant');
 		try {
-			extractedBlocks = await extractCodeBlocks(lastAssistant.content);
-			showExtracted = extractedBlocks.length > 0;
-			if (extractedBlocks.length === 0) {
-				toastError('No code blocks found');
-			}
-		} catch {
-			toastError('Failed to extract code blocks');
+			const found = reply ? (await extractCodeBlocks(reply.content)).filter((block) => runsAs(block.language)) : [];
+			if (found.length === 0) note = 'The last reply has no code that can be run here.';
+			else if (found.length === 1) take(found[0]);
+			else blocks = found;
+		} catch (error) {
+			failure = parseApiError(error, 'reading the last reply').message;
 		}
 	}
 
-	function loadBlock(block: CodeBlockInfo) {
-		code = block.code;
-		language = block.language || 'python';
-		showExtracted = false;
+	function take(block: CodeBlockInfo) {
+		takeCode({ code: block.code, language: runsAs(block.language) ?? 'python' });
+		blocks = [];
 	}
 
-	function handleKeydown(event: KeyboardEvent) {
-		// Ctrl+Enter ou Cmd+Enter pour executer
+	function clear() {
+		codeDraft.update((draft) => ({ ...draft, code: '' }));
+		result = null;
+		failure = '';
+		note = '';
+		blocks = [];
+	}
+
+	function keys(event: KeyboardEvent) {
 		if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
 			event.preventDefault();
-			handleExecute();
+			void run();
 		}
 	}
 </script>
 
-<div class="flex flex-col h-full" style="background-color: var(--oo-panel-bg);">
-	<!-- Header -->
-	<div class="flex items-center justify-between px-3 py-2 shrink-0" style="border-bottom: 1px solid var(--oo-bd-subtle);">
-		<h2 class="text-sm font-medium text-surface-300">Code Execution</h2>
-		<div class="flex items-center gap-1">
-			<button
-				on:click={handleReset}
-				class="px-2 py-0.5 text-xs rounded text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-colors"
-				title="Reset working directory"
-			>
-				Reset
-			</button>
-			<button
-				on:click={closePanel}
-				class="p-1 rounded text-surface-400 hover:text-surface-200 hover:bg-surface-800"
-				title="Close panel"
-			aria-label="Close code panel"
-			>
-				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-					<path d="M6 18L18 6M6 6l12 12" />
-				</svg>
-			</button>
-		</div>
+<div class="oo-code">
+	<div class="oo-code-top">
+		<Select label="Language" size="sm" {options} value={$codeDraft.language}
+			on:change={(event) => codeDraft.update((draft) => ({ ...draft, language: String(event.detail) }))} />
+		<TextButton on:click={fromReply}>Take from the last reply</TextButton>
 	</div>
-
-	<!-- Code input area -->
-	<div class="flex flex-col flex-1 min-h-0">
-		<!-- Language + actions bar -->
-		<div class="flex items-center gap-2 px-3 py-1.5 border-b border-surface-800/50 shrink-0">
-			<select
-				bind:value={language}
-				class="text-xs bg-surface-900 border border-surface-700 rounded px-2 py-1 text-surface-300 focus:outline-none focus:border-accent-500"
-			>
-				{#each languages as lang}
-					<option value={lang}>{lang}</option>
-				{/each}
-			</select>
-
-			<button
-				on:click={handleExtract}
-				class="text-xs text-surface-400 hover:text-surface-200 px-2 py-1 rounded hover:bg-surface-800 transition-colors"
-				title="Extract code blocks from last assistant message"
-			>
-				Extract from chat
-			</button>
-
-			<div class="flex-1" />
-
-			<span class="text-xs text-surface-600 hidden sm:inline">Ctrl+Enter to run</span>
-		</div>
-
-		<!-- Extracted blocks dropdown -->
-		{#if showExtracted && extractedBlocks.length > 0}
-			<div class="border-b border-surface-800/50 bg-surface-900/50 max-h-36 overflow-y-auto">
-				{#each extractedBlocks as block, i}
-					<button
-						on:click={() => loadBlock(block)}
-						class="w-full text-left px-3 py-1.5 hover:bg-surface-800 transition-colors border-b border-surface-800/30 last:border-0"
-					>
-						<span class="text-xs text-accent-400 font-mono">{block.language || 'code'}</span>
-						<span class="text-xs text-surface-500 ml-2">Block {i + 1}</span>
-						<pre class="text-xs text-surface-400 mt-0.5 truncate font-mono">{block.code.slice(0, 80)}{block.code.length > 80 ? '...' : ''}</pre>
+	{#if note}<p class="oo-code-note" role="status">{note}</p>{/if}
+	{#if $codeBefore}
+		<p class="oo-code-note">The code you had here is kept. <TextButton on:click={bringBack}>Bring it back</TextButton></p>
+	{/if}
+	{#if blocks.length > 0}
+		<ul class="oo-code-blocks" aria-label="Code of the last reply">
+			{#each blocks as block, index}
+				<li>
+					<button type="button" on:click={() => take(block)}>
+						<span>{index + 1}. {NAMES[runsAs(block.language) ?? ''] ?? block.language}</span>
+						<code>{block.code.trim().split('\n')[0]}</code>
 					</button>
-				{/each}
-			</div>
-		{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
 
-		<!-- Textarea -->
-		<div class="flex-1 min-h-0 relative">
-			<textarea
-				bind:value={code}
-				on:keydown={handleKeydown}
-				class="w-full h-full resize-none bg-surface-900 text-surface-200 font-mono text-xs p-3 focus:outline-none placeholder-surface-600"
-				placeholder="Enter code here..."
-				spellcheck="false"
-			/>
+	<textarea bind:value={$codeDraft.code} on:keydown={keys} rows="12" spellcheck="false" aria-label="Code"
+		placeholder="Write or paste code"></textarea>
+
+	{#if !enabled}
+		<div class="oo-code-off" role="status">
+			<p>Code does not run until you allow it. It runs in the sandbox when you press Run, and by itself if Check code in answers is on in Preferences.</p>
+			<Button variant="secondary" size="sm" loading={turning} on:click={turnOn}>Allow code to run</Button>
 		</div>
-
-		<!-- Execute button -->
-		<div class="flex items-center gap-2 px-3 py-2 border-t border-surface-800 shrink-0">
-			<button
-				on:click={handleExecute}
-				disabled={executing || !code.trim()}
-				class="px-3 py-1.5 text-xs font-medium rounded transition-colors
-					{executing || !code.trim()
-						? 'bg-surface-800 text-surface-500 cursor-not-allowed'
-						: 'bg-accent-600 text-[var(--oo-btn-primary-fg)] hover:bg-accent-500'}"
-			>
-				{#if executing}
-					<span class="flex items-center gap-1.5">
-						<div class="w-3 h-3 border-2 border-[var(--oo-fg-primary)]/30 border-t-[var(--oo-fg-primary)] rounded-full animate-spin" />
-						Running...
-					</span>
-				{:else}
-					Run
-				{/if}
-			</button>
-
-			{#if result}
-				<span class="text-xs text-surface-500">
-					{result.execution_time.toFixed(1)}ms
-					{#if result.return_code !== 0}
-						<span class="text-[var(--oo-error)] ml-1">exit {result.return_code}</span>
-					{/if}
-				</span>
-			{/if}
-		</div>
-
-		<!-- Output area -->
-		{#if result}
-			<div class="border-t border-surface-800 shrink-0 max-h-[40%] overflow-y-auto">
-				<div class="px-3 py-1.5 text-xs text-surface-500 border-b border-surface-800/50 flex items-center gap-2">
-					<span>Output</span>
-					{#if result.success}
-						<span class="text-[var(--oo-success)]">success</span>
-					{:else}
-						<span class="text-[var(--oo-error)]">error</span>
-					{/if}
-					{#if result.truncated}
-						<span class="text-[var(--oo-warning)]">(truncated)</span>
-					{/if}
-				</div>
-
-				{#if result.stdout}
-					<pre class="text-xs font-mono text-surface-300 p-3 whitespace-pre-wrap break-words">{result.stdout}</pre>
-				{/if}
-
-				{#if result.stderr}
-					<pre class="text-xs font-mono text-[var(--oo-error)]/80 p-3 whitespace-pre-wrap break-words border-t border-surface-800/30">{result.stderr}</pre>
-				{/if}
-
-				{#if result.error_message}
-					<pre class="text-xs font-mono text-[var(--oo-error)] p-3 whitespace-pre-wrap break-words border-t border-surface-800/30">{result.error_message}</pre>
-				{/if}
-
-				{#if !result.stdout && !result.stderr && !result.error_message}
-					<p class="text-xs text-surface-500 p-3 italic">No output</p>
-				{/if}
-
-				{#if result.output_files.length > 0}
-					<div class="px-3 py-2 border-t border-surface-800/30">
-						<p class="text-xs text-surface-500 mb-1">Output files:</p>
-						{#each result.output_files as file}
-							<span class="text-xs font-mono text-accent-400 block">{file}</span>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		{/if}
+	{/if}
+	<div class="oo-code-actions">
+		<Button variant="primary" size="sm" loading={running} disabled={!canRun} on:click={run}>Run</Button>
+		<Button variant="ghost" size="sm" disabled={running} on:click={clear}>Clear</Button>
+		<span class="oo-code-note">Ctrl+Enter runs it, in the sandbox</span>
 	</div>
+	{#if missing}<p class="oo-code-note">{NAMES[$codeDraft.language] ?? $codeDraft.language} is not installed on this machine.</p>{/if}
+
+	<InlineError message={failure} />
+	{#if result}
+		<section class="oo-code-result" aria-label="What the run gave">
+			<p class="oo-code-note" role="status">
+				{result.success ? 'Done' : result.return_code > 0 ? `Failed, exit code ${result.return_code}` : 'Failed'} in {took(result.execution_time)}{result.truncated ? '. The output was cut' : ''}
+			</p>
+			{#if result.stdout}<pre>{result.stdout}</pre>{/if}
+			{#if result.stderr}<pre data-kind="error">{result.stderr}</pre>{/if}
+			{#if result.error_message && !result.stderr?.includes(result.error_message)}<pre data-kind="error">{result.error_message}</pre>{/if}
+			{#each result.images ?? [] as image (image.name)}
+				<figure>
+					<img src={image.src} alt={`Picture made by the code: ${image.name}`} />
+					<figcaption><a href={image.src} download={image.name}>Save {image.name}</a></figcaption>
+				</figure>
+			{/each}
+			{#if others.length > 0}<p class="oo-code-note">Also made: {others.join(', ')}</p>{/if}
+			{#if !result.stdout && !result.stderr && !result.error_message && !result.output_files.length}
+				<p class="oo-code-note">It printed nothing.</p>
+			{/if}
+		</section>
+	{/if}
 </div>
+
+<style>
+	.oo-code {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-3);
+		padding: var(--oo-space-4) var(--oo-space-5);
+	}
+	.oo-code-top,
+	.oo-code-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--oo-space-3);
+	}
+	.oo-code-top {
+		align-items: flex-end;
+		justify-content: space-between;
+	}
+	.oo-code-off {
+		padding: var(--oo-space-3) var(--oo-space-4);
+		border-radius: var(--oo-radius-lg);
+		background-color: var(--oo-bg-elevated);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-code-off p {
+		margin: 0 0 var(--oo-space-3);
+	}
+	.oo-code-note {
+		margin: 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	textarea {
+		width: 100%;
+		padding: var(--oo-space-3);
+		border: 1px solid var(--oo-input-bd);
+		border-radius: var(--oo-radius-lg);
+		background-color: var(--oo-bg-code);
+		color: var(--oo-fg-primary);
+		font-family: var(--oo-font-mono);
+		font-size: 14px;
+		line-height: 21px;
+		resize: vertical;
+		tab-size: 4;
+	}
+	.oo-code-blocks {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.oo-code-blocks button {
+		display: flex;
+		gap: var(--oo-space-3);
+		width: 100%;
+		padding: var(--oo-space-2) 0;
+		border: 0;
+		border-bottom: 1px solid var(--oo-bd-subtle);
+		background: none;
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-sm);
+		text-align: start;
+		cursor: pointer;
+	}
+	.oo-code-blocks code {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--oo-fg-secondary);
+	}
+	pre {
+		max-height: 40vh;
+		margin: var(--oo-space-2) 0 0;
+		padding: var(--oo-space-3);
+		overflow: auto;
+		border-radius: var(--oo-radius-lg);
+		background-color: var(--oo-bg-code);
+		font-family: var(--oo-font-mono);
+		font-size: 13px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	pre[data-kind='error'] {
+		color: var(--oo-error);
+	}
+	figure {
+		margin: var(--oo-space-3) 0 0;
+	}
+	img {
+		max-width: 100%;
+		border-radius: var(--oo-radius-lg);
+	}
+	figcaption {
+		font-size: var(--oo-text-sm);
+	}
+	figcaption a {
+		color: var(--oo-acc-ink);
+		text-decoration: underline;
+	}
+</style>

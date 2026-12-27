@@ -1,15 +1,14 @@
 name: code-guardian
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Validates code blocks in LLM responses. Parses Python via ast, JSON
-  via json.loads, and R via basic heuristics. Appends a syntax badge
-  ([Syntax OK] or [Syntax Error: detail]) after each code block.
+  Checks that the Python, JSON and R code of the answers is well formed, and says so under each block.
 entry_point: entry_point.py
 hooks:
   - post_inference
 dependencies: []
 permissions:
+  - inference_content
   - conversation_read
 min_opti_version: "1.10.0"
 config_schema:

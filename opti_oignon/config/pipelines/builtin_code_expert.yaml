@@ -1,20 +1,22 @@
-# Pipeline: Code Expert
-# Sequence optimisee pour la generation de code fiable.
-# THINK -> CODE_VERIFY -> SELF_CORRECT
+# Plans the solution, writes and checks the code, then corrects it.
 id: code-expert
 name: Code Expert
 description: >
-  Pipeline specialise pour la generation de code. Commence par une
-  phase de reflexion pour planifier la solution, puis genere et
-  verifie le code, et enfin applique une auto-correction.
+  Plans the solution, writes the code and checks it, then corrects what
+  the check found.
 steps:
   - step_type: think
     label: Planning
-    parameters: {}
+    instructions: >
+      Plan the code before writing it: what it must do, its inputs and outputs, the cases that can break it, and the
+      functions it needs. Do not write the final code yet.
   - step_type: code_verify
     label: Code Generation & Verification
-    parameters: {}
+    instructions: >
+      Write the complete code the plan describes, ready to run, in the language the request asks for.
   - step_type: self_correct
     label: Quality Check
     condition: if_code_detected
-    parameters: {}
+    instructions: >
+      Read the code against the request and the cases of the plan. Correct what is wrong, and give the whole corrected
+      code with a short note on what it does.

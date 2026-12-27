@@ -115,6 +115,14 @@ def _load_config() -> QuickSandboxConfig:
 # QuickSandboxSession
 # ---------------------------------------------------------------------------
 
+# How long a session handed to a turn that has not begun is left alone.
+_FRESH_SECONDS = 60.0
+
+
+class QuickSandboxFull(RuntimeError):
+    """Every place is held by a conversation whose sandbox holds files or runs a turn."""
+
+
 class QuickSandboxSession:
     """A lightweight sandbox session for a single chat request.
 
@@ -153,6 +161,7 @@ class QuickSandboxSession:
         # inference between tool calls must never destroy the workspace
         # mid-turn. begin_turn / end_turn bracket the whole generation.
         self._active_turns = 0
+        self._handed_at: float | None = None
         self._lock = threading.Lock()
 
     @property
@@ -195,9 +204,25 @@ class QuickSandboxSession:
         """
         if self._active_turns > 0:
             return False
-        return (
-            time.time() - self._last_activity > self._auto_destroy_seconds
-        )
+        box = self._box()
+        # What the panel does in the workspace is activity too: a file put in,
+        # a review, an apply.
+        if getattr(box, "host_operations", 0):
+            return False
+        last = max(self._last_activity, getattr(box, "last_activity", 0.0))
+        return time.time() - last > self._auto_destroy_seconds
+
+    def _box(self) -> Any:
+        """The manager's session behind this one, live; None when there is none, or no longer."""
+        if self._sandbox_session is None or self._mgr is None:
+            return None
+        box = self._mgr.get_session(self._effective_id)
+        return box if box is not None and box.active else None
+
+    def hand_out(self) -> None:
+        """A turn is given this session: it is neither expired nor spare until that turn begins."""
+        with self._lock:
+            self._handed_at = self._last_activity = time.time()
 
     @property
     def created_at(self) -> float:
@@ -243,6 +268,7 @@ class QuickSandboxSession:
         """
         with self._lock:
             self._active_turns += 1
+            self._handed_at = None
             self._last_activity = time.time()
 
     def end_turn(self) -> None:
@@ -255,6 +281,34 @@ class QuickSandboxSession:
             if self._active_turns > 0:
                 self._active_turns -= 1
             self._last_activity = time.time()
+
+    @property
+    def last_activity(self) -> float:
+        return self._last_activity
+
+    def spare(self) -> bool:
+        """Whether nothing is lost when another conversation takes this place.
+
+        A turn in flight, a turn on its way, and a file in the workspace each
+        say no; so does a workspace that cannot be read. A bound workspace
+        outlives this session, so its files do not count.
+        """
+        handed = self._handed_at
+        if self._active_turns > 0 or (
+            handed is not None and time.time() - handed < _FRESH_SECONDS
+        ):
+            return False
+        box = self._box()
+        if box is None or self._adopted:
+            return True
+        if getattr(box, "host_operations", 0):
+            return False
+        if getattr(box, "vault_id", None) is not None:
+            return True  # put away, its files stay
+        try:
+            return not self._mgr.extract_files(self._effective_id)
+        except Exception:
+            return False
 
     @property
     def files_created(self) -> list[str]:
@@ -282,7 +336,11 @@ class QuickSandboxSession:
 
     def _ensure_sandbox(self) -> None:
         """Lazily create the sandbox on first use."""
-        if self._sandbox_session is not None and self._sandbox_session.active:
+        held = self._sandbox_session
+        if held is not None and held.active and (
+            # One that lost its mount is opened again below, by create_kept.
+            getattr(held, "vault_id", None) is None or self._adopted or self._mgr.is_in_place(held)
+        ):
             self._last_activity = time.time()
             return
         if self._mgr is None:
@@ -303,7 +361,12 @@ class QuickSandboxSession:
                 "Bound workspace %s unavailable; creating a fresh sandbox "
                 "for %s", self._existing_sandbox_id, self._session_id,
             )
-        self._sandbox_session = self._mgr.create_sandbox(self._session_id)
+        # One that lasts where it can: this conversation's saved one, opened
+        # again with its files, else a new one, encrypted on the disk.
+        make = getattr(self._mgr, "create_kept", None) or self._mgr.create_sandbox
+        self._sandbox_session = make(self._session_id)
+        if getattr(self._sandbox_session, "vault_id", None) is not None:
+            self._files_created = self._list_adopted_files()
         logger.info(
             "Quick sandbox session created: %s", self._session_id
         )
@@ -407,6 +470,28 @@ class QuickSandboxSession:
         except Exception:
             return []
 
+    def put_away(self) -> bool:
+        """Give the place back: a workspace that lasts is closed and keeps its files, any other is destroyed."""
+        # Decided on the session held, not on what the manager has now: one
+        # being closed elsewhere is there no more, and is not to be destroyed.
+        if self._adopted or getattr(self._sandbox_session, "vault_id", None) is None:
+            return self.destroy()
+        try:
+            closed = self._mgr.close_workspace(self._session_id)
+        except (OSError, RuntimeError, ValueError) as exc:
+            # Left open: the manager's own idle sweep closes it.
+            logger.warning("Quick sandbox %s could not be put away: %s", self._session_id, exc)
+            closed = False
+        self._sandbox_session = None
+        return closed
+
+    def wake(self) -> None:
+        """Open this conversation's saved workspace now, so that its files are known before the first tool."""
+        if self._existing_sandbox_id is None and self._sandbox_session is None:
+            saved_for = getattr(self._mgr, "saved_for", None)
+            if saved_for is not None and saved_for(self._session_id) is not None:
+                self._ensure_sandbox()
+
     def destroy(self) -> bool:
         """Destroy the sandbox session and clean up."""
         if self._mgr is None or self._sandbox_session is None:
@@ -421,7 +506,10 @@ class QuickSandboxSession:
             )
             return True
         try:
-            result = self._mgr.destroy_sandbox(self._session_id)
+            # This very one: a workspace that lasts may have been opened since under its id.
+            end = getattr(self._mgr, "end_plain", None)
+            result = (end(self._sandbox_session) if end is not None and self._sandbox_session.vault_id is None
+                      else self._mgr.destroy_sandbox(self._session_id))
             self._sandbox_session = None
             logger.info(
                 "Quick sandbox session destroyed: %s", self._session_id
@@ -496,8 +584,9 @@ class QuickSandboxManager:
             A QuickSandboxSession ready for tool calls.
 
         Raises:
-            RuntimeError: If max concurrent sessions exceeded or
-                sandbox unavailable.
+            QuickSandboxFull: If every place is held by a conversation
+                that would lose something.
+            RuntimeError: If the sandbox is unavailable.
         """
         if not self.available:
             raise RuntimeError(
@@ -505,6 +594,9 @@ class QuickSandboxManager:
             )
 
         rid = request_id or f"qs-{uuid.uuid4().hex[:12]}"
+
+        if bound_sandbox_id is None and request_id:
+            bound_sandbox_id = self._attached_and_saved(request_id)
 
         with self._lock:
             # Return existing active session (unless a binding points it
@@ -515,30 +607,34 @@ class QuickSandboxManager:
                     bound_sandbox_id is not None
                     and existing.bound_sandbox_id != bound_sandbox_id
                 ):
-                    existing.destroy()
+                    existing.put_away()
                     del self._sessions[rid]
                     logger.info(
                         "Quick sandbox rebinding %s to workspace %s",
                         rid, bound_sandbox_id,
                     )
                 else:
+                    existing.hand_out()
                     return existing
 
-            # Clean up expired session if it exists
-            existing = self._sessions.get(rid)
-            if existing is not None and existing.expired:
-                existing.destroy()
-                del self._sessions[rid]
+            # The expired ones go here, this conversation's included: nothing
+            # else ends them, and each would keep its workspace on the disk.
+            for sid in [k for k, s in self._sessions.items() if s.expired]:
+                self._sessions.pop(sid).put_away()
 
-            # Check concurrent limit
-            active_count = sum(
-                1 for s in self._sessions.values() if not s.expired
-            )
-            if active_count >= self._config.max_concurrent_quick_sessions:
-                raise RuntimeError(
-                    f"Maximum concurrent quick sandbox sessions reached "
-                    f"({self._config.max_concurrent_quick_sessions})"
-                )
+            # Full: the place of the longest idle conversation that has
+            # nothing to lose. A workspace the reader attached takes none.
+            limit = self._config.max_concurrent_quick_sessions
+            held = {sid: s for sid, s in self._sessions.items() if s.bound_sandbox_id is None}
+            if bound_sandbox_id is None and len(held) >= limit:
+                idle = sorted(held.items(), key=lambda kv: kv[1].last_activity)
+                spare = next((sid for sid, s in idle if s.spare()), None)
+                if spare is None:
+                    raise QuickSandboxFull(
+                        f"{limit} other chats already hold files in a sandbox, "
+                        f"and {limit} is the most at once"
+                    )
+                self._sessions.pop(spare).put_away()
 
             # Create new session
             session = QuickSandboxSession(
@@ -548,8 +644,25 @@ class QuickSandboxManager:
                 conversation_id=request_id,
                 existing_sandbox_id=bound_sandbox_id,
             )
+            try:
+                session.wake()
+            except Exception as exc:
+                # Said again by the first tool that needs it.
+                logger.warning("The saved workspace of %s could not be opened: %s", rid, exc)
+            session.hand_out()
             self._sessions[rid] = session
             return session
+
+    def _attached_and_saved(self, conversation_id: str) -> str | None:
+        """The workspace that was attached to this conversation and put away since, opened again."""
+        saved_bound_to = getattr(self._mgr, "saved_bound_to", None)
+        vault_id = saved_bound_to(conversation_id) if saved_bound_to is not None else None
+        if not isinstance(vault_id, str):
+            return None
+        try:
+            return self._mgr.reopen_workspace(vault_id).session_id
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise QuickSandboxFull(f"its workspace could not be opened again: {exc}") from exc
 
     def get_session(self, session_id: str) -> QuickSandboxSession | None:
         """Get an existing session by ID."""
@@ -557,12 +670,12 @@ class QuickSandboxManager:
             return self._sessions.get(session_id)
 
     def destroy_session(self, session_id: str) -> bool:
-        """Destroy a specific quick sandbox session."""
+        """End a specific quick sandbox session. Files that last stay: the Sandbox page deletes them."""
         with self._lock:
             session = self._sessions.pop(session_id, None)
         if session is None:
             return False
-        return session.destroy()
+        return session.put_away()
 
     def cleanup_expired(self) -> int:
         """Destroy all expired sessions. Returns count destroyed."""
@@ -574,7 +687,9 @@ class QuickSandboxManager:
 
         count = 0
         for sid in to_destroy:
-            if self.destroy_session(sid):
+            with self._lock:
+                session = self._sessions.pop(sid, None)
+            if session is not None and session.put_away():
                 count += 1
         return count
 

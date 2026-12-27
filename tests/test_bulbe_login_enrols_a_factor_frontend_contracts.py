@@ -118,7 +118,7 @@ def test_en6_the_page_answers_the_enrolment():
     assert "import EnrolSecondFactor from '$lib/components/auth/EnrolSecondFactor.svelte';" in page
     assert re.search(r"if \('enrolment' in outcome\) \{\s*enrolment = outcome\.enrolment;", page)
     assert page.index("if ('enrolment' in outcome)") < page.index("if ('challenge' in outcome)")
-    assert re.search(r"\{#if enrolment\}\s*<EnrolSecondFactor \{enrolment\} on:done=\{\(\) => goto\('/chat'\)\} "
+    assert re.search(r"\{#if enrolment\}\s*<EnrolSecondFactor \{enrolment\} on:done=\{\(\) => goto\('/'\)\} "
                      r"on:restart=\{restartEnrolment\} />\s*\{:else if challenge\}", page)
     assert re.search(r"function restartEnrolment\(event: CustomEvent<\{ reason: string \}>\) \{\s*enrolment = null;"
                      r"\s*errorMsg = event\.detail\.reason;", page), "back to the password, with why"
@@ -127,5 +127,5 @@ def test_en6_the_page_answers_the_enrolment():
     assert "import EnrolSecondFactor from '$lib/components/auth/EnrolSecondFactor.svelte';" in registration
     assert re.search(r"const outcome = await doRegister\(username\.trim\(\), password, email\.trim\(\)\);\s*"
                      r"if \('enrolment' in outcome\) \{\s*enrolment = outcome\.enrolment;", registration)
-    assert ("<EnrolSecondFactor {enrolment} on:done={() => goto('/chat')} on:restart={() => goto('/login')} />"
+    assert ("<EnrolSecondFactor {enrolment} on:done={() => goto('/')} on:restart={() => goto('/login')} />"
             in registration)

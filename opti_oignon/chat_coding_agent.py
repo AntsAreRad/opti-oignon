@@ -1022,13 +1022,14 @@ class ChatCodingSession:
             # through the builder is legacy.
             sent = getattr(self, "_turn_context_label", None)
             context, lineage = _join_labels([sent if sent is not None else (["legacy"], []), (["tool"], [])])
-            _conversation_manager.add_message(
+            asked = _conversation_manager.add_message(
                 self._conversation_id, "user", user_message, origin=origin, segments=segments
             )
-            _conversation_manager.add_message(
+            said = _conversation_manager.add_message(
                 self._conversation_id, "assistant", assistant_response,
                 model=model, origin="assistant+tool", context=context, lineage=lineage,
             )
+            self._turn_stored = [getattr(message, "id", None) for message in (asked, said)]
             try:
                 from opti_oignon.executor import offer_saved_turn
             except ImportError:
@@ -1611,17 +1612,23 @@ class ChatCodingSession:
             self._turn_rich = None
             self._turn_user_turn = user_turn
             self._turn_context_label = None
+            self._turn_stored = None
             # The onion's switch, read once for the turn: its save is offered by it.
             self._turn_journal = _journal_switch(self._conversation_id)
-            return (yield from self._execute_task_locked(
+            result = yield from self._execute_task_locked(
                 message, model, directives, images, web_search, think,
-            ))
+            )
+            if isinstance(result, dict) and self._turn_stored:
+                # The rows its save wrote, for a turn that asks an exchange again.
+                return {**result, "stored_rows": self._turn_stored}
+            return result
         finally:
             self._turn_should_stop = None
             self._turn_llm_call = None
             self._turn_rich = None
             self._turn_user_turn = None
             self._turn_context_label = None
+            self._turn_stored = None
             self._turn_journal = None
             self._turn_images = None
             self._turn_web_search = False

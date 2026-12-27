@@ -219,7 +219,7 @@
 		align-items: center;
 		gap: var(--oo-space-3);
 		width: 100%;
-		min-height: 36px;
+		min-height: var(--oo-control-md);
 		padding: var(--oo-space-2) var(--oo-space-4);
 		border: 0;
 		border-radius: var(--oo-radius-sm);

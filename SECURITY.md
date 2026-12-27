@@ -469,8 +469,9 @@ guard checks every process start of the package against the same rule on
 every commit, over the spellings it lists.
 
 The hard-sandbox contract holds across the workspace cycle, clause
-by clause: the sandbox stays a fully isolated, disposable environment (a
-workspace is destroyed on demand, on TTL, or on conversation close); host
+by clause: the sandbox stays a fully isolated environment (a workspace is
+destroyed on demand; idle, one that lasts is put away and any other is
+destroyed; the deletion of a conversation deletes the workspace it made); host
 filesystem and network access stay zero by default; files enter only by
 explicit copy-in (drag-and-drop upload or an allowlisted, symlink-safe host
 clone -- $HOME plus configured roots, never /); results leave only after
@@ -487,6 +488,19 @@ only shipped egress is a provision phase -- a server-built, hash-pinned
 pip install into a workspace venv; task code never sees the network, and
 the network is off again by construction after the run. Toggles, refusals,
 and every provision run are audited (per-session log and hash-chain rows).
+
+A workspace that lasts is a gocryptfs folder on the disk, its names and its
+contents encrypted with AES-256-GCM, open while it is worked in and unmounted
+to put it away; a watcher unmounts it should the application die. Its random
+password, its description and its copy-in baseline are sealed, each under its
+own key derived from the application's. It needs that key: without one a
+workspace stays a plain folder that goes when it is idle, and the Sandbox page
+says so. Approvals and the network are never kept. Not covered: while it is
+open, the user's other programs can read it; the number and the sizes of its
+files show; an older copy of a whole workspace put back is not noticed; the
+password may be written to a swap device that is not encrypted; and a key file
+without a passphrase opens it to whoever holds the disk, which the page says
+too.
 
 Plugin subprocess isolation runs each plugin in a separate process with
 HMAC-signed JSON-RPC IPC over a socket pair the worker inherits, resource

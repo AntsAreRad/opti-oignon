@@ -135,6 +135,15 @@ def get_onboarding_state() -> dict:
     )
 
 
+@router.post("/onboarding/skip")
+def skip_onboarding() -> dict:
+    """Remember that the first-run dialog was set aside."""
+    _check_available()
+
+    system_presets_manager.skip_onboarding()
+    return {"skipped": True, "user_initialized": True}
+
+
 @router.post("/onboarding/reset")
 def reset_onboarding() -> dict:
     """Reset onboarding state to show the overlay again."""

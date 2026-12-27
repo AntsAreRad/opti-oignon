@@ -5,7 +5,9 @@
   Appearance is the one new section: it did not exist among the 12 legacy
   tabs. It owns the visual preferences in the `preferences` store -- the
   palette choice ("Match system", day, night, high contrast), 3 density
-  modes, the text size, and the motion preference -- and applies each
+  modes, the text size, the motion preference, the style (Sheet or Linen),
+  the accent
+  and what of the garden shows -- and applies each
   immediately with a toast (spec 5.9 immediate-apply). Each group offers a
   reset-to-default (spec 5.9).
 
@@ -20,6 +22,10 @@
 	import SettingsGroup from '$lib/components/settings/SettingsGroup.svelte';
 	import Modal from '$lib/ds/Modal.svelte';
 	import Button from '$lib/ds/Button.svelte';
+	import OptionCards from '$lib/ds/OptionCards.svelte';
+	import Sprite from '$lib/components/sheet/Sprite.svelte';
+	import type { SpriteName } from '$lib/garden/sprites';
+	import { isPhone } from '$lib/stores/ui';
 	import ShortcutSettings from '$lib/components/settings/ShortcutSettings.svelte';
 
 	/** The groups to render, by id; every group when not given. The settings
@@ -43,8 +49,25 @@
 		MOTION_PREFS,
 		MOTION_LABELS,
 		setMotionPref,
+		style,
+		accent,
+		ACCENTS,
+		ACCENT_LABELS,
+		setAccent,
+		shownPalette,
+		STYLES,
+		STYLE_LABELS,
+		setStyle,
+		drawings,
+		DRAWINGS,
+		DRAWINGS_LABELS,
+		setDrawings,
+		componionShown,
+		setComponionShown,
 		type Choice,
 		type Density,
+		type Drawings,
+		type Style,
 		type TypeScale,
 		type MotionPref
 	} from '$lib/stores/preferences';
@@ -56,24 +79,64 @@
 		toastSuccess(`Theme set to ${CHOICE_LABELS[p]}`);
 	}
 
-	function chooseDensity(d: Density) {
-		if ($density === d) return;
+	function chooseDensity(value: string) {
+		const d = DENSITIES.find((one) => one === value);
+		if (!d || $density === d) return;
 		setDensity(d);
 		toastSuccess(`Density set to ${DENSITY_LABELS[d]}`);
 	}
 
-	function chooseTypeScale(t: TypeScale) {
-		if ($typeScale === t) return;
+	function chooseTypeScale(value: string) {
+		const t = TYPE_SCALES.find((one) => one === value);
+		if (!t || $typeScale === t) return;
 		setTypeScale(t);
 		toastSuccess(`Text size set to ${TYPE_SCALE_LABELS[t]}`);
 	}
 
-	function chooseMotion(m: MotionPref) {
-		if ($motionPref === m) return;
+	function chooseMotion(value: string) {
+		const m = MOTION_PREFS.find((one) => one === value);
+		if (!m || $motionPref === m) return;
 		setMotionPref(m);
 		toastSuccess(`Motion set to ${MOTION_LABELS[m]}`);
 	}
 
+	function chooseStyle(value: string) {
+		const s = STYLES.find((one) => one === value);
+		if (!s || $style === s) return;
+		setStyle(s);
+		toastSuccess(`Style set to ${STYLE_LABELS[s]}`);
+	}
+
+	function chooseAccent(value: string) {
+		const a = ACCENTS.find((one) => one === value);
+		if (!a || $accent === a) return;
+		setAccent(a);
+		toastSuccess(`Accent set to ${ACCENT_LABELS[a]}`);
+	}
+
+	function chooseDrawings(value: string) {
+		const d = DRAWINGS.find((one) => one === value);
+		if (!d || $drawings === d) return;
+		setDrawings(d);
+		toastSuccess(`Garden drawings set to ${DRAWINGS_LABELS[d]}`);
+	}
+
+	function resetStyle() {
+		setStyle('sheet');
+		toastSuccess('Style reset to default');
+	}
+	function resetAccent() {
+		setAccent('own');
+		toastSuccess('Accent reset to default');
+	}
+	function resetGarden() {
+		setDrawings('all');
+		toastSuccess('Garden drawings reset to default');
+	}
+	function resetComponion() {
+		setComponionShown(true);
+		toastSuccess('Componion reset to default');
+	}
 	function resetTheme() {
 		setPalette('system');
 		toastSuccess('Theme reset to default');
@@ -97,6 +160,17 @@
 		spacious: 'Looser spacing, larger touch targets'
 	};
 
+	const STYLE_HINT: Record<Style, string> = {
+		sheet: 'Paper, numbered squares and a specimen for each chat',
+		classic: 'Plainer: cards on a quiet ground, no drawings'
+	};
+
+	const DRAWINGS_HINT: Record<Drawings, string> = {
+		all: 'On Home, beside each chat and on its page',
+		home: 'On Home, and nowhere else',
+		none: 'Numbered squares only'
+	};
+
 	const PALETTE_HINT: Record<Choice, string> = {
 		system: 'Night, or day when your system is light; high contrast when it asks for more contrast',
 		day: 'Light',
@@ -110,42 +184,146 @@
 		full: 'Keep animations even if the system asks for less'
 	};
 
+	/** On the sheet each choice is a square, and Reset shows only where a choice was made. */
+	$: sheet = $style === 'sheet' && !$isPhone;
+	/** What stands for each choice there: a flower open by day, an animal out at night. */
+	const LIGHT: Partial<Record<Choice, SpriteName>> = { day: 's_daisy', night: 'hedgehog', system: 's_ring' };
+	const lightOf = (value: string) => LIGHT[value as Choice];
+	const PLACES: Partial<Record<Drawings, SpriteName>> = { all: 's_cornflower', home: 'sprout' };
+	const placeOf = (value: string) => PLACES[value as Drawings];
+	const LIGHTS: Choice[] = ['day', 'night', 'system', 'high-contrast'];
+
 	let showShortcuts = false;
 </script>
 
 <div class="oo-appearance">
+	{#if shows('appearance-style')}
+		<SettingsGroup
+			id="appearance-style"
+			title="Style"
+			description="The look of the whole interface. Each style has its own day and night colours; the pages stay arranged the same."
+			onReset={sheet && $style === 'sheet' ? undefined : resetStyle}
+		>
+			<OptionCards
+				label="Style"
+				options={STYLES.map((value) => ({ value, label: STYLE_LABELS[value], hint: STYLE_HINT[value] }))}
+				value={$style}
+				on:choose={(event) => chooseStyle(event.detail)}
+				let:value
+			>
+				{#if sheet}<img class="oo-option-view" src={`/styles/${value}.png`} width="126" height="79" alt="" />{/if}
+			</OptionCards>
+		</SettingsGroup>
+	{/if}
+
 	{#if shows('appearance-theme')}
 		<SettingsGroup
 			id="appearance-theme"
 			title="Theme"
 			description="The palette applies instantly across the whole interface. Match system follows your system's light or dark setting, and its contrast setting."
-			onReset={resetTheme}
+			onReset={sheet && $palette === 'system' ? undefined : resetTheme}
 		>
-			<div class="oo-swatch-grid" role="radiogroup" aria-label="Theme palette">
-				{#each CHOICES as p (p)}
-					<button
-						type="button"
-						class="oo-swatch"
-						class:oo-swatch-active={$palette === p}
-						role="radio"
-						aria-checked={$palette === p}
-						on:click={() => choosePalette(p)}
-					>
-						<span class="oo-swatch-preview" aria-hidden="true">
-							{#if p === 'system'}
-								<span class="oo-swatch-half" data-oo-theme="day"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
-								<span class="oo-swatch-half" data-oo-theme="night"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
-							{:else}
-								<span class="oo-swatch-half" data-oo-theme={p}><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
-							{/if}
-						</span>
-						<span class="oo-swatch-meta">
-							<span class="oo-swatch-name">{CHOICE_LABELS[p]}</span>
-							<span class="oo-swatch-mode">{PALETTE_HINT[p]}</span>
-						</span>
-					</button>
-				{/each}
-			</div>
+			{#if sheet}
+				<OptionCards
+					label="Theme palette"
+					options={LIGHTS.map((value) => ({ value, label: value === 'system' ? 'System' : CHOICE_LABELS[value] }))}
+					value={$palette}
+					on:choose={(event) => choosePalette(LIGHTS.find((one) => one === event.detail) ?? 'system')}
+					let:value
+				>
+					{@const drawing = lightOf(value)}
+					{#if drawing}<Sprite name={drawing} scale={drawing === 'hedgehog' ? 1 : 2} />{:else}<span class="oo-option-contrast"></span>{/if}
+				</OptionCards>
+			{:else}
+				<div class="oo-swatch-grid" role="radiogroup" aria-label="Theme palette">
+					{#each CHOICES as p (p)}
+						<button
+							type="button"
+							class="oo-swatch"
+							class:oo-swatch-active={$palette === p}
+							role="radio"
+							aria-checked={$palette === p}
+							on:click={() => choosePalette(p)}
+						>
+							<span class="oo-swatch-preview" aria-hidden="true">
+								{#if p === 'system'}
+									<span class="oo-swatch-half" data-oo-theme="day"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
+									<span class="oo-swatch-half" data-oo-theme="night"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
+								{:else}
+									<span class="oo-swatch-half" data-oo-theme={p}><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
+								{/if}
+							</span>
+							<span class="oo-swatch-meta">
+								<span class="oo-swatch-name">{CHOICE_LABELS[p]}</span>
+								<span class="oo-swatch-mode">{PALETTE_HINT[p]}</span>
+							</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</SettingsGroup>
+	{/if}
+
+	{#if shows('appearance-accent')}
+		<SettingsGroup
+			id="appearance-accent"
+			title="Accent"
+			description="The colour of buttons, links and what is selected, by day and by night. High contrast keeps its own."
+			onReset={sheet && $accent === 'own' ? undefined : resetAccent}
+		>
+			<OptionCards
+				label="Accent"
+				options={ACCENTS.map((value) => ({ value, label: ACCENT_LABELS[value] }))}
+				value={$accent}
+				on:choose={(event) => chooseAccent(event.detail)}
+				let:value
+			>
+				<span
+					class="oo-accent-swatch"
+					data-oo-accent={value}
+					data-oo-theme={$shownPalette === 'day' ? 'day' : 'night'}
+					aria-hidden="true"><span class="oo-accent-fill"></span><span class="oo-accent-tint"></span></span
+				>
+			</OptionCards>
+		</SettingsGroup>
+	{/if}
+
+	{#if shows('appearance-garden')}
+		<SettingsGroup
+			id="appearance-garden"
+			title="Garden drawings"
+			description="Where the plants and animals of the garden show, in the Sheet style."
+			onReset={sheet && $drawings === 'all' ? undefined : resetGarden}
+		>
+			<OptionCards
+				label="Garden drawings"
+				options={DRAWINGS.map((value) => ({ value, label: DRAWINGS_LABELS[value], hint: DRAWINGS_HINT[value] }))}
+				value={$drawings}
+				on:choose={(event) => chooseDrawings(event.detail)}
+				let:value
+			>
+				{@const drawing = placeOf(value)}
+				{#if sheet && drawing}<Sprite name={drawing} />{/if}
+			</OptionCards>
+		</SettingsGroup>
+	{/if}
+
+	{#if shows('appearance-componion')}
+		<SettingsGroup
+			id="appearance-componion"
+			title="Componion"
+			description="The little onion on Home and on the message field."
+			onReset={sheet && $componionShown ? undefined : resetComponion}
+		>
+			<OptionCards
+				label="Componion"
+				options={[{ value: 'on', label: 'Shown' }, { value: 'off', label: 'Hidden' }]}
+				value={$componionShown ? 'on' : 'off'}
+				on:choose={(event) => setComponionShown(event.detail === 'on')}
+				let:value
+			>
+				{#if sheet && value === 'on'}<Sprite name="small" />{/if}
+			</OptionCards>
 		</SettingsGroup>
 	{/if}
 
@@ -154,23 +332,14 @@
 			id="appearance-density"
 			title="Density"
 			description="Controls spacing and control sizes throughout the app."
-			onReset={resetDensity}
+			onReset={sheet && $density === 'comfortable' ? undefined : resetDensity}
 		>
-			<div class="oo-opt-row oo-opt-row-3" role="radiogroup" aria-label="Interface density">
-				{#each DENSITIES as d (d)}
-					<button
-						type="button"
-						class="oo-opt"
-						class:oo-opt-active={$density === d}
-						role="radio"
-						aria-checked={$density === d}
-						on:click={() => chooseDensity(d)}
-					>
-						<span class="oo-opt-name">{DENSITY_LABELS[d]}</span>
-						<span class="oo-opt-hint">{DENSITY_HINT[d]}</span>
-					</button>
-				{/each}
-			</div>
+			<OptionCards
+				label="Interface density"
+				options={DENSITIES.map((value) => ({ value, label: DENSITY_LABELS[value], hint: DENSITY_HINT[value] }))}
+				value={$density}
+				on:choose={(event) => chooseDensity(event.detail)}
+			/>
 		</SettingsGroup>
 	{/if}
 
@@ -179,22 +348,14 @@
 			id="appearance-typography"
 			title="Text size"
 			description="Scales every text size across the app. Composes with density."
-			onReset={resetTypeScale}
+			onReset={sheet && $typeScale === 'default' ? undefined : resetTypeScale}
 		>
-			<div class="oo-opt-row oo-opt-row-4" role="radiogroup" aria-label="Text size">
-				{#each TYPE_SCALES as t (t)}
-					<button
-						type="button"
-						class="oo-opt oo-opt-center"
-						class:oo-opt-active={$typeScale === t}
-						role="radio"
-						aria-checked={$typeScale === t}
-						on:click={() => chooseTypeScale(t)}
-					>
-						<span class="oo-opt-name">{TYPE_SCALE_LABELS[t]}</span>
-					</button>
-				{/each}
-			</div>
+			<OptionCards
+				label="Text size"
+				options={TYPE_SCALES.map((value) => ({ value, label: TYPE_SCALE_LABELS[value] }))}
+				value={$typeScale}
+				on:choose={(event) => chooseTypeScale(event.detail)}
+			/>
 			<p class="oo-type-preview">
 				The quick brown fox jumps over the lazy dog.
 			</p>
@@ -206,23 +367,14 @@
 			id="appearance-motion"
 			title="Motion"
 			description="How much the interface animates."
-			onReset={resetMotion}
+			onReset={sheet && $motionPref === 'system' ? undefined : resetMotion}
 		>
-			<div class="oo-opt-row oo-opt-row-3" role="radiogroup" aria-label="Motion preference">
-				{#each MOTION_PREFS as m (m)}
-					<button
-						type="button"
-						class="oo-opt"
-						class:oo-opt-active={$motionPref === m}
-						role="radio"
-						aria-checked={$motionPref === m}
-						on:click={() => chooseMotion(m)}
-					>
-						<span class="oo-opt-name">{MOTION_LABELS[m]}</span>
-						<span class="oo-opt-hint">{MOTION_HINT[m]}</span>
-					</button>
-				{/each}
-			</div>
+			<OptionCards
+				label="Motion preference"
+				options={MOTION_PREFS.map((value) => ({ value, label: MOTION_LABELS[value], hint: MOTION_HINT[value] }))}
+				value={$motionPref}
+				on:choose={(event) => chooseMotion(event.detail)}
+			/>
 		</SettingsGroup>
 	{/if}
 
@@ -254,6 +406,21 @@
 </Modal>
 
 <style>
+	.oo-accent-swatch {
+		display: flex;
+		overflow: hidden;
+		width: 64px;
+		height: 32px;
+		border-radius: var(--oo-radius-full);
+	}
+	.oo-accent-fill {
+		flex: 3;
+		background-color: var(--oo-acc-mark);
+	}
+	.oo-accent-tint {
+		flex: 2;
+		background-color: var(--oo-bg-tint-1);
+	}
 	.oo-appearance {
 		display: flex;
 		flex-direction: column;
@@ -341,64 +508,15 @@
 	.oo-swatch-mode {
 		font-size: var(--oo-text-2xs);
 		color: var(--oo-fg-muted);
-		text-transform: uppercase;
-		letter-spacing: var(--oo-tracking-wide);
 	}
 
-	.oo-opt-row {
-		display: grid;
-		gap: var(--oo-space-2);
+	.oo-option-contrast {
+		box-sizing: border-box;
+		width: 90px;
+		height: 60px;
+		border: 1px solid var(--oo-fg-primary);
+		border-left-width: 45px;
 	}
-
-	.oo-opt-row-3 {
-		grid-template-columns: repeat(3, 1fr);
-	}
-
-	.oo-opt-row-4 {
-		grid-template-columns: repeat(4, 1fr);
-	}
-
-	.oo-opt {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: var(--oo-space-3);
-		border-radius: var(--oo-radius-md);
-		border: 1.5px solid var(--oo-bd-subtle);
-		background-color: var(--oo-bg-elevated);
-		cursor: pointer;
-		text-align: left;
-		transition:
-			border-color 0.12s ease,
-			background-color 0.12s ease;
-	}
-
-	.oo-opt-center {
-		align-items: center;
-		text-align: center;
-	}
-
-	.oo-opt:hover {
-		border-color: var(--oo-bd-strong);
-	}
-
-	.oo-opt-active {
-		border-color: var(--oo-acc-ink);
-		background-color: var(--oo-accent-bg);
-	}
-
-	.oo-opt-name {
-		font-size: var(--oo-text-sm);
-		font-weight: 500;
-		color: var(--oo-fg-primary);
-	}
-
-	.oo-opt-hint {
-		font-size: var(--oo-text-2xs);
-		color: var(--oo-fg-muted);
-		line-height: var(--oo-leading-snug);
-	}
-
 	.oo-type-preview {
 		margin: var(--oo-space-2) 0 0;
 		padding: var(--oo-space-3);
@@ -413,12 +531,5 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--oo-space-2);
-	}
-
-	@media (max-width: 640px) {
-		.oo-opt-row-3,
-		.oo-opt-row-4 {
-			grid-template-columns: 1fr 1fr;
-		}
 	}
 </style>

@@ -35,12 +35,13 @@ export function streamChat(
 	);
 }
 
-/** Regenerates the last reply through /api/chat/retry, streamed the same way. */
+/** Regenerates the last reply through /api/chat/retry, streamed the same way: with `model`, or the one that wrote it. */
 export function retryChat(
 	conversationId: string,
-	callbacks: ChatStreamCallbacks
+	callbacks: ChatStreamCallbacks,
+	model: string | null = null
 ): ChatConnection {
-	const retryReq: ChatRetryRequest = { conversation_id: conversationId };
+	const retryReq: ChatRetryRequest = { conversation_id: conversationId, ...(model ? { model } : {}) };
 	return openStream(
 		{ payload: retryReq, conversationId, sendError: 'Failed to send retry request' },
 		callbacks,

@@ -19,6 +19,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import { Button, Icon, InlineError, Input, Switch } from '$lib/ds';
+	import { parseApiError } from '$lib/api/errorHandler';
 	import { setNetwork, provisionWorkspace } from '$lib/api/sandbox';
 	import type {
 		SandboxSessionInfo,
@@ -68,7 +69,7 @@
 			});
 			if (!resp.network_enabled) provisionResult = null;
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Network toggle failed';
+			error = parseApiError(e, 'switching the network').message;
 		} finally {
 			toggling = false;
 		}
@@ -85,7 +86,7 @@
 				venv_dir: venvDir.trim() || '.venv'
 			});
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Provision failed';
+			error = parseApiError(e, 'installing the packages').message;
 		} finally {
 			provisioning = false;
 		}
@@ -101,32 +102,27 @@
 		<div class="strip-readonly">
 			<span class="strip-item">
 				<Icon name="timer" size={14} />
-				timeout {effectiveTimeout !== null ? `${effectiveTimeout} s` : 'default'}
-				{#if session.timeout_override !== null}(per-workspace){/if}
+				A command runs for {effectiveTimeout !== null ? `${effectiveTimeout} s` : 'the usual time'} at most
 			</span>
 			<span class="strip-item">
 				<Icon name="cpu" size={14} />
-				caps: mem {formatBytes(status?.limit_memory_bytes)},
-				room: {status?.nproc_room ?? 'n/a'} tasks,
-				cpu {status?.limit_cpu_seconds ?? 'n/a'} s,
-				disk {formatBytes(status?.disk_soft_limit_bytes)}
+				Memory {formatBytes(status?.limit_memory_bytes)}, disk {formatBytes(session?.kept ? status?.vault_limit_bytes : status?.disk_soft_limit_bytes)}, processor {status?.limit_cpu_seconds ?? 'n/a'} s,
+				room: {status?.nproc_room ?? 'n/a'} tasks
 			</span>
 		</div>
 
 		<div class="strip-network">
 			<Switch
 				checked={networkOn}
-				label="Workspace network (Daily-only)"
-				description="Off by default. Scoped egress only -- the provision run installs a hash-pinned set; task code never touches the network."
+				label="Network"
+				description="Only to install Python packages from a pinned list. The code of the chat never reaches the network."
 				disabled={disabled || toggling || !networkAllowed}
 				on:change={handleToggle}
 			/>
 			{#if !networkAllowed}
 				<p class="strip-bulbe-note" role="note">
 					<Icon name="shield" size={14} />
-					Sandbox network is disabled in Bulbe mode: it is refused at the
-					binding-layer gate (an unset or unknown mode is treated as
-					Bulbe, fail-secure). Switch to Daily mode to enable it.
+					The network stays off in Bulbe mode. Switch to Daily mode to turn it on.
 				</p>
 			{/if}
 			{#if networkOn}

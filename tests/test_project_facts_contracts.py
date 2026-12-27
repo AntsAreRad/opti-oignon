@@ -257,6 +257,7 @@ def _messages(stored):
     loaded, restore = isolate(
         targets={"opti_oignon.api.schemas": source("api", "schemas.py"),
                  "opti_oignon.project_facts": source("project_facts.py"),
+                 "opti_oignon.web_sources": source("web_sources.py"),
                  "opti_oignon.api.routes_conversations": source("api", "routes_conversations.py")},
         seeded={"opti_oignon.api.deps": deps}, packages=("opti_oignon.api",))
     try:
@@ -296,7 +297,8 @@ def test_pq3_the_done_frame_and_the_read_back_give_them():
     read = _messages([{"model": "m", "project_context": facts}, {"model": "m"}, None,
                       {"project_context": {**facts, "source": "elsewhere"}}])
     assert [m["project_context"] for m in read] == [facts, None, None, None], read
-    assert all(set(m) == {"id", "role", "content", "timestamp", "model", "token_estimate", "project_context"}
+    assert all(set(m) == {"id", "role", "content", "timestamp", "model", "token_estimate", "project_context",
+                               "web_sources", "plugin_text"}
                for m in read), "nothing else of a message's metadata leaves"
 
 

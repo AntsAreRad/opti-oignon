@@ -181,3 +181,13 @@ export function typedCommand(text: string, ranges: readonly Range[], command: st
 	const to = from + command.length;
 	return !ranges.some(([a, b]) => a < to && b > from);
 }
+
+/** The command a message starts with as it was typed: in any case, before a blank or a new line. */
+export function commandOf<T extends { command: string }>(
+	text: string,
+	ranges: readonly Range[],
+	commands: readonly T[]
+): T | null {
+	const read = text.replace(/[\t\n\r]/g, ' ').toLowerCase();
+	return commands.find((one) => typedCommand(read, ranges, one.command)) ?? null;
+}

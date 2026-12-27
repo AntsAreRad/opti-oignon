@@ -11,7 +11,7 @@ orchestrator's multi-agent pipelines.
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ class ExecStepSchema(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
     condition: str | None = None
     pass_previous_output: bool = True
+    instructions: str = ""
 
 
 class ExecPipelineInfo(BaseModel):
@@ -80,6 +81,28 @@ class ExecDuplicateRequest(BaseModel):
     new_id: str
 
 
+class RunStepInfo(BaseModel):
+    """How one step of a run ended."""
+    index: int
+    label: str = ""
+    step_type: str = ""
+    state: str
+    model: str | None = None
+    reason: str | None = None
+    duration_ms: int | None = None
+
+
+class RunInfo(BaseModel):
+    """One run a conversation keeps: which pipeline, when, where, and how its steps ended."""
+    conversation_id: str
+    message_id: int
+    title: str = ""
+    at: str = ""
+    id: str = ""
+    name: str = ""
+    steps: list[RunStepInfo] = Field(default_factory=list)
+
+
 class StepTypeInfo(BaseModel):
     """Information about a step type."""
     type: str
@@ -109,6 +132,7 @@ def _pipeline_to_info(p):
             parameters=s.parameters,
             condition=s.condition,
             pass_previous_output=s.pass_previous_output,
+            instructions=s.instructions,
         )
         for s in p.steps
     ]
@@ -154,6 +178,19 @@ def list_step_types() -> list:
     return [StepTypeInfo(**st) for st in store.get_step_types()]
 
 
+@router.get("/runs", response_model=list[RunInfo])
+def list_runs(limit: int = Query(50, ge=1, le=200)) -> list:
+    """The last runs the conversations keep, newest first; a step's own text is read in its conversation."""
+    _check_available()
+    try:
+        from opti_oignon.conversation import conversation_manager
+        from opti_oignon.pipeline_record import recent
+        return recent(conversation_manager, limit)
+    except Exception as exc:
+        logger.error("the runs cannot be read: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The runs cannot be read now") from exc
+
+
 @router.get("/{pipeline_id}", response_model=ExecPipelineInfo)
 def get_exec_pipeline(pipeline_id: str) -> dict:
     """Retrieve an execution pipeline by ID."""
@@ -185,6 +222,7 @@ def create_exec_pipeline(request: ExecPipelineCreate) -> dict:
             parameters=s.parameters,
             condition=s.condition,
             pass_previous_output=s.pass_previous_output,
+            instructions=s.instructions,
         )
         for s in request.steps
     ]
@@ -232,6 +270,7 @@ def update_exec_pipeline(pipeline_id: str, request: ExecPipelineUpdate) -> dict:
                 parameters=s.parameters,
                 condition=s.condition,
                 pass_previous_output=s.pass_previous_output,
+                instructions=s.instructions,
             )
             for s in request.steps
         ]

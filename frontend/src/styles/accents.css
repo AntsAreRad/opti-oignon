@@ -1,0 +1,100 @@
+/*
+ * accents.css -- the accents the reader can choose, over the day and the
+ * night palettes of both styles: the five roles that carry the accent, and
+ * no other. Without a choice (data-oo-accent="own") each palette keeps the
+ * accent it declares; high contrast keeps its own in every case.
+ *
+ * Each rule covers an element that names both, the root or a swatch, and
+ * under a root that chose the accent any subtree that names a palette and no
+ * accent; it weighs more than the palettes' own rules.
+ */
+
+[data-oo-accent="sage"][data-oo-accent][data-oo-theme="day"][data-oo-theme],
+:root[data-oo-accent="sage"] [data-oo-theme="day"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #DDE7D8;
+	--oo-role-primary: #3F5B3E;
+	--oo-role-on-primary: #FFFFFF;
+	--oo-role-primary-ink: #3A5539;
+	--oo-role-syn-keyword: #3A5539;
+}
+
+[data-oo-accent="sage"][data-oo-accent][data-oo-theme="night"][data-oo-theme],
+:root[data-oo-accent="sage"] [data-oo-theme="night"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #343D36;
+	--oo-role-primary: #A9C6AC;
+	--oo-role-on-primary: #2A2927;
+	--oo-role-primary-ink: #AFD0B3;
+	--oo-role-syn-keyword: #AFD0B3;
+}
+
+[data-oo-accent="moss"][data-oo-accent][data-oo-theme="day"][data-oo-theme],
+:root[data-oo-accent="moss"] [data-oo-theme="day"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #E5E6CD;
+	--oo-role-primary: #52571F;
+	--oo-role-on-primary: #FFFFFF;
+	--oo-role-primary-ink: #4D521F;
+	--oo-role-syn-keyword: #4D521F;
+}
+
+[data-oo-accent="moss"][data-oo-accent][data-oo-theme="night"][data-oo-theme],
+:root[data-oo-accent="moss"] [data-oo-theme="night"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #3D3C28;
+	--oo-role-primary: #C9C98D;
+	--oo-role-on-primary: #2A2927;
+	--oo-role-primary-ink: #D0CF94;
+	--oo-role-syn-keyword: #D0CF94;
+}
+
+[data-oo-accent="cornflower"][data-oo-accent][data-oo-theme="day"][data-oo-theme],
+:root[data-oo-accent="cornflower"] [data-oo-theme="day"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #DCE3EF;
+	--oo-role-primary: #365484;
+	--oo-role-on-primary: #FFFFFF;
+	--oo-role-primary-ink: #33507E;
+	--oo-role-syn-keyword: #33507E;
+}
+
+[data-oo-accent="cornflower"][data-oo-accent][data-oo-theme="night"][data-oo-theme],
+:root[data-oo-accent="cornflower"] [data-oo-theme="night"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #333B47;
+	--oo-role-primary: #AFC4E3;
+	--oo-role-on-primary: #2A2927;
+	--oo-role-primary-ink: #B2C9EA;
+	--oo-role-syn-keyword: #B2C9EA;
+}
+
+[data-oo-accent="heather"][data-oo-accent][data-oo-theme="day"][data-oo-theme],
+:root[data-oo-accent="heather"] [data-oo-theme="day"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #E6E0ED;
+	--oo-role-primary: #5D4B7A;
+	--oo-role-on-primary: #FFFFFF;
+	--oo-role-primary-ink: #584674;
+	--oo-role-syn-keyword: #584674;
+}
+
+[data-oo-accent="heather"][data-oo-accent][data-oo-theme="night"][data-oo-theme],
+:root[data-oo-accent="heather"] [data-oo-theme="night"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #3E3747;
+	--oo-role-primary: #CBB9DE;
+	--oo-role-on-primary: #2A2927;
+	--oo-role-primary-ink: #D2BFE4;
+	--oo-role-syn-keyword: #D2BFE4;
+}
+
+[data-oo-accent="bark"][data-oo-accent][data-oo-theme="day"][data-oo-theme],
+:root[data-oo-accent="bark"] [data-oo-theme="day"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #EBDFD2;
+	--oo-role-primary: #6A4F3B;
+	--oo-role-on-primary: #FFFFFF;
+	--oo-role-primary-ink: #5E4533;
+	--oo-role-syn-keyword: #5E4533;
+}
+
+[data-oo-accent="bark"][data-oo-accent][data-oo-theme="night"][data-oo-theme],
+:root[data-oo-accent="bark"] [data-oo-theme="night"]:not([data-oo-accent]) {
+	--oo-role-tint-1: #3F372F;
+	--oo-role-primary: #D6BC9F;
+	--oo-role-on-primary: #2A2927;
+	--oo-role-primary-ink: #DFC2A2;
+	--oo-role-syn-keyword: #DFC2A2;
+}

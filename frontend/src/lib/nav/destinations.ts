@@ -36,7 +36,7 @@ export interface Visibility {
 const WORKSHOP_PREFIX = '/workshop/';
 
 export const DESTINATIONS: readonly Destination[] = [
-	{ id: 'home', label: 'Home', href: '/', space: 'use', icon: 'home', ready: false },
+	{ id: 'home', label: 'Home', href: '/', space: 'use', icon: 'home', ready: true },
 	{ id: 'chats', label: 'Chats', href: '/chat', space: 'use', icon: 'chat', ready: true },
 	{ id: 'notes', label: 'Notes', href: '/notes', space: 'use', icon: 'note', ready: true },
 	{ id: 'projects', label: 'Projects', href: '/projects', space: 'use', icon: 'folder', ready: true },

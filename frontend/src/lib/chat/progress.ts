@@ -110,6 +110,8 @@ export interface LoaderState {
 	model: string | null;
 	thinking: boolean;
 	writing: boolean;
+	/** A step or a tool turn is writing words that are not the reply yet; the next thing it does ends it. */
+	drafting: boolean;
 	stopRequested: boolean;
 	stopSaid: boolean;
 	end: End | null;
@@ -161,6 +163,7 @@ export function start(now: number): LoaderState {
 		model: null,
 		thinking: false,
 		writing: false,
+		drafting: false,
 		stopRequested: false,
 		stopSaid: false,
 		end: null,
@@ -186,6 +189,7 @@ function copy(state: LoaderState): LoaderState {
 function setLine(state: LoaderState, line: Line, now: number): void {
 	state.line = line;
 	state.lineSince = now;
+	state.drafting = false;
 }
 
 function text(value: unknown): string | null {
@@ -408,9 +412,15 @@ export function observe(state: LoaderState, frame: Frame, now: number, mapStatus
 				if (!runOpen(next)) next.said.push({ key: 'writing' });
 			}
 			break;
+		case 'draft':
+			next.drafting = true;
+			break;
 		case 'tool_call': {
 			const tool = text(meta.tool_name);
-			if (tool !== null) {
+			if (tool !== null && meta.success === false) {
+				// A refused call comes back as one that failed: the refusal, already said, stays.
+				if (next.line?.key !== 'tool_refused' || next.line.values?.tool !== tool) setLine(next, { key: 'tool_failed', values: { tool } }, now);
+			} else if (tool !== null) {
 				const seconds = typeof meta.execution_time === 'number' ? meta.execution_time : 0;
 				setLine(next, { key: 'tool_used', values: { tool, s: seconds < 10 ? Math.round(seconds * 10) / 10 : Math.round(seconds) } }, now);
 			}
@@ -421,17 +431,22 @@ export function observe(state: LoaderState, frame: Frame, now: number, mapStatus
 			if (tool !== null) {
 				next.held = next.line;
 				setLine(next, { key: 'tool_pending', values: { tool } }, now);
+				next.said.push({ key: 'tool_pending', values: { tool } });
 			}
 			break;
 		}
 		case 'tool_call_resolved':
 			if (next.line && next.line.key === 'tool_pending') {
-				next.line = next.held;
-				next.lineSince = now;
+				if (meta.approved === false) setLine(next, { key: 'tool_refused', values: next.line.values }, now);
+				else {
+					next.line = next.held;
+					next.lineSince = now;
+				}
 			}
 			next.held = null;
 			break;
 		case 'pipeline_step':
+			next.drafting = false;
 			applyStep(next, meta, true, now);
 			break;
 		case 'done': {
@@ -527,7 +542,7 @@ export function silent(state: LoaderState, now: number): boolean {
 /** Whether the loader's one moving thing moves. */
 export function moving(state: LoaderState, now: number): boolean {
 	if (state.end !== null || state.stopRequested || silent(state, now)) return false;
-	return runOpen(state) || !state.writing;
+	return runOpen(state) || !(state.writing || state.drafting);
 }
 
 /** The status line's words, as a line of the table, or null when it is retired. */
@@ -535,7 +550,7 @@ export function lineOf(state: LoaderState, now: number): Line | null {
 	if (state.end !== null) return null;
 	if (silent(state, now)) return { key: 'silence', values: { s: SILENCE_MS / 1000 } };
 	if (state.stopRequested) return { key: 'stopped' };
-	if (state.writing) return null;
+	if (state.writing || state.drafting) return null;
 	if (state.line) return state.line;
 	return now - state.startedAt >= SENDING_AFTER_MS ? { key: 'sending' } : null;
 }

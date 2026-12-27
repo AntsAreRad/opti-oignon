@@ -35,6 +35,8 @@ import time
 import uuid
 import weakref
 from collections.abc import Callable, Generator, Sequence
+from contextlib import nullcontext
+from contextvars import copy_context
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -164,6 +166,10 @@ except Exception:
 # The chat model this machine names for its librarian, handed to the inference
 # registry: the memory's other background passes (extraction, audit, summary)
 # ask it first without importing the onion (block 284b).
+try:
+    from .inference_backend import turn_call as _turn_call
+except Exception:  # a backend that knows no turn: each call goes as it is asked
+    _turn_call = None
 try:
     from .inference_backend import set_machine_chat_model as _set_machine_chat_model
     from .memory.librarian import machine_chat_model as _machine_chat_model
@@ -550,6 +556,16 @@ try:
 except ImportError:
     _project_facts = None
 
+# What an answer keeps of its turn's web search: the pages, by number.
+try:
+    from . import web_sources as _web_sources
+except ImportError:
+    _web_sources = None
+
+# What a call leaves in its run's results for the answer to keep, each under
+# the name the answer's metadata gives it.
+_ANSWER_KEEPS = ("project_context", "web_sources")
+
 # Where a project's passages came from (``ProjectContext.source``), as the
 # passages' status line says it; the chat loader's table maps these words.
 _PROJECT_SOURCES = {
@@ -598,11 +614,28 @@ def _project_zone_facts(report: Any) -> dict | None:
     return _project_facts.facts(source, passages, getattr(zone, "said", "") or None)
 
 
+def note_stored(results: dict, *messages: Any) -> None:
+    """Tell a turn's run the rows its save wrote (``stored_rows``): a turn that asks an exchange again replaces it by
+    these, and by no other turn's."""
+    rows = [getattr(message, "id", None) for message in messages]
+    if rows and all(type(row) is int for row in rows):
+        results["stored_rows"] = rows
+
+
 def _answer_facts(results: dict) -> dict | None:
-    """The facts of its project's context a saved answer keeps beside its
-    text, or None: a turn without a project is saved as before."""
-    facts = results.get("project_context") if isinstance(results, dict) else None
-    return facts or None
+    """What a saved answer keeps beside its text -- the facts of its project's
+    context, the pages of its web search --, or None: a turn that had neither
+    is saved as before."""
+    if not isinstance(results, dict):
+        return None
+    return {key: results[key] for key in _ANSWER_KEEPS if results.get(key)} or None
+
+
+def _pages_laid(sources: list, messages: Any) -> list:
+    """The pages the journal's window laid: a page its share of the window had
+    no room for reached no prompt, and the answer does not name it."""
+    lines = {line for _role, content, _label in messages for line in str(content).split("\n")}
+    return [page for page in sources if f"Source: {page['url']}" in lines]
 
 
 def _project_of(conversation_id: str | None) -> str | None:
@@ -779,7 +812,6 @@ def _answer_scope(model: str | None):
     """The turn's answer model scoped around a call that composes the turn's context (278): the project's deep
     search reads it on this thread. None opened with no model or no governor scope. The call inside yields nothing:
     the turn cannot move to another thread before the scope ends. Never raises."""
-    from contextlib import nullcontext
 
     if not model or _governor_answer_scope is None:
         return nullcontext()
@@ -905,7 +937,8 @@ class ToolLoop:
     """What a caller hands ``Executor.execute`` for a turn of the tools pipeline the onion's journal lays: the tool
     executor that runs the rounds, the turn's capability manifest, its per-call approval gate, its provenance, the
     hook each call that ran is signalled to, and the calls the conversation's earlier turns made (``prior``, oldest
-    first), which the window's tail lays as data (``_earlier_calls``), never as calls of this turn."""
+    first), which the window's tail lays as data (``_earlier_calls``), never as calls of this turn; ``draft``, when
+    there is one, is handed the words of an answer as they are written (``inference_backend.turn_call``)."""
 
     executor: Any
     manifest: Any = None
@@ -913,6 +946,7 @@ class ToolLoop:
     provenance: Any = None
     on_tool_call: Callable | None = None
     prior: tuple = ()
+    draft: Callable | None = None
 
 
 def _tool_label(result: Any) -> tuple[list, list]:
@@ -1379,11 +1413,15 @@ def _gated_search_query(question: str, claim: Any, run: Any) -> tuple[str, str |
     The query meets the provenance gate as a ``web_search`` tool call would,
     judged by the parts of the turn the user typed and asking, when the
     policy says so, through the turn's own way to ask (``run.demand``). A
+    search refused there once is refused for the whole turn, every step of a
+    pipeline included, whatever words the next one would send. A
     window that loads this module without the gate searches as before.
     """
     words = _search_words(question, claim)
     if not words.strip():
         return words, "the turn holds no words of the user's, and its files are never searched"
+    if "web_search" in (getattr(getattr(run, "demand", None), "refused", None) or ()):
+        return words, "a web search was not allowed earlier in this turn"
     try:
         from . import provenance
     except Exception as exc:  # noqa: BLE001 - a window without the gate searches as before, and says so once
@@ -2532,6 +2570,7 @@ class Executor:
         budget_tokens: int | None = None,
         fit: Callable[[str], str] | None = None,
         facts: dict | None = None,
+        always: bool = False,
     ) -> str:
         """The project context text for this turn, or an empty string.
 
@@ -2558,6 +2597,7 @@ class Executor:
                 project's context (``project_facts``: the source of the
                 passages kept, their number, the form of what the turn said;
                 never a name); left empty on a turn with no project.
+            always: The passages are asked for without the trigger, as the optimizer asks for them.
 
         Returns:
             the retrieved context text, or an empty string when there is
@@ -2593,8 +2633,8 @@ class Executor:
         # Run trigger detection. L3 (LLM classification) is intentionally
         # enabled on this path; the latency trade-off is tracked as PTR-02
         # for the live shakedown.
-        use_rag = False
-        if _trigger_detector is not None:
+        use_rag = always
+        if _trigger_detector is not None and not always:
             try:
                 relevance = _trigger_detector.detect(question, project_id, skip_l3=False)
                 use_rag = relevance.relevant
@@ -2665,15 +2705,17 @@ class Executor:
 
     def _project_part(
         self, question: str, conversation_id: str | None, on_status: Callable[[str], None], results: dict,
-        answer_model: str | None = None,
+        answer_model: str | None = None, always: bool = False,
     ) -> tuple[str, tuple] | None:
         """The project's part of the turn's tail, or None; what the answer
         keeps of the project's context written in ``results`` (a text that
         nothing could wrap kept as withheld, with no passage). The context
-        is composed under the turn's ``answer_model`` (``_answer_scope``)."""
+        is composed under the turn's ``answer_model`` (``_answer_scope``);
+        ``always`` asks for the passages without the trigger."""
         facts: dict = {}
         with _answer_scope(answer_model):
-            text = self._compose_project_context(question, conversation_id, on_status=on_status, facts=facts)
+            text = self._compose_project_context(question, conversation_id, on_status=on_status, facts=facts,
+                                                 **({"always": True} if always else {}))
         part = _wrapped_project_part(text, on_status)
         if facts:
             if text and part is None and _project_facts is not None:
@@ -2739,8 +2781,11 @@ class Executor:
                 backend = get_backend_registry().resolve_backend(model)
                 name = getattr(backend, "name", "")
                 if name == "llama_server":
+                    # The server started here says the room of the file asked, loaded or not; another one, its slots'.
+                    room = getattr(backend, "context_for", None)
+                    given = room(model) if callable(room) else None
                     reader = getattr(backend, "slots", None)
-                    listing = reader() if callable(reader) else []
+                    listing = [{"n_ctx": given}] if type(given) is int else reader() if callable(reader) else []
                     contexts = [entry.get("n_ctx") for entry in listing if isinstance(entry, dict)]
                     contexts = [value for value in contexts if type(value) is int and value > 0]
                     if contexts:
@@ -3271,10 +3316,11 @@ class Executor:
         _cached_marks = _begin_cached_request(run)
         _call_run = run if run is not None else _Run()
         stop, _run_results = _call_run.stop, _call_run.results
-        # The facts of a project's context are this call's own: a run the
-        # steps of a pipeline share keeps none of an earlier step's -- unless
-        # this call's request never leaves, which hands them back.
-        _entry_facts = _run_results.pop("project_context", None)
+        # The facts of a project's context are this call's own, and so are the
+        # pages of its web search: a run the steps of a pipeline share keeps
+        # none of an earlier step's -- unless this call's request never
+        # leaves, which hands them back.
+        _entry_kept = {key: _run_results.pop(key, None) for key in _ANSWER_KEEPS}
         # The question as this call received it: the vision step may rewrite
         # it, and the saved turn is measured against these words.
         _entry_question = question
@@ -3330,12 +3376,13 @@ class Executor:
             if not _left[0] and outcome != "cache_hit":
                 # A call whose request never left -- refused, offline, stopped
                 # before the engine was asked -- sent and saved nothing: it
-                # keeps no fact of its project's context, and hands the run
-                # back those an earlier call of it left (a pipeline's phase
-                # whose answer is saved with them).
-                _run_results.pop("project_context", None)
-                if _entry_facts is not None:
-                    _run_results["project_context"] = _entry_facts
+                # keeps no fact of its project's context and no page, and
+                # hands the run back those an earlier call of it left (a
+                # pipeline's phase whose answer is saved with them).
+                for _key, _entry in _entry_kept.items():
+                    _run_results.pop(_key, None)
+                    if _entry is not None:
+                        _run_results[_key] = _entry
             fields = dict(_ledger_base)
             fields["outcome"] = outcome
             fields["duration_ms"] = (time.time() - _ledger_t0) * 1000.0
@@ -3778,6 +3825,7 @@ class Executor:
                         # Each page by the digest of its address, never the
                         # address itself: the lineage is not encrypted.
                         _web_lineage = []
+                        _web_pages = []
                         for i, r in enumerate(results, 1):
                             title = getattr(r, 'title', r.get('title', '')) if isinstance(r, dict) else getattr(r, 'title', str(r))
                             snippet = getattr(r, 'snippet', r.get('snippet', '')) if isinstance(r, dict) else getattr(r, 'snippet', str(r))
@@ -3786,6 +3834,7 @@ class Executor:
                             _web_lineage.append(
                                 "web:" + hashlib.sha256(str(url or title or snippet).encode("utf-8")).hexdigest()
                             )
+                            _web_pages.append((i, title, url))
                             # Each result as the journal takes it: whole, under its own page.
                             _onion_web_items.append(
                                 (f"[{i}] {title}\n{snippet}\nSource: {url}", (["web"], [_web_lineage[-1]]))
@@ -3808,6 +3857,9 @@ class Executor:
                             _volatile_parts.append(search_context)
                             _volatile_labels.append((["web"], _web_lineage))
                             _web_injected = True
+                            _pages = _web_sources.sources(_web_pages) if _web_sources is not None else None
+                            if _pages:
+                                _run_results["web_sources"] = _pages
                             status(f"[OK] {len(results)} search results injected")
                     else:
                         status("[!] Web search returned no results")
@@ -4039,6 +4091,8 @@ class Executor:
                     _run_results["project_context"] = _project_facts.facts(
                         "left_out", 0, _run_results["project_context"].get("said"),
                     )
+            if dict(getattr(_onion_win, "cut", None) or ()).get("web") and _run_results.get("web_sources"):
+                _run_results["web_sources"] = _pages_laid(_run_results["web_sources"], _onion_win.messages)
         elif use_conversation:
             # Use context optimizer when active (replaces manual pipeline)
             if _optimizer_active:
@@ -4393,31 +4447,34 @@ class Executor:
 
                 # Save multi-turn even on cache hit
                 if use_conversation and persist and cached.response:
+                    _rows = getattr(run, "rows", None) or conversation_manager
                     try:
-                        conversation_manager.add_message(
+                        _asked = _rows.add_message(
                             conversation_id, "user", user_content,
                             origin=_turn_origin, segments=_turn_segments,
                         )
                         # The cache answers the request whose key it was
                         # filed under: the same context, the same label.
                         # An answer of a project turn keeps the facts of its
-                        # project's context; any other is saved as before.
+                        # project's context, one of a web search its pages;
+                        # any other is saved as before.
                         _kept = _answer_facts(_run_results)
                         if _kept is not None:
-                            conversation_manager.add_message(
+                            _said = _rows.add_message(
                                 conversation_id, "assistant", cached.response,
                                 model=routing.model,
                                 origin="assistant+web" if _web_injected else "assistant",
                                 context=_answer_context, lineage=_turn_label[1],
-                                metadata={"project_context": _kept},
+                                metadata=_kept,
                             )
                         else:
-                            conversation_manager.add_message(
+                            _said = _rows.add_message(
                                 conversation_id, "assistant", cached.response,
                                 model=routing.model,
                                 origin="assistant+web" if _web_injected else "assistant",
                                 context=_answer_context, lineage=_turn_label[1],
                             )
+                        note_stored(_run_results, _asked, _said)
                     except Exception as e:
                         logger.error(f"Conversation save error (cache hit): {e}")
 
@@ -4546,6 +4603,10 @@ class Executor:
         # its ticket; they stop at the turn's stop, and at its caller's close.
         _tool_rounds = None
         _abandoned = threading.Event()
+
+        def _left_off() -> bool:
+            return stop.is_set() or _abandoned.is_set()
+
         if _tooled:
             _tool_rounds = _ToolRounds(
                 window=_onion_win, base=messages, label=_turn_label,
@@ -4661,12 +4722,14 @@ class Executor:
                         _rounds = tool_loop.executor.stream_with_tools(
                             message=refined_question, model=routing.model, approval_fn=tool_loop.approval_fn,
                             on_tool_call=tool_loop.on_tool_call, manifest=tool_loop.manifest,
-                            should_stop=lambda: stop.is_set() or _abandoned.is_set(),
-                            provenance=tool_loop.provenance, rounds=_tool_rounds,
+                            should_stop=_left_off, provenance=tool_loop.provenance, rounds=_tool_rounds,
                         )
                         while True:
                             try:
-                                piece = next(_rounds)
+                                with (_turn_call(think=bool(think), stopped=_left_off,
+                                                 draft=getattr(tool_loop, "draft", None))
+                                      if _turn_call is not None else nullcontext()):
+                                    piece = next(_rounds)
                             except StopIteration as ended:
                                 thread_result["tools"] = ended.value
                                 break
@@ -4678,33 +4741,35 @@ class Executor:
                         if stop.is_set():
                             chunk_queue.put(("cancel", None))
                         return
-                    stream_iter = backend.stream(
-                        model=routing.model,
-                        messages=messages,
-                        options=options,
-                        keep_alive=ka,
-                        think=bool(think),
-                        images=_vision_images,
-                    )
+                    # The engine hears the turn's stop, while it loads a file too.
+                    with _turn_call(think=bool(think), stopped=stop.is_set) if _turn_call is not None else nullcontext():
+                        stream_iter = backend.stream(
+                            model=routing.model,
+                            messages=messages,
+                            options=options,
+                            keep_alive=ka,
+                            think=bool(think),
+                            images=_vision_images,
+                        )
 
-                    for chunk in stream_iter:
-                        if stop.is_set():
-                            chunk_queue.put(("cancel", None))
-                            break
+                        for chunk in stream_iter:
+                            if stop.is_set():
+                                chunk_queue.put(("cancel", None))
+                                break
 
-                        # StreamChunk has .thinking and .content directly
-                        if think and chunk.thinking:
-                            chunk_queue.put(("thinking", chunk.thinking))
-                        if chunk.content:
-                            chunk_queue.put(("chunk", chunk.content))
-                        # The engine's own counts, on its last chunk.
-                        if _journal and getattr(chunk, "done", False) and isinstance(
-                                getattr(chunk, "extra", None), dict):
-                            _onion_engine.update(chunk.extra)
+                            # StreamChunk has .thinking and .content directly
+                            if think and chunk.thinking:
+                                chunk_queue.put(("thinking", chunk.thinking))
+                            if chunk.content:
+                                chunk_queue.put(("chunk", chunk.content))
+                            # The engine's own counts, on its last chunk.
+                            if _journal and getattr(chunk, "done", False) and isinstance(
+                                    getattr(chunk, "extra", None), dict):
+                                _onion_engine.update(chunk.extra)
 
-                        if time.time() - start_time > routing.timeout:
-                            chunk_queue.put(("timeout", None))
-                            break
+                            if time.time() - start_time > routing.timeout:
+                                chunk_queue.put(("timeout", None))
+                                break
                 else:
                     # No backend: refuse by name. The direct client stream
                     # that stood here could only run when the client library
@@ -4725,8 +4790,9 @@ class Executor:
                 thread_result["done"] = True
                 chunk_queue.put(("done", None))
 
-        # Start streaming thread
-        stream_thread_obj = threading.Thread(target=stream_thread, daemon=True)
+        # Start streaming thread. It runs the tool rounds on the journal path:
+        # what the turn's own thread set for them, its sandbox, goes with it.
+        stream_thread_obj = threading.Thread(target=copy_context().run, args=(stream_thread,), daemon=True)
         stream_thread_obj.start()
 
         # Process chunks with keepalive. The queue is polled at the stop's
@@ -4906,30 +4972,35 @@ class Executor:
         # Step 5: Multi-turn save (NEW: v1.3.0)
         # Save messages to conversation after full reception
         if use_conversation and persist and full_response and not _thread_error and _answered:
+            # A run made of several calls keeps their rows itself (``run.rows``)
+            # and saves one exchange once it is over; any other call saves here.
+            _rows = getattr(run, "rows", None) or conversation_manager
             try:
-                conversation_manager.add_message(
+                _asked = _rows.add_message(
                     conversation_id, "user", user_content,
                     origin=_turn_origin, segments=_turn_segments,
                 )
                 # An answer of a project turn keeps the facts of its
-                # project's context; any other is saved as before.
+                # project's context, one of a web search its pages; any other
+                # is saved as before.
                 _kept = _answer_facts(_run_results)
                 if _kept is not None:
-                    conversation_manager.add_message(
+                    _said = _rows.add_message(
                         conversation_id, "assistant", full_response,
                         model=routing.model,
                         origin="+".join(["assistant", *_answer_flags]),
                         context=_answer_context, lineage=_answer_lineage,
-                        metadata={"project_context": _kept},
+                        metadata=_kept,
                     )
                 else:
-                    conversation_manager.add_message(
+                    _said = _rows.add_message(
                         conversation_id, "assistant", full_response,
                         model=routing.model,
                         origin="+".join(["assistant", *_answer_flags]),
                         context=_answer_context, lineage=_answer_lineage,
                     )
-                conversation_manager.update_conversation_metadata(
+                note_stored(_run_results, _asked, _said)
+                _rows.update_conversation_metadata(
                     conversation_id,
                     model=routing.model,
                     task_type=routing.task_type,
@@ -4949,7 +5020,11 @@ class Executor:
             # saved conversation and curates off the interactive path, only
             # when the onion is switched on. It reads who wrote each turn,
             # which the model's context never does.
-            _offer_to_memory(conversation_manager, conversation_id)
+            if _rows is conversation_manager:
+                _offer_to_memory(conversation_manager, conversation_id)
+            else:
+                # The run offers the conversation itself, once it has saved its exchange.
+                _rows.once_saved(lambda: _offer_to_memory(conversation_manager, conversation_id))
 
         # Step 6: Cache storage (exact + multi-turn)
         # Store the response in cache for successful requests (single AND multi-turn)

@@ -1,0 +1,26 @@
+# Reads the data, plans the analyses, writes the R code, then explains it.
+id: data-analysis
+name: Data Analysis in R
+description: >
+  Reads the data and the question, plans the analyses, writes the R code,
+  then says how to read the results.
+steps:
+  - step_type: direct
+    label: Understanding
+    instructions: >
+      Describe the data and the question: the kind of data, the variables and their types, how the samples were taken,
+      and what could mislead the analysis (missing values, imbalance, dependence between samples).
+  - step_type: think
+    label: Plan
+    instructions: >
+      Choose the exploration, the tests and the figures that answer the question. Give the assumptions of each test and
+      what to do when one does not hold. Write no code yet.
+  - step_type: code_verify
+    label: R code
+    instructions: >
+      Write the complete R code of this plan with the tidyverse: reading, checks, analysis, figures. Comment it in the
+      language of the request.
+  - step_type: direct
+    label: Reading the results
+    instructions: >
+      Give the final code, then explain how to read each result and each figure, and what the analysis cannot say.

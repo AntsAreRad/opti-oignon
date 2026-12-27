@@ -56,6 +56,10 @@ Check your available models:
 ollama list
 ```
 
+Once the app runs, the same is done from its interface: **Workshop > Models
+and inference > Installed models** downloads a model by its name, shows how
+far it is, updates it and deletes it.
+
 
 ## Model recommendations
 
@@ -92,14 +96,30 @@ Opti-Oignon detects your Ollama models automatically via the
 cases.
 
 
-## llama.cpp backend
+## GGUF files, with llama.cpp
 
-Opti-Oignon also supports direct llama.cpp inference as an alternative
-backend. This is configured in `config/inference.yaml` and is useful for
-custom quantizations or models not available through Ollama.
+A `.gguf` file runs without Ollama's library, through llama.cpp's own
+server, `llama-server`. Nothing is to be started by hand.
 
-The backend is selected per-model in the routing configuration. Both
-backends can run simultaneously.
+1. In **Workshop**, **Models and inference**, **Installed models**, paste the
+   link to a `.gguf` file, such as one of Hugging Face's, and press
+   **Download**. Or put a file you have in `~/models/gguf`.
+2. The file is in the list with the other models, marked "GGUF file". Press
+   **Use**, or choose it in a chat.
+3. The first message loads it. One file is in memory at a time: another one
+   takes its place, and it leaves after 30 minutes without a request.
+
+`llama-server` is the one on the PATH, else the one Ollama installs beside
+itself. The folders are in `config/backends.yaml` under `llama_cpp`
+(`model_dirs`), the program, the context (8192 tokens) and the idle time
+under `llama_server`. How a model is laid out between the graphics card and
+the memory can be set by file in `config/placement.yaml`.
+
+A model of several files (`-00001-of-00003.gguf`) must have all of them in
+the folder, and is listed once, by the first; the link downloads one file at a time. Images
+are not read by a GGUF file yet, and the automatic choice of a model does not
+pick one: it is used when it is chosen. In Bulbe mode a file runs only if its
+digest is in the provenance manifest, as any model.
 
 
 ## Troubleshooting

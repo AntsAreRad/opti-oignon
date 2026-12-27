@@ -23,6 +23,7 @@ import stat
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from .deps import (
     FILE_TOOLS_AVAILABLE,
@@ -346,7 +347,26 @@ def get_sandbox_status() -> dict:
         nproc_room=cfg.nproc_room,
         limit_cpu_seconds=cfg.limit_cpu_seconds,
         disk_soft_limit_bytes=cfg.disk_soft_limit_bytes,
+        **_vault_state(),
     )
+
+
+def _vault_state() -> dict:
+    """What the page says of the workspaces that last."""
+    vaults = getattr(sandbox_manager, "vaults", None)
+    if vaults is None:
+        return {"vault_refusal": "No folder is set for them"}
+    try:
+        from opti_oignon import encryption
+        guarded = encryption.keyfile_wrapped()
+    except Exception:
+        guarded = False
+    return {
+        "vault_refusal": vaults.refusal(),
+        "vault_used_bytes": vaults.used_bytes(),
+        "vault_limit_bytes": vaults.limit_bytes,
+        "vault_passphrase": guarded,
+    }
 
 
 @router.post("/confirm-degraded", response_model=SandboxConfirmDegradedResponse)
@@ -378,7 +398,8 @@ def create_sandbox(
         raise HTTPException(status_code=400, detail=_DEGRADED_REQUEST_REFUSED)
 
     try:
-        session = sandbox_manager.create_sandbox(
+        make = getattr(sandbox_manager, "create_kept", None) or sandbox_manager.create_sandbox
+        session = make(
             session_id=request.session_id or None,
             label=request.label,
             owner_user_id=_current_uid(current_user),
@@ -533,7 +554,7 @@ def list_sessions() -> list:
         bound: str | None = None
         if WORKSPACE_BINDING_AVAILABLE and _ws is not None:
             try:
-                bound = _ws.get_conversation_for(sid)
+                bound = _ws.get_workspace_bindings().get_conversation_for(sid)
             except Exception:  # pragma: no cover - enrichment must not break
                 bound = None
         if (
@@ -549,6 +570,98 @@ def list_sessions() -> list:
         row["bound_conversation_id"] = bound
 
     return [SandboxSessionInfo(**s) for s in rows]
+
+
+class SandboxSavedInfo(BaseModel):
+    """A workspace that was put away."""
+    vault_id: str
+    readable: bool = True
+    why: str = ""
+    label: str = ""
+    session_id: str = ""
+    conversation_id: str | None = None
+    size: int = 0
+    last_activity: float = 0.0
+    by_chat: bool = False
+
+
+def _require_vaults():
+    _require_sandbox()
+    vaults = getattr(sandbox_manager, "vaults", None)
+    if vaults is None:
+        raise HTTPException(status_code=503, detail="No workspace is kept here")
+    return vaults
+
+
+def _owned_saved(vault_id: str, current_user: dict) -> dict:
+    """The saved workspace of this user: 404 for one that is not there, or is another user's. One that cannot be
+    read has no owner to compare; a server with several users leaves it to its keeper."""
+    uid = _current_uid(current_user)
+    for one in _require_vaults().saved():
+        if one["vault_id"] == vault_id and (one.get("owner_user_id") == uid or (not one["readable"] and uid == "local")):
+            return one
+    raise HTTPException(status_code=404, detail="No such saved workspace")
+
+
+@router.get("/saved", response_model=list[SandboxSavedInfo])
+def list_saved_workspaces(current_user: dict = Depends(_get_current_user)) -> list:
+    """The workspaces that were put away, the last used first."""
+    vaults = getattr(sandbox_manager, "vaults", None) if SANDBOX_AVAILABLE else None
+    if vaults is None:
+        return []
+    uid = _current_uid(current_user)
+    return [
+        SandboxSavedInfo(**{k: v for k, v in one.items() if k in SandboxSavedInfo.model_fields and v is not None})
+        for one in vaults.saved()
+        if one.get("owner_user_id") == uid or (not one["readable"] and uid == "local")
+    ]
+
+
+@router.post("/saved/{vault_id}/open", response_model=SandboxCreateResponse)
+def open_saved_workspace(vault_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Open a saved workspace again, with its files. What was approved in it, and its network, are asked again."""
+    if _emergency_stop is not None:
+        _emergency_stop.guard_http()
+    _owned_saved(vault_id, current_user)
+    try:
+        session = sandbox_manager.reopen_workspace(vault_id, _current_uid(current_user))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return SandboxCreateResponse(
+        session_id=session.session_id,
+        workspace_path=session.workspace_path,
+        isolation_backend=session.isolation_backend.value,
+        degraded=sandbox_manager.degraded_mode,
+        label=session.label,
+    )
+
+
+@router.delete("/saved/{vault_id}", response_model=SandboxDestroyResponse)
+def delete_saved_workspace(vault_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Delete a saved workspace for good: its key first, then its files."""
+    _owned_saved(vault_id, current_user)
+    try:
+        sandbox_manager.delete_saved(vault_id)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return SandboxDestroyResponse(session_id=vault_id, destroyed=True)
+
+
+@router.post("/{session_id}/save", response_model=SandboxDestroyResponse)
+def save_workspace(session_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Put a workspace away: its files are kept, encrypted, and its place is free. ``destroyed`` says that it is no
+    longer open."""
+    _require_vaults()
+    session = _require_owned_session(session_id, current_user)
+    if session.vault_id is None:
+        raise HTTPException(status_code=409, detail="This workspace is a plain folder: it cannot be kept")
+    try:
+        closed = sandbox_manager.close_workspace(session_id)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return SandboxDestroyResponse(session_id=session_id, destroyed=closed)
 
 
 @router.get("/audit", response_model=SandboxAuditResponse)
@@ -1740,6 +1853,11 @@ def destroy_sandbox(
 
     destroyed = sandbox_manager.destroy_sandbox(session_id)
     if not destroyed:
+        if getattr(session, "vault_id", None) and sandbox_manager.get_session(session_id) is session:
+            raise HTTPException(
+                status_code=409,
+                detail="This workspace could not be deleted: a program may still have its files open. Try again",
+            )
         raise HTTPException(
             status_code=404,
             detail=f"Session not found: {session_id}",

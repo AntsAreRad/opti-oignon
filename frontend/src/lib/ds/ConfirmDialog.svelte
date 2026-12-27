@@ -60,6 +60,9 @@
 	closable={!busy}
 >
 	<form on:submit|preventDefault={accept}>
+		<!-- The confirm button is in the dialog's foot, outside the form: without a submit of its own, a form of two
+		     fields or more ignores Enter. -->
+		<input type="submit" hidden />
 		{#if message}
 			<p class="oo-confirm-message">{message}</p>
 		{/if}

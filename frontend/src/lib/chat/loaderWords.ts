@@ -58,6 +58,8 @@ export const WORDS: Record<string, string> = {
 	reasoning: 'Reasoning',
 	writing: 'Writing the reply',
 	tool_used: 'Used {tool}, {s} s',
+	tool_failed: '{tool} did not work',
+	tool_refused: '{tool} was refused',
 	tool_pending: 'Tool approval pending: {tool}',
 	reconnecting: 'Connection lost, trying again ({n} of {max})',
 	silence: 'No word from the server for {s} s',

@@ -422,7 +422,9 @@ def test_pr2_an_icon_button_needs_its_name_and_sizes_its_box(half):
         "the box is drawn by the icon button's own class"
     )
     rules = _style_rules(_ICON_BUTTON)
-    for size, pixels in (("md", "36px"), ("lg", "44px")):
+    controls = re.findall(r"--oo-control-md:\s*(\d+px)", read("frontend/src/styles/responsive.css"))
+    assert controls == ["36px", "44px"], f"a control is 36 px under a pointer, 44 px on a phone: {controls}"
+    for size, pixels in (("md", "var(--oo-control-md)"), ("lg", "44px")):
         rule = rules.get(f".oo-icon-btn[data-size='{size}']", {})
         assert (rule.get("width"), rule.get("height")) == (pixels, pixels), (
             f"the {size} box is {pixels} square: {rule}"

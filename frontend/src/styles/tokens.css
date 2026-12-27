@@ -16,6 +16,8 @@
 	--oo-font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 	--oo-font-mono: 'IBM Plex Mono', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas, monospace;
 	--oo-font-serif: 'Source Serif 4', 'Source Serif Pro', Georgia, 'Times New Roman', serif;
+	/* The face of a short aside: a label under a drawing, who wrote a message. */
+	--oo-font-aside: var(--oo-font-serif);
 
 	--oo-text-2xs: 0.75rem;
 	--oo-text-xs: 0.8125rem;

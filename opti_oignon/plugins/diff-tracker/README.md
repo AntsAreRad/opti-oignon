@@ -35,7 +35,8 @@ that is appended after the code block.
 
 ## Permissions
 
-- `conversation_read` -- access to conversation history for code tracking
+- `inference_content` -- reads your questions and the answers
+- `conversation_read` -- declared for the conversation; the answers themselves need `inference_content`
 
 ## Supported Languages
 

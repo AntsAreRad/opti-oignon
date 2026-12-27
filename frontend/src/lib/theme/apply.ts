@@ -3,12 +3,13 @@
  *
  * resolve(stored, env) reads what the browser stored (the palette choice,
  * the retired palette names and the older binary theme it migrates, the
- * density, the text size, the motion choice, the componion switch) and what
+ * density, the text size, the motion choice, the componion switch, the
+ * style, the accent and where the garden's drawings show) and what
  * the system asks for (its colour scheme and its contrast), and returns the
  * state the root must carry. applyTo(root, resolved) writes that state on
  * the root, and only there: the palette attribute, the dark class, one
- * density class, the root font size, the motion classes and the componion
- * attribute. Neither function writes storage; a choice is stored by the
+ * density class, the root font size, the motion classes, and the componion,
+ * style, accent and drawings attributes. Neither function writes storage; a choice is stored by the
  * preferences store, and only when the user makes it.
  *
  * retireLegacyTheme(stored, env), run once at startup, removes the older
@@ -42,6 +43,13 @@ export type Palette = 'day' | 'night' | 'high-contrast';
 export type Density = 'compact' | 'comfortable' | 'spacious';
 export type TextSize = 'small' | 'default' | 'large' | 'x-large';
 export type Motion = 'system' | 'reduced' | 'full';
+/** The look of the interface: a numbered specimen sheet, or the plainer one. */
+export type Style = 'sheet' | 'classic';
+/** Where the garden's drawings show. */
+export type Drawings = 'all' | 'home' | 'none';
+
+/** The accent: the palette's own, or one of the garden's, over day and night. */
+export type Accent = 'own' | 'sage' | 'moss' | 'cornflower' | 'heather' | 'bark';
 
 /** The part of Storage the theme path reads. */
 export interface StorageReader {
@@ -94,6 +102,9 @@ export interface Resolved {
 	motion: Motion;
 	/** Whether the componion is shown; on unless it was turned off. */
 	componion: boolean;
+	style: Style;
+	accent: Accent;
+	drawings: Drawings;
 }
 
 export const PALETTE_KEY = 'oo-palette';
@@ -103,6 +114,9 @@ export const DENSITY_KEY = 'oo-density';
 export const TEXT_SIZE_KEY = 'oo-type-scale';
 export const MOTION_KEY = 'oo-motion';
 export const COMPONION_KEY = 'oo-componion';
+export const STYLE_KEY = 'oo-style';
+export const DRAWINGS_KEY = 'oo-drawings';
+export const ACCENT_KEY = 'oo-accent';
 
 /** The choices, in display order. */
 export const CHOICES: Choice[] = ['system', 'day', 'night', 'high-contrast'];
@@ -113,6 +127,26 @@ export const CHOICE_LABELS: Record<Choice, string> = {
 	night: 'Night',
 	'high-contrast': 'High contrast'
 };
+
+/** The styles, in display order; the first is what a browser that stored none shows. */
+export const STYLES: Style[] = ['sheet', 'classic'];
+
+export const STYLE_LABELS: Record<Style, string> = { sheet: 'Sheet', classic: 'Linen' };
+
+/** The accents (styles/accents.css), in display order; the first is the default. */
+export const ACCENTS: Accent[] = ['own', 'sage', 'moss', 'cornflower', 'heather', 'bark'];
+
+export const ACCENT_LABELS: Record<Accent, string> = {
+	own: 'As the style',
+	sage: 'Sage',
+	moss: 'Moss',
+	cornflower: 'Cornflower',
+	heather: 'Heather',
+	bark: 'Bark'
+};
+
+/** Where the drawings can show, in display order; the first is the default. */
+export const DRAWINGS: Drawings[] = ['all', 'home', 'none'];
 
 /** The palettes a root can show. */
 export const PALETTES: Palette[] = ['day', 'night', 'high-contrast'];
@@ -226,6 +260,9 @@ export function resolve(
 	const density = read(stored, DENSITY_KEY);
 	const size = read(stored, TEXT_SIZE_KEY);
 	const motion = read(stored, MOTION_KEY);
+	const style = read(stored, STYLE_KEY);
+	const drawings = read(stored, DRAWINGS_KEY);
+	const accent = read(stored, ACCENT_KEY);
 	const textSize: TextSize = has(TEXT_SIZES, size) ? size : 'default';
 	return {
 		choice,
@@ -235,14 +272,19 @@ export function resolve(
 		size: textSize,
 		rootSize: ROOT_SIZE[textSize],
 		motion: has(MOTIONS, motion) ? motion : 'system',
-		componion: read(stored, COMPONION_KEY) !== 'off'
+		componion: read(stored, COMPONION_KEY) !== 'off',
+		style: has(STYLES, style) ? style : 'sheet',
+		accent: has(ACCENTS, accent) ? accent : 'own',
+		drawings: has(DRAWINGS, drawings) ? drawings : 'all'
 	};
 }
 
 /** Writes the resolved state on the root, replacing whatever an earlier
  * application set there, and nothing else. */
 export function applyTo(root: RootElement, resolved: Resolved): void {
+	root.setAttribute('data-oo-style', resolved.style);
 	root.setAttribute('data-oo-theme', resolved.theme);
+	root.setAttribute('data-oo-accent', resolved.accent);
 	root.classList.toggle('dark', resolved.dark);
 	for (const density of DENSITIES) root.classList.remove(`oo-density-${density}`);
 	root.classList.add(`oo-density-${resolved.density}`);
@@ -250,6 +292,7 @@ export function applyTo(root: RootElement, resolved: Resolved): void {
 	root.classList.toggle(REDUCE_MOTION_CLASS, resolved.motion === 'reduced');
 	root.classList.toggle(FULL_MOTION_CLASS, resolved.motion === 'full');
 	root.setAttribute('data-oo-componion', resolved.componion ? 'on' : 'off');
+	root.setAttribute('data-oo-drawings', resolved.drawings);
 	themeColour(root);
 }
 

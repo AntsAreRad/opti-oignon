@@ -30,7 +30,8 @@ A badge is appended after each validated block.
 
 ## Permissions
 
-- `conversation_read` -- reads the LLM response
+- `inference_content` -- reads your questions and the answers
+- `conversation_read` -- declared for the conversation; the answers themselves need `inference_content`
 
 ## Badge Formats
 

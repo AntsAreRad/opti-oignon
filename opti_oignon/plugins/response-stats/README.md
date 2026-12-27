@@ -37,7 +37,7 @@ footer or prepended as a header, in compact or detailed format.
 
 ## Permissions
 
-None required. Pure text processing with no external dependencies.
+- `inference_content` -- reads your questions and the answers
 
 ## Example
 

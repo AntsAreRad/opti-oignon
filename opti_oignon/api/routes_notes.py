@@ -48,12 +48,13 @@ checkpoint_before_apply = True
 _DEFAULT_LIST_LIMIT = 200
 
 try:
-    from opti_oignon.notes.notes_store import NotesStore, get_notes_store
+    from opti_oignon.notes.notes_store import NoteChangedError, NotesStore, get_notes_store
 
     FEATURE_AVAILABLE = True
 except Exception:  # pragma: no cover - constrained environments
     FEATURE_AVAILABLE = False
     NotesStore = None  # type: ignore[assignment,misc]
+    NoteChangedError = LookupError  # type: ignore[assignment,misc]
     get_notes_store = None  # type: ignore[assignment]
 
 try:
@@ -253,6 +254,12 @@ def update_note(
     existing = store.get_note(note_id, user_id=user_id)
     if existing is None or existing.deleted:
         raise HTTPException(status_code=404, detail="Note not found")
+    if request.base_updated_at is not None and existing.updated_at != request.base_updated_at:
+        raise HTTPException(status_code=409, detail="The note was changed since it was read")
+    try:
+        record = store.update_note(note_id, user_id=user_id, base_updated_at=request.base_updated_at, **fields)
+    except NoteChangedError as changed:  # by another request, since it was read above
+        raise HTTPException(status_code=409, detail="The note was changed since it was read") from changed
     # N.9: the per-item phone-sync opt-in rides this existing PATCH
     # leg (no new route) and ONLY through the dedicated setter -- the flag
     # is deliberately not an updatable column, so the generic path below and
@@ -262,8 +269,8 @@ def update_note(
         store.set_mobile_allowed(
             note_id, bool(request.mobile_allowed), user_id=user_id
         )
-    record = store.update_note(note_id, user_id=user_id, **fields)
-    if record is None:  # pragma: no cover - race
+        record = store.get_note(note_id, user_id=user_id)
+    if record is None or record.deleted:  # deleted while this was asked: nothing was written
         raise HTTPException(status_code=404, detail="Note not found")
     # N.8: the section-4 compaction trigger. When the client folds the
     # update log into this whole-blob PATCH it carries the highest local seq

@@ -9,6 +9,11 @@ export async function listModels(): Promise<ModelListResponse> {
 	return apiGet<ModelListResponse>('/api/models');
 }
 
+/** The models that can write an answer, or whose engine does not say: every picker of a model that writes. */
+export function writers<T extends { writes_text?: boolean | null }>(models: readonly T[]): T[] {
+	return models.filter((model) => model.writes_text !== false);
+}
+
 export async function getEffectiveModel(params?: {
 	conversation_id?: string;
 	preset?: string;

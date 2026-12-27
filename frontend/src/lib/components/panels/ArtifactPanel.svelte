@@ -4,9 +4,10 @@
   Artifact list, content view, download, deletion.
 -->
 <script lang="ts">
+	import Sprite from '$lib/components/sheet/Sprite.svelte';
+	import { drawings, style } from '$lib/stores/preferences';
 	import { onMount } from 'svelte';
 	import { activeConversationId } from '$lib/stores/conversations';
-	import { closePanel } from '$lib/stores/panels';
 	import { toastError, toastSuccess } from '$lib/stores/notifications';
 	import { listArtifacts, getArtifact, deleteArtifact, downloadArtifact } from '$lib/api/artifacts';
 	import type { ArtifactInfo, ArtifactContent } from '$lib/types';
@@ -26,11 +27,12 @@
 	async function loadArtifacts(convId: string) {
 		loading = true;
 		try {
-			artifacts = await listArtifacts(convId);
+			const found = await listArtifacts(convId);
+			if (convId === $activeConversationId) artifacts = found;
 		} catch {
-			artifacts = [];
+			if (convId === $activeConversationId) artifacts = [];
 		} finally {
-			loading = false;
+			if (convId === $activeConversationId) loading = false;
 		}
 	}
 
@@ -91,8 +93,9 @@
 	}
 </script>
 
-<div class="flex flex-col h-full" style="background-color: var(--oo-panel-bg);">
-	<!-- Header -->
+<div class="oo-panel-page flex flex-col h-full">
+	<!-- The open artifact's title; the list needs none, its tab names it. -->
+	{#if selectedArtifact}
 	<div class="flex items-center justify-between px-3 py-2 shrink-0" style="border-bottom: 1px solid var(--oo-bd-subtle);">
 		<div class="flex items-center gap-2">
 			{#if selectedArtifact}
@@ -114,17 +117,8 @@
 				<span class="text-xs text-surface-500 font-mono">{artifacts.length}</span>
 			{/if}
 		</div>
-		<button
-			on:click={closePanel}
-			class="p-1 rounded text-surface-400 hover:text-surface-200 hover:bg-surface-800"
-			title="Close panel"
-		aria-label="Close artifact panel"
-		>
-			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-				<path d="M6 18L18 6M6 6l12 12" />
-			</svg>
-		</button>
 	</div>
+	{/if}
 
 	<!-- Content -->
 	<div class="flex-1 overflow-y-auto min-h-0">
@@ -173,9 +167,9 @@
 			</div>
 		{:else if artifacts.length === 0}
 			<div class="flex flex-col items-center justify-center py-12 px-4 text-center">
-				<svg class="w-8 h-8 text-surface-600 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+				{#if $style === 'sheet' && $drawings === 'all'}<Sprite name="feather" />{:else}<svg class="w-8 h-8 text-surface-600 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
 					<path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-				</svg>
+				</svg>{/if}
 				<p class="text-sm text-surface-500">No artifacts yet</p>
 				<p class="text-xs text-surface-600 mt-1">Artifacts appear when the LLM generates code or structured content.</p>
 			</div>
@@ -242,3 +236,9 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	.oo-panel-page {
+		background-color: var(--oo-panel-bg);
+	}
+</style>

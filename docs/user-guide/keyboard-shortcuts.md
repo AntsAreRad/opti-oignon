@@ -23,7 +23,7 @@ palette does not send the message under it.
 ## The command palette
 
 `Ctrl+K`, or **Search** in the sidebar (on a phone, in the navigation
-drawer), opens the command palette: one field that reaches every page of
+drawer, under **Use** on Home, or in a chat's details), opens the command palette: one field that reaches every page of
 both spaces, every command, every settings group and your chats. Type a few
 letters: the best match comes first, and `Enter` opens the first entry that
 can run where you are. The arrow keys move through the list (the entry you

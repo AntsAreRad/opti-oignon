@@ -23,8 +23,10 @@ Thread-safe: all public methods use RLock for concurrent access.
 Author: Leon
 """
 
+import functools
 import json
 import logging
+import shutil
 import threading
 import time
 import uuid
@@ -51,6 +53,10 @@ PULL_STATUS_VERIFYING = "verifying"
 PULL_STATUS_COMPLETE = "complete"
 PULL_STATUS_FAILED = "failed"
 PULL_STATUS_CANCELLED = "cancelled"
+_PULL_RUNNING = (PULL_STATUS_PENDING, PULL_STATUS_DOWNLOADING, PULL_STATUS_VERIFYING)
+_ENDED_JOBS_KEPT = 20
+# What a downloaded file leaves free on the disk, at least.
+_ROOM_KEPT = 1024 ** 3
 
 # Conditional imports. The client module serves pull and delete only; the
 # catalogue is asked of the inference registry (see ``_registry_backend``).
@@ -72,6 +78,43 @@ def _registry_backend(model: str | None = None) -> Any:
     except Exception as exc:  # noqa: BLE001 - absence is an answer here
         logger.debug("Inference registry unavailable: %s", exc)
         return None
+
+
+def _is_file_link(name: str) -> bool:
+    """Whether what is asked is the address of a GGUF file, not a name of the engine's library."""
+    return name.lower().startswith("https://")
+
+
+def _file_address(link: str) -> str:
+    """The address the file's bytes are at: Hugging Face shows a file at ``/blob/`` and gives it at ``/resolve/``."""
+    host, slash, rest = link[len("https://"):].partition("/")
+    if host.lower() in ("huggingface.co", "hf.co"):
+        rest = rest.replace("/blob/", "/resolve/", 1)
+    return f"https://{host}{slash}{rest}"
+
+
+def _models_changed() -> None:
+    """The router reads the installed models again: a model pulled now can answer now, one deleted no longer."""
+    try:
+        from .router import router
+
+        router.get_available_models(force_refresh=True)
+    except Exception as exc:  # noqa: BLE001 - the router reads them again by itself within a minute
+        logger.debug("The router's model list was not refreshed: %s", exc)
+
+
+def _tagged(name: str) -> str:
+    """A model's name as the engine reads it: one without a tag is its latest."""
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
+def _refusal_of(resp: Any) -> str:
+    """Why the engine refused, in its own words when it gave some."""
+    try:
+        said = resp.json().get("error")
+    except Exception:  # noqa: BLE001 - a body that is no JSON says nothing
+        said = None
+    return str(said or f"The engine answered HTTP {resp.status_code}")
 
 
 def _details_of(info: Any) -> dict[str, Any]:
@@ -158,6 +201,21 @@ class PullJob:
     completed_at: float = 0.0
     error: str = ""
     _cancelled: bool = field(default=False, repr=False)
+    # Every part of the model met so far, as (done, whole): a model comes in several, one after the other.
+    _parts: dict[str, tuple[int, int]] = field(default_factory=dict, repr=False)
+
+    def advance(self, status: str, digest: str, total: int, completed: int) -> None:
+        """Takes one line of the engine's report: the progress is the whole model's, never one part's alone."""
+        if digest and total > 0:
+            self._parts[digest] = (min(completed, total), total)
+        done = sum(part for part, _ in self._parts.values())
+        whole = sum(size for _, size in self._parts.values())
+        self.progress = PullProgress(
+            status=status, digest=digest, total_bytes=whole, completed_bytes=done,
+            percent=(done / whole * 100.0) if whole else 0.0,
+        )
+        if "verifying" in status.lower():
+            self.status = PULL_STATUS_VERIFYING
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -397,8 +455,27 @@ class ModelLifecycleManager:
     # ----- Pull operations -----
 
     def start_pull(self, model_name: str) -> PullJob:
-        """Start pulling a model in the background. Returns the PullJob."""
+        """Start pulling a model in the background. Returns the PullJob: the one already running for this model when
+        there is one. Of the jobs that ended, the last ones are kept."""
         with self._lock:
+            if _is_file_link(model_name):
+                # One download at a time writes a file of a name; a stopped one until it has let go of it.
+                name = _file_address(model_name).rsplit("/", 1)[-1]
+                for running in self._jobs.values():
+                    if (_is_file_link(running.model_name) and not running.completed_at and running.status != PULL_STATUS_FAILED
+                            and _file_address(running.model_name).rsplit("/", 1)[-1] == name):
+                        if _file_address(running.model_name) == _file_address(model_name) and not running._cancelled:
+                            return running
+                        job = PullJob(model_name=model_name, status=PULL_STATUS_FAILED, started_at=time.time(), completed_at=time.time())
+                        job.error = ("The download just stopped is ending: ask again in a moment." if running._cancelled
+                                     else f"Another {name} is being downloaded.")
+                        self._jobs[job.job_id] = job
+                        return job
+            for running in self._jobs.values():
+                if _tagged(running.model_name) == _tagged(model_name) and running.status in _PULL_RUNNING and not running._cancelled:
+                    return running
+            for old in [i for i, j in self._jobs.items() if j.status not in _PULL_RUNNING][:-_ENDED_JOBS_KEPT]:
+                del self._jobs[old]
             if self._active_pulls >= self._config.max_concurrent_pulls:
                 job = PullJob(model_name=model_name, status=PULL_STATUS_FAILED)
                 job.error = (
@@ -452,7 +529,9 @@ class ModelLifecycleManager:
         try:
             job.status = PULL_STATUS_DOWNLOADING
 
-            if REQUESTS_AVAILABLE and _requests_lib:
+            if _is_file_link(job.model_name):
+                self._pull_file(job)
+            elif REQUESTS_AVAILABLE and _requests_lib:
                 self._pull_via_http(job, base_url)
             elif self._ollama:
                 self._pull_via_library(job)
@@ -466,6 +545,7 @@ class ModelLifecycleManager:
                 logger.info("Pull job %s cancelled", job.job_id)
             elif job.status != PULL_STATUS_FAILED:
                 job.status = PULL_STATUS_COMPLETE
+                _models_changed()
                 logger.info("Pull job %s completed for %s", job.job_id, job.model_name)
 
         except Exception as exc:
@@ -477,14 +557,53 @@ class ModelLifecycleManager:
             with self._lock:
                 self._active_pulls = max(0, self._active_pulls - 1)
 
+    def _pull_file(self, job: PullJob) -> None:
+        """Download a GGUF file into the model directory, through the web gate and the address checks."""
+        from .model_manager import get_model_manager
+
+        manager = get_model_manager()
+        address = _file_address(job.model_name)
+        if not address.lower().endswith(".gguf"):
+            job.status = PULL_STATUS_FAILED
+            job.error = "The link does not lead to a .gguf file."
+            return
+        refused: list[str] = []
+
+        def heard(said: dict) -> None:
+            if job._cancelled:
+                raise InterruptedError("cancelled")
+            total, done = said.get("total") or 0, said.get("downloaded") or 0
+            if total and not job.progress.total_bytes:
+                free = shutil.disk_usage(manager.default_dir).free
+                if total - done + _ROOM_KEPT > free:
+                    refused.append(f"It takes {_format_bytes(total)} and the disk has {_format_bytes(free)} left.")
+                    raise InterruptedError("no room")
+            job.advance("verifying" if total and done >= total else "downloading", "file", total, done)
+
+        result = manager.download_model(address, progress_callback=heard)
+        if result.get("status") == "exists":
+            job.status = PULL_STATUS_FAILED
+            job.error = "A file of this name is already here: delete it first to download it again."
+        elif result.get("status") != "completed" and not job._cancelled:
+            job.status = PULL_STATUS_FAILED
+            job.error = refused[0] if refused else str(result.get("message") or "The download failed.")
+
     def _pull_via_http(self, job: PullJob, base_url: str) -> None:
         """Pull model using HTTP streaming to Ollama /api/pull."""
         url = f"{base_url}/api/pull"
         payload = {"name": job.model_name, "stream": True}
 
-        resp = _requests_lib.post(url, json=payload, stream=True, timeout=600)
-        resp.raise_for_status()
+        # Closed on every way out: the engine stops a pull whose client has gone, so a cancel ends the download.
+        with _requests_lib.post(url, json=payload, stream=True, timeout=600) as resp:
+            if not resp.ok:
+                job.status = PULL_STATUS_FAILED
+                job.error = _refusal_of(resp)
+                return
+            self._read_pull(job, resp)
 
+    def _read_pull(self, job: PullJob, resp: Any) -> None:
+        """The engine's report of a pull, line by line, into the job."""
+        ended = False
         for line in resp.iter_lines():
             if job._cancelled:
                 return
@@ -496,28 +615,16 @@ class ModelLifecycleManager:
             except json.JSONDecodeError:
                 continue
 
-            status_text = chunk.get("status", "")
-            digest = chunk.get("digest", "")
-            total = chunk.get("total", 0)
-            completed = chunk.get("completed", 0)
-
-            progress = PullProgress(
-                status=status_text,
-                digest=digest,
-                total_bytes=total,
-                completed_bytes=completed,
-                percent=(completed / total * 100.0) if total > 0 else 0.0,
-            )
-            job.progress = progress
-
-            if "verifying" in status_text.lower():
-                job.status = PULL_STATUS_VERIFYING
-
-            # Check for error in response.
             if chunk.get("error"):
                 job.status = PULL_STATUS_FAILED
-                job.error = chunk["error"]
+                job.error = str(chunk["error"])
                 return
+            status_text = str(chunk.get("status") or "")
+            job.advance(status_text, str(chunk.get("digest") or ""), chunk.get("total") or 0, chunk.get("completed") or 0)
+            ended = ended or status_text.lower() == "success"
+        if not ended and not job._cancelled:
+            job.status = PULL_STATUS_FAILED
+            job.error = "The download stopped before its end. Asked again, it goes on from there."
 
     def _pull_via_library(self, job: PullJob) -> None:
         """Pull model using ollama Python library (fallback)."""
@@ -527,34 +634,30 @@ class ModelLifecycleManager:
                 return
 
             if isinstance(chunk, dict):
-                status_text = chunk.get("status", "")
-                total = chunk.get("total", 0)
-                completed = chunk.get("completed", 0)
+                read = chunk.get
             else:
-                status_text = getattr(chunk, "status", "")
-                total = getattr(chunk, "total", 0)
-                completed = getattr(chunk, "completed", 0)
-
-            progress = PullProgress(
-                status=status_text,
-                total_bytes=total or 0,
-                completed_bytes=completed or 0,
-                percent=(completed / total * 100.0) if total else 0.0,
-            )
-            job.progress = progress
-
-            if "verifying" in status_text.lower():
-                job.status = PULL_STATUS_VERIFYING
+                read = functools.partial(getattr, chunk)
+            job.advance(str(read("status", "") or ""), str(read("digest", "") or ""), read("total", 0) or 0,
+                        read("completed", 0) or 0)
 
     # ----- Delete operations -----
 
     def delete_model(self, model_name: str) -> dict[str, Any]:
-        """Delete a locally stored Ollama model."""
+        """Delete a locally stored model: a GGUF file of a model directory, else a model of Ollama's."""
         resolved = self.resolve_alias(model_name)
+        from .gguf_server import gguf_backend
+
+        files = gguf_backend()
+        if files is not None and resolved in files.files():
+            result = files.delete(resolved)
+            if result["success"]:
+                _models_changed()
+            return result
         if not self._ollama:
             return {"success": False, "error": "Ollama not available"}
         try:
             self._ollama.delete(resolved)
+            _models_changed()
             logger.info("Deleted model: %s", resolved)
             return {"success": True, "model": resolved}
         except Exception as exc:

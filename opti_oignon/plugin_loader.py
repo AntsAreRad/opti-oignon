@@ -403,6 +403,14 @@ class PluginLoader:
         logger.info("Unloaded plugin '%s'", name)
         return True
 
+    def stop_if_put_off(self, name: str) -> None:
+        """A plugin its new version put off stops now: a hook left alive would be handed what the version asks for."""
+        from opti_oignon.plugin_manifest import PLUGIN_STATE_ENABLED
+
+        record = self._registry.get(name) if self._registry else None
+        if record is not None and record.state != PLUGIN_STATE_ENABLED:
+            self.unload_plugin(name)
+
     def install_plugin(
         self,
         source_dir: Path | str,
@@ -456,6 +464,7 @@ class PluginLoader:
             self._registry.register(
                 manifest, str(plugin_dir), auto_enable=False,
             )
+            self.stop_if_put_off(manifest.name)
 
         if auto_enable:
             # PI-11: route through the full enable flow so the plugin's

@@ -1432,7 +1432,7 @@ def test_sw20_every_module_that_opens_a_database_is_classified():
 _DISTINCT = (
     "add_note", "update_note", "delete_note", "add_attachment", "update_attachment", "delete_attachment",
     "apply_synced_note", "apply_synced_skill", "apply_synced_memory_canonical", "apply_synced_conversation",
-    "add_message", "delete_last_message", "delete_conversation", "create_conversation", "update_conversation_metadata",
+    "add_message", "delete_last_message", "settle_aside", "delete_conversation", "create_conversation", "update_conversation_metadata",
     "add_branch_message", "update_branch", "merge_messages", "delete_branch", "delete_all_branches",
     "extract_and_store", "aextract_and_store", "schedule_extraction", "save_working_memory", "store_embedding",
     "put_with_embedding", "soft_delete", "hard_delete", "supersede", "set_runtime_override", "create_project",

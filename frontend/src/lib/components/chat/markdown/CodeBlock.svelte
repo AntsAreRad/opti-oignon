@@ -9,12 +9,16 @@
 	 * roles (lib/markdown/highlight.ts), scrollable and focusable. The figure is
 	 * named by its label alone. Copy writes the block's code, as the tree holds
 	 * it, and says "Copied" through a status region once the write resolved, or
-	 * "Copy failed"; it is absent while the block is still arriving, and the
-	 * streaming caret is then drawn after the code.
+	 * "Copy failed". "Open to run" hands code this machine can run to the Code
+	 * panel, and runs nothing itself. Both are absent while the block is still
+	 * arriving, and the streaming caret is then drawn after the code.
 	 */
 	import { onDestroy } from 'svelte';
 	import type { CodeBlockNode } from '$lib/markdown/tree';
 	import { highlight } from '$lib/markdown/highlight';
+	import { runsAs } from '$lib/chat/runnable';
+	import { takeCode } from '$lib/stores/codeDraft';
+	import { dispatchPanel } from '$lib/stores/panels';
 	import TextButton from '$lib/ds/TextButton.svelte';
 	import Caret from './Caret.svelte';
 
@@ -29,6 +33,15 @@
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	$: spans = highlight(node.code, node.lang);
+
+	$: language = runsAs(node.lang);
+
+	/** Opens the code in the Code panel, where it is read before it is run. */
+	function open(): void {
+		if (language === null) return;
+		takeCode({ code: node.code, language });
+		dispatchPanel({ type: 'show', tab: 'code' });
+	}
 
 	async function copy(): Promise<void> {
 		try {
@@ -54,6 +67,7 @@
 		<span class="oo-md-code-label" id={labelId}>{node.lang || 'Code'}</span>
 		<span class="oo-md-code-status" role="status">{status}</span>
 		{#if node.closed}
+			{#if language}<TextButton on:click={open}>Open to run<span class="sr-only">{' the code'}</span></TextButton>{/if}
 			<TextButton on:click={copy}>Copy<span class="sr-only">{' code'}</span></TextButton>
 		{/if}
 	</figcaption>

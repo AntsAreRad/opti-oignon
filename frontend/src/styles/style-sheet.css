@@ -1,0 +1,1377 @@
+/*
+ * style-sheet.css -- the Sheet style: every page one numbered specimen
+ * sheet. Its faces, its paper, and how it lays out the shell, Home, a
+ * conversation and the chats index. The other style is the components' own
+ * rules, untouched: each rule here is under the root's
+ * own style and palette, so it outweighs the rule it replaces whatever the
+ * order the files load in.
+ *
+ * Colours are app tokens; the palettes are sheet-day.css and
+ * sheet-night.css. The lines between squares are inset shadows, one pixel
+ * wide, in the quiet rule. The faces are served by the app itself
+ * (static/fonts, with their licences): nothing is asked of another server.
+ */
+
+@font-face {
+	font-family: 'Albert Sans';
+	font-style: normal;
+	font-weight: 300 700;
+	font-display: swap;
+	src: url('/fonts/albert-sans-latin-ext.woff2') format('woff2');
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+	font-family: 'Albert Sans';
+	font-style: normal;
+	font-weight: 300 700;
+	font-display: swap;
+	src: url('/fonts/albert-sans-latin.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+	font-family: 'Newsreader';
+	font-style: italic;
+	font-weight: 300 500;
+	font-display: swap;
+	src: url('/fonts/newsreader-italic-latin-ext.woff2') format('woff2');
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+	font-family: 'Newsreader';
+	font-style: italic;
+	font-weight: 300 500;
+	font-display: swap;
+	src: url('/fonts/newsreader-italic-latin.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+[data-oo-style='sheet'] {
+	--oo-font-sans: 'Albert Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	--oo-font-serif: var(--oo-font-sans);
+	--oo-font-aside: 'Newsreader', Georgia, 'Times New Roman', serif;
+	--oo-square: 9.375rem;
+	--oo-gutter: 146px;
+}
+
+/* -- The paper: one ground under the sidebar and the page -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-shell {
+	background-image: url('/garden/paper.jpg');
+	background-size: 512px;
+}
+:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-shell {
+	background-blend-mode: multiply;
+}
+:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-shell {
+	background-image: none;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-shell-side .oo-sidebar {
+	background-color: transparent;
+	box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-sheet {
+	margin: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0;
+	border: 0;
+	border-radius: 0;
+	background-color: transparent;
+	box-shadow: none;
+}
+
+/* -- The sidebar: where the reader is, in ink -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[aria-current='page'] {
+	background-color: var(--oo-fg-primary);
+	color: var(--oo-bg-base);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[aria-current='page'] svg {
+	color: inherit;
+}
+:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-nav-link[aria-current='page'] {
+	background-color: color-mix(in srgb, var(--oo-fg-primary) 22%, var(--oo-bg-base));
+	color: var(--oo-fg-primary);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-recent-link {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding-left: var(--oo-space-2);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-recent-link[aria-current='page'] {
+	background-color: transparent;
+}
+
+/* -- Titles: a light sans, and an aside in italic -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-home h1,
+:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-title,
+:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-heading h1 {
+	font-weight: 300;
+	letter-spacing: -0.045em;
+	line-height: 1.05;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-title-aside,
+:root[data-oo-style='sheet'][data-oo-theme] .oo-home-date {
+	font-family: var(--oo-font-aside);
+	font-style: italic;
+	font-weight: 300;
+	letter-spacing: -0.03em;
+}
+
+:root[data-oo-style='sheet'][data-oo-theme] .oo-composer {
+	border-color: var(--oo-fg-decorative);
+	border-radius: 20px;
+	box-shadow: var(--oo-shadow-sm);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-composer:focus-within {
+	border-color: var(--oo-acc-mark);
+}
+
+/* -- A reply's code: a numbered plate -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message-body {
+	counter-reset: oo-figure;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-md-code {
+	border-radius: 0;
+	background-color: var(--oo-bg-surface);
+	box-shadow: inset 0 0 0 1px var(--oo-fg-decorative);
+	counter-increment: oo-figure;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-md-code-label::before {
+	margin-right: var(--oo-space-3);
+	font-family: var(--oo-font-aside);
+	font-size: var(--oo-text-md);
+	font-style: italic;
+	content: 'Fig. ' counter(oo-figure);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message-who {
+	font-size: var(--oo-text-xs);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message-who > span:first-child {
+	font-family: var(--oo-font-aside);
+	font-size: var(--oo-text-md);
+	font-style: italic;
+}
+/* What the reader asked, as a question on the page; a long or a coded one keeps the text's face. */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message[data-role='user'] .oo-message-body {
+	max-width: none;
+	padding: 0;
+	border: 0;
+	background-color: transparent;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message[data-role='user'][data-short='true'] .oo-message-body {
+	font-family: var(--oo-font-aside);
+	font-size: 23px;
+	font-style: italic;
+	letter-spacing: -0.015em;
+	line-height: 1.3;
+}
+
+/* -- A reply being written: the garden at work, and a pen after the last word -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-waiting {
+	min-height: 0;
+	padding: 0;
+	font-family: var(--oo-font-aside);
+	font-size: var(--oo-text-lg);
+	font-style: italic;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-run-card {
+	padding: var(--oo-space-3) 0 var(--oo-space-4);
+	border: 0;
+	border-radius: 0;
+	background-color: var(--oo-bg-base);
+	box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-run-name {
+	font-family: var(--oo-font-aside);
+	font-size: var(--oo-text-xl);
+	font-style: italic;
+	font-weight: 400;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-run-body .oo-step-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+	column-gap: var(--oo-space-6);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-run-body > .oo-bed {
+	flex: none;
+}
+/* A block of the reply comes in once, as its first words arrive. */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-message:has(.oo-md-caret) .oo-md > * {
+	animation: oo-block-in 260ms ease-out;
+}
+:root[data-oo-style='sheet'][data-oo-theme].oo-reduce-motion .oo-message .oo-md > * {
+	animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	:root[data-oo-style='sheet'][data-oo-theme]:not(.oo-motion-full) .oo-message .oo-md > * {
+		animation: none;
+	}
+}
+/* -- The sidebar: the space in ink, and its foot on the paper -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[data-state='section'] {
+	background-color: var(--oo-fg-primary);
+	color: var(--oo-bg-base);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[data-state='section'] svg {
+	color: inherit;
+}
+:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-nav-link[data-state='section'] {
+	background-color: color-mix(in srgb, var(--oo-fg-primary) 22%, var(--oo-bg-base));
+	color: var(--oo-fg-primary);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-sidebar .oo-brand-mark {
+	color: var(--oo-fg-primary);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-sidebar .oo-space-switch {
+	padding: 0;
+	background-color: var(--oo-btn-secondary-bg);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-sidebar .oo-space-switch .oo-btn[data-variant='ghost'][aria-pressed='true'] {
+	background-color: var(--oo-fg-primary);
+	color: var(--oo-bg-base);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-sidebar .oo-space-switch .oo-btn[aria-pressed='true'] .oo-btn-check {
+	color: inherit;
+}
+:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-sidebar .oo-space-switch .oo-btn[data-variant='ghost'][aria-pressed='true'] {
+	background-color: color-mix(in srgb, var(--oo-fg-primary) 22%, var(--oo-bg-base));
+	color: var(--oo-fg-primary);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-sidebar .oo-card[data-large] {
+	padding: 0 0 0 var(--oo-space-3);
+	border-color: transparent;
+	background-color: transparent;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-side-search .oo-side-keys {
+	border-color: transparent;
+	background-color: transparent;
+	font-family: var(--oo-font-sans);
+}
+
+/* -- A group, a panel: on the paper, held by lines -- */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-set-group > .oo-card {
+	border-color: transparent;
+	border-radius: 0;
+	background-color: transparent;
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-side-panel {
+	border-color: transparent;
+	background-color: transparent;
+	box-shadow: inset 1px 0 0 var(--oo-fg-decorative);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-tools .oo-btn[data-variant='secondary'][aria-expanded='true'],
+:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-tools .oo-btn[data-variant='secondary'][aria-expanded='true']:hover:not(:disabled) {
+	border-radius: var(--oo-radius-full);
+	background-color: var(--oo-bg-tint-1);
+}
+:root[data-oo-style='sheet'][data-oo-theme] .oo-row-square > .oo-specimen {
+	width: 100%;
+	height: 100%;
+}
+
+@media (min-width: 768px) {
+	/* -- Home: the squares -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-resume[data-sheet] .oo-resume-tile {
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-sheet] {
+		display: grid;
+		grid-auto-rows: minmax(var(--oo-square), auto);
+		gap: 0;
+		max-width: none;
+		min-height: 100%;
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-cols='4'] {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-cols='6'] {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-cols='8'] {
+		grid-template-columns: repeat(8, minmax(0, 1fr));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-cols='10'] {
+		grid-template-columns: repeat(10, minmax(0, 1fr));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home > header {
+		display: flex;
+		flex-flow: row-reverse wrap;
+		align-content: flex-end;
+		align-items: baseline;
+		justify-content: flex-end;
+		gap: 0 0.22em;
+		overflow: hidden;
+		padding: 0 0 14px 16px;
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+		font-size: clamp(34px, 4.6vw, 62px);
+		white-space: nowrap;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home > header > * {
+		font-size: inherit;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-date {
+		color: var(--oo-fg-primary);
+		line-height: 1.05;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home > header h1::after {
+		content: ',';
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-weekday {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-ask {
+		z-index: 2;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		padding: 11px 14px 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-line {
+		margin: auto 0 0;
+		padding-top: var(--oo-space-3);
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-base);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-line > span {
+		color: var(--oo-acc-ink);
+		font-family: var(--oo-font-aside);
+		font-size: var(--oo-text-lg);
+		font-style: italic;
+	}
+
+	/* -- A conversation: a gutter for who and when, the text beside it -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header {
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) auto auto;
+		grid-template-areas: 'free chips tools' 'heading heading heading';
+		gap: 0 var(--oo-space-2);
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		padding: 14px 16px 16px calc(var(--oo-gutter) + 18px);
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header > .oo-row-square {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: var(--oo-gutter);
+		height: var(--oo-square);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-heading {
+		grid-area: heading;
+		align-self: end;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-heading h1 {
+		font-size: clamp(26px, 3vw, 44px);
+		line-height: 1.2;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-chips {
+		grid-area: chips;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-tools {
+		grid-area: tools;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-frame[data-chat='true']::before {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--oo-gutter) - 1px);
+		width: 1px;
+		background-color: var(--oo-fg-decorative);
+		content: '';
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-scroll {
+		padding-inline: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-thread {
+		max-width: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-message {
+		display: grid;
+		grid-template-columns: var(--oo-gutter) minmax(0, 1fr);
+		align-items: start;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-message-who {
+		padding: 0 10px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-message[data-role] > .oo-message-body,
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-message > .oo-reply-actions {
+		box-sizing: border-box;
+		width: auto;
+		max-width: 760px;
+		margin-inline: 18px 30px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-message > .oo-reply-actions {
+		grid-column: 2;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-thread > :not(.oo-thread-item, .oo-message) {
+		max-width: 760px;
+		margin-inline: calc(var(--oo-gutter) + 18px) 30px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-foot {
+		padding-inline: 14px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-foot > .oo-chat-foot-in {
+		max-width: calc(var(--oo-gutter) + 778px);
+		margin-inline: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel-head h2 {
+		font-family: var(--oo-font-aside);
+		font-size: 32px;
+		font-style: italic;
+		font-weight: 300;
+		letter-spacing: -0.03em;
+		line-height: 1.1;
+	}
+
+	/* -- The chats index: a square for each specimen, its chat beside it -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats {
+		max-width: none;
+		padding: 0 0 var(--oo-space-9);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-head {
+		align-items: flex-end;
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 14px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-title {
+		font-size: clamp(34px, 4.6vw, 62px);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-day + .oo-chats-day {
+		margin-top: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-day-title {
+		margin: 0;
+		padding: var(--oo-space-6) 16px var(--oo-space-3);
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+		font-family: var(--oo-font-aside);
+		font-size: 22px;
+		font-style: italic;
+		font-weight: 400;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-list {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+		gap: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-row {
+		align-items: flex-start;
+		min-height: var(--oo-square);
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-link {
+		position: relative;
+		align-self: stretch;
+		justify-content: space-between;
+		padding: 14px 0 12px 14px;
+		border-radius: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-link:has(.oo-specimen) {
+		padding-left: calc(var(--oo-square) + 14px);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-link > .oo-specimen {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: var(--oo-square);
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-title {
+		display: -webkit-box;
+		font-size: var(--oo-text-md);
+		font-weight: 500;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-height: 1.24;
+		white-space: normal;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-chats-note, .oo-chats-limit, .oo-chats-failed) {
+		margin: 0;
+		padding: 16px;
+	}
+
+	/* -- The panels beside a conversation: a head of one square, its tabs on the line -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel-head {
+		box-sizing: border-box;
+		min-height: calc(var(--oo-square) - 46px);
+		align-items: flex-start;
+		padding: 14px 12px 0 17px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel .oo-tabs .oo-tablist[role='tablist'] {
+		height: 46px;
+		box-sizing: border-box;
+		padding: 0 9px;
+		gap: 0;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel .oo-tablist .oo-tab[data-variant='underline'] {
+		padding: 0 8px;
+		border-radius: 0;
+		font-size: var(--oo-text-sm);
+		text-decoration: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel .oo-tablist .oo-tab[data-variant='underline'][aria-selected='true'] {
+		box-shadow: inset 0 -2px 0 var(--oo-acc-mark);
+		text-decoration: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel .oo-tabs > .oo-tabpanel {
+		display: flex;
+		flex-direction: column;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > * {
+		flex: none;
+		height: auto;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .oo-margin {
+		flex: 1 1 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-margin-square {
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-title {
+		font-family: var(--oo-font-aside);
+		font-size: 22px;
+		font-style: italic;
+		font-weight: 400;
+		letter-spacing: -0.015em;
+		color: var(--oo-fg-primary);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-bar {
+		min-height: 75px;
+		padding: 0 12px 0 17px;
+		border-color: transparent;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-rows {
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-rows > .oo-panel-row {
+		min-height: 75px;
+		margin: 0;
+		border-radius: 0;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-row > .oo-row-square {
+		align-self: stretch;
+		width: calc(100% / 6);
+		min-height: 75px;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-pipes, .oo-runs, .oo-memory, .agent-panel) > .oo-panel-header .oo-panel-header-title {
+		font-family: var(--oo-font-aside);
+		font-size: 22px;
+		font-style: italic;
+		letter-spacing: -0.015em;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-pipes-open > .oo-row-square {
+		width: 75px;
+		min-height: 100px;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-runs-square {
+		display: flex;
+		color: inherit;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-runs-square > .oo-row-square {
+		width: 75px;
+		min-height: 100px;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-plugins-quick li {
+		border-bottom-color: var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-pipes-row, .oo-runs li, .oo-memory li, .oo-memory-add) {
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-steps, .oo-steps-one + .oo-steps-one) {
+		border-color: var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-row .text-xs.font-medium {
+		font-size: var(--oo-text-md);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-row .opacity-0 {
+		opacity: 1;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel .oo-panel-box {
+		padding-inline: 0;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel :is(.oo-live, .oo-inspector-links, .oo-inspector-branches, .oo-code) {
+		padding: 17px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel .oo-live h3 {
+		font-family: var(--oo-font-aside);
+		font-size: 22px;
+		font-style: italic;
+		font-weight: 400;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .agent-panel {
+		padding: 17px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .oo-plugins-quick {
+		padding: 0 17px 17px;
+	}
+
+	/* -- The sandbox: a square and its words, and the tray of its places -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .oo-sandbox {
+		gap: 0;
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > :is(.oo-workspaces, .oo-sandbox-part) {
+		margin-inline: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox :is(.oo-workspaces, .oo-saved) {
+		gap: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox :is(.oo-workspaces, .oo-saved) > li {
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+		grid-template-columns: calc(100% / 3) minmax(0, 1fr);
+		min-height: var(--oo-square);
+		padding: 0;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox li > .oo-row-square {
+		grid-row: 1 / -1;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox li > :is(.oo-workspace-name, .oo-saved-name) {
+		padding: 17px 14px 0;
+		font-size: var(--oo-text-md);
+		font-weight: 500;
+		line-height: 1.3;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox li > :is(.oo-workspace-line, .oo-saved-line) {
+		padding: 3px 14px 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox li > :is(.oo-workspace-actions, .oo-saved-actions) {
+		align-self: end;
+		margin: 0;
+		padding: 0 2px 8px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox li .oo-btn {
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-sm);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-sandbox-part:has(> .oo-saved) {
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-sandbox-tray {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 18px 17px 10px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-sandbox-note {
+		padding: 14px 1px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-sandbox-note:not(:first-of-type) {
+		margin-inline: 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-panel-header[data-level='4'] {
+		min-height: 50px;
+		padding: 0 17px;
+		border-radius: 0;
+		box-shadow: inset 0 1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox .oo-panel-header[data-level='4'] .oo-panel-header-title {
+		font-size: var(--oo-text-base);
+		font-weight: 500;
+	}
+
+	/* -- Notes: a row of squares each, then the page, then the garden -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes > .oo-notes-side {
+		position: relative;
+		gap: 0;
+		width: 428px;
+		padding: 0;
+		overflow: hidden;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > header {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 14px;
+		flex: none;
+		align-items: flex-end;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > header h1 {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+		font-size: 47px;
+		white-space: nowrap;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > .oo-field {
+		position: absolute;
+		top: 14px;
+		right: 16px;
+		left: 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > ul {
+		flex: 0 1 auto;
+		gap: 0;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li > a {
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+		grid-template-columns: calc(100% / 3) minmax(0, 1fr);
+		justify-content: stretch;
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li > a[aria-current] {
+		background-color: transparent;
+		box-shadow: inset 0 -3px 0 var(--oo-acc-mark);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li > a > :not(.oo-row-square) {
+		grid-column: 2;
+		margin-right: 14px;
+		margin-left: 14px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li > a > .oo-row-square {
+		grid-row: 1 / -1;
+		grid-column: 1;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-notes-name {
+		padding-top: 15px;
+		font-size: var(--oo-text-md);
+		font-weight: 500;
+		line-height: 1.3;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-notes-words {
+		font-size: var(--oo-text-sm);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-notes-when {
+		grid-row: -2;
+		align-self: end;
+		padding-bottom: 13px;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > .oo-notes-new {
+		display: grid;
+		flex: none;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		align-items: center;
+		height: var(--oo-square);
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-new > .oo-row-square {
+		align-self: stretch;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-new > .oo-btn {
+		justify-self: center;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > .oo-margin {
+		flex: 1 1 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes > .oo-margin {
+		display: none;
+		flex: none;
+		width: 143px;
+		box-shadow: inset 1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-page > .oo-note {
+		max-width: 700px;
+		margin: 0;
+		padding: 14px 30px var(--oo-space-8);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-writing[data-kind='title'] {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+		min-height: 62px;
+		padding-inline: 0;
+		font-family: var(--oo-font-sans);
+		font-size: 47px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note :is(.oo-writing-words > textarea, .oo-writing-words, .oo-note-words) {
+		padding-inline: 0;
+		font-family: var(--oo-font-sans);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-writing-words::after {
+		padding-inline: 0;
+		font-family: var(--oo-font-sans);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-heading {
+		margin: var(--oo-space-5) 0 var(--oo-space-3);
+		font-family: var(--oo-font-aside);
+		font-size: 25px;
+		font-style: italic;
+		font-weight: 400;
+		letter-spacing: -0.015em;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-task {
+		gap: 12px;
+		margin-block: 14px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-box {
+		width: 20px;
+		height: 20px;
+		margin-top: 3px;
+		stroke: var(--oo-acc-ink);
+		stroke-linejoin: miter;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-box:has(path + path) path:first-child {
+		fill: var(--oo-acc-mark);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-box path + path {
+		stroke: var(--oo-bg-base);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-media .oo-card {
+		padding: 14px 0;
+		border-color: transparent;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-media .oo-empty {
+		display: none;
+	}
+
+	/* -- Projects: a square and its name; a project, its parts on the lines -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects-scroll > .oo-projects {
+		gap: 0;
+		max-width: none;
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > header {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 14px;
+		align-items: flex-end;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > header h1 {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > .oo-projects-tools {
+		padding: 12px 16px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-rows {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(285px, 1fr));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-rows > li {
+		position: relative;
+		min-height: var(--oo-square);
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) li > .oo-project-row {
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+		grid-template-columns: 50% minmax(0, 1fr);
+		align-self: stretch;
+		padding: 0;
+		border-radius: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-row > .oo-row-square {
+		grid-row: 1 / -1;
+		grid-column: 1;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-row > :not(.oo-row-square) {
+		grid-column: 2;
+		margin: 0 12px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-row > .oo-project-name {
+		display: -webkit-box;
+		margin-top: 14px;
+		font-size: var(--oo-text-md);
+		line-height: 1.24;
+		white-space: normal;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) .oo-project-row > .oo-project-meta:last-child {
+		grid-row: -2;
+		align-self: end;
+		margin-bottom: 13px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-projects, .oo-project-chats) li > :not(.oo-project-row) {
+		position: absolute;
+		right: 4px;
+		bottom: 4px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-project-scroll, .oo-projects-scroll)[data-sheet] {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 0;
+		align-items: stretch;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-project-scroll, .oo-projects-scroll)[data-sheet] > .oo-margin {
+		position: sticky;
+		top: 0;
+		height: 100%;
+		max-height: 100dvh;
+		box-shadow: inset 1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-scroll[data-sheet] > .oo-project {
+		gap: 0;
+		max-width: none;
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-scroll[data-sheet] > .oo-project > header {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 14px;
+		flex-wrap: nowrap;
+		align-items: flex-end;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-scroll[data-sheet] > .oo-project > header h1 {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+		line-height: 1.1;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project > .oo-project-ask {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		padding: 10px 14px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project > .oo-project-part {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		padding: 24px 16px 20px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part h2 {
+		margin: 0 0 var(--oo-space-3);
+		font-family: var(--oo-font-aside);
+		font-size: 25px;
+		font-style: italic;
+		font-weight: 400;
+		letter-spacing: -0.015em;
+		line-height: 1.2;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part > section {
+		margin: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part > :is(.oo-project-instructions, .oo-project-note) {
+		max-width: 600px;
+		margin: 0 0 var(--oo-space-3);
+		line-height: 1.5;
+		white-space: pre-line;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-chats > .oo-project-new {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		width: 285px;
+		height: 75px;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project > .oo-project-chats {
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part:has(> .oo-files) {
+		position: relative;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part .oo-files-add {
+		position: absolute;
+		top: 16px;
+		right: 16px;
+		flex-direction: row-reverse;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part .oo-project-rows > li {
+		min-height: 45px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-part li > .oo-project-row {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0;
+	}
+
+	/* -- Preferences and the Workshop: a head, and a row for each setting -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub {
+		padding: 0 0 var(--oo-space-9);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > .oo-hub-head {
+		box-sizing: border-box;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 14px;
+		max-width: none;
+		align-items: flex-end;
+		flex-wrap: nowrap;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page {
+		max-width: none;
+		padding: 0 0 60px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page > .oo-shop-head {
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+		min-height: var(--oo-square);
+		margin: 0;
+		padding: 0 16px 18px;
+		box-sizing: border-box;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-head h1 {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page > :not(.oo-shop-head) {
+		max-width: none;
+		margin: 0;
+		padding: 20px 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-shop-page, .oo-hub) :is(.oo-card, .plugin-card) {
+		border: 0;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 0 0 1px var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page h2 {
+		font-family: var(--oo-font-aside);
+		font-size: 22px;
+		font-style: italic;
+		font-weight: 400;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-hub-title {
+		font-size: clamp(34px, 4.6vw, 62px);
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 1.05;
+		white-space: nowrap;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > .oo-hub-head > .oo-hub-search {
+		flex: 0 1 285px;
+		min-width: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub :is(.oo-hub-results, .oo-hub-section) {
+		max-width: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > .oo-hub-results {
+		padding: 20px 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-hub-hit {
+		border-color: transparent;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-hub-list {
+		gap: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed]:not([data-searching]) {
+		display: grid;
+		grid-template: auto 1fr / 200px minmax(0, 1fr);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] > .oo-hub-head {
+		grid-column: 1 / -1;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub-sections {
+		padding: 10px 0;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub-sections > a {
+		display: flex;
+		align-items: center;
+		min-height: 48px;
+		padding: 0 14px;
+		color: var(--oo-fg-primary);
+		text-decoration: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub-sections > a:hover {
+		background-color: var(--oo-bg-hover);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub-sections > a[aria-current] {
+		box-shadow: inset 3px 0 0 var(--oo-acc-mark);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] > .oo-hub-pages > .oo-hub-section {
+		margin: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-hub-section-head {
+		position: absolute;
+		margin: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-hub-section-title {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub :is(.oo-appearance, .oo-hub-groups) {
+		gap: 0;
+		margin: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-space='workshop'] .oo-hub-groups {
+		gap: 0;
+		margin: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-set-group > .oo-card {
+		border: 0;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group > .oo-card {
+		display: grid;
+		grid-template-columns: minmax(200px, 1fr) minmax(0, 572px);
+		min-height: var(--oo-square);
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group > .oo-card > .oo-panel-header {
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		gap: 4px;
+		padding: 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group > .oo-card > .oo-panel-header > .oo-panel-header-text {
+		flex: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-set-group > .oo-card > .oo-panel-header .oo-panel-header-title {
+		font-size: var(--oo-text-lg);
+		font-weight: 500;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-panel-header-actions {
+		margin-left: calc(-1 * var(--oo-space-3));
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-body {
+		justify-content: center;
+		padding: 16px;
+		box-shadow: inset 1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group:not([id^='oo-set-appearance']) > .oo-card {
+		grid-template-columns: minmax(180px, 1fr) minmax(0, 2.4fr);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-card > .oo-set-body {
+		padding: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-options[data-count] {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0;
+		height: 100%;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-options .oo-option {
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0;
+		min-height: var(--oo-square);
+		padding: 8px 6px 13px;
+		border: 0;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-option > :is(.oo-sprite, .oo-option-view, .oo-option-contrast, .oo-accent-swatch) {
+		margin-block: auto;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-options .oo-option[aria-checked='true'] {
+		box-shadow: inset 0 0 0 2px var(--oo-acc-ink);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-option > .oo-option-hint {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-style, #oo-set-appearance-theme, #oo-set-appearance-accent, #oo-set-appearance-garden, #oo-set-appearance-componion) .oo-option[aria-checked='true'] > .oo-option-name {
+		font-weight: 600;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] #oo-set-appearance-accent .oo-options .oo-option:not([aria-checked='true']) {
+		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-density, #oo-set-appearance-typography, #oo-set-appearance-motion) .oo-options[data-count] {
+		display: flex;
+		align-self: flex-start;
+		gap: 0;
+		padding: 3px;
+		border-radius: var(--oo-radius-full);
+		background-color: var(--oo-btn-secondary-bg);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-density, #oo-set-appearance-typography, #oo-set-appearance-motion) .oo-options .oo-option {
+		justify-content: center;
+		padding: 0 20px;
+		border-radius: var(--oo-radius-full);
+		background-color: transparent;
+		box-shadow: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-density, #oo-set-appearance-typography, #oo-set-appearance-motion) .oo-options .oo-option[aria-checked='true'] {
+		background-color: var(--oo-bg-surface);
+		box-shadow: inset 0 0 0 1px var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(#oo-set-appearance-density, #oo-set-appearance-typography, #oo-set-appearance-motion) :is(.oo-option-hint, .oo-type-preview) {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-sidebar[data-collapsed='false'] {
+		width: 298px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-notes-first {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-bar :is(.oo-note-when, .oo-note-state) {
+		white-space: nowrap;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-bar .oo-note-when + .oo-note-state[data-state='saved'] {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-bar .oo-chip {
+		background-color: transparent;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-note-voices {
+		font-size: 47px;
+		font-weight: 300;
+		letter-spacing: -0.045em;
+		line-height: 62px;
+		padding: 1px 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-field-control {
+		border-color: transparent;
+		border-radius: 0;
+		background-color: transparent;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-notes-new, .oo-note-tools, .oo-files-add, .oo-project-new, .oo-project-part) .oo-btn[data-variant='secondary'] {
+		background-color: var(--oo-bg-tint-1);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > header > .oo-btn[data-variant='primary'] {
+		background-color: var(--oo-bg-tint-1);
+		color: var(--oo-fg-primary);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project > .oo-project-back {
+		position: absolute;
+		top: 4px;
+		left: 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-scroll[data-sheet] > .oo-project {
+		position: relative;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-space='workshop'] .oo-set-group .oo-panel-header {
+		padding-inline: 16px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-row .text-xs span[class] {
+		color: var(--oo-fg-secondary);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .oo-panel-page {
+		background-color: transparent;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-sandbox > .oo-sandbox-note:first-of-type:has(+ .oo-sandbox-part) {
+		margin: 0;
+		padding: 14px 17px;
+		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
+	}
+}
+
+/* Where there is room, the garden stands beside a note and a project. */
+@media (min-width: 1280px) {
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes > .oo-margin {
+		display: block;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-project-scroll, .oo-projects-scroll)[data-sheet] {
+		grid-template-columns: minmax(0, 1fr) calc(300% / 8);
+	}
+}
+
+/* Less room: smaller squares, and a setting's choices under its words. */
+@media (min-width: 768px) and (max-width: 1279.98px) {
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes > .oo-notes-side {
+		width: 285px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > header h1 {
+		font-size: 34px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li > a {
+		grid-template-columns: 75px minmax(0, 1fr);
+		min-height: 100px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-row-square .oo-sprite {
+		transform: scale(0.5);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side li .oo-row-number {
+		display: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note > .oo-note-bar {
+		flex-wrap: wrap;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-note :is(.oo-writing[data-kind='title'], .oo-note-voices) {
+		font-size: 34px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-hub-title {
+		font-size: 38px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > .oo-hub-head > .oo-hub-search {
+		flex-basis: 190px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed]:not([data-searching]) {
+		grid-template: auto 1fr / 140px minmax(0, 1fr);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-hub-section .oo-set-group[id] > .oo-card {
+		grid-template-columns: minmax(0, 1fr);
+		min-height: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group > .oo-card > .oo-set-body {
+		box-shadow: none;
+	}
+}
+
+/* A phone keeps the specimen, small, beside its words. */
+@media (max-width: 767.98px) {
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-notes-side li > a, li > .oo-project-row:has(> .oo-row-square), .oo-sandbox :is(.oo-workspaces, .oo-saved) > li) {
+		display: grid;
+		grid-template-columns: 34px minmax(0, 1fr);
+		column-gap: var(--oo-space-3);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-notes-side li > a, li > .oo-project-row, .oo-sandbox li) > .oo-row-square {
+		grid-row: 1 / span 4;
+		align-self: start;
+		height: 34px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-notes-side li > a, li > .oo-project-row, .oo-sandbox li) > :not(.oo-row-square) {
+		grid-column: 2;
+	}
+}
+
+/* A short window gives the squares of the conversation's head back to the thread. */
+@media (min-width: 768px) and (max-height: 720px) {
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header {
+		grid-template-areas: 'heading chips tools';
+		align-items: center;
+		min-height: 0;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-heading h1 {
+		font-size: 26px;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header > .oo-row-square {
+		display: none;
+	}
+}

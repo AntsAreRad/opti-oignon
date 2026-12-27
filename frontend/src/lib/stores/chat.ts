@@ -17,7 +17,21 @@
 import { writable, get } from 'svelte/store';
 import { streamChat, retryChat, cancelGeneration } from '$lib/api/chat';
 import type { ChatConnection } from '$lib/api/chat';
-import { messages, loadConversations } from '$lib/stores/conversations';
+import {
+	activeConversationId,
+	changeMessages,
+	conversations,
+	heldUnsaved,
+	holdUnsaved,
+	loadConversations,
+	messages,
+	messagesLoading,
+	questionSaved,
+	selectConversation,
+} from '$lib/stores/conversations';
+import { selectedModel } from '$lib/stores/chatOptions';
+import { toastError, toastInfo } from '$lib/stores/notifications';
+import { beforeSignOut } from '$lib/stores/signOut';
 import { getMessages } from '$lib/api/conversations';
 import type {
 	ChatResponse,
@@ -40,6 +54,8 @@ import {
 	type LoaderState,
 } from '$lib/chat/progress';
 import { statusLine } from '$lib/chat/loaderWords';
+import { askAfter } from '$lib/chat/toolAsk';
+import type { PendingApproval } from '$lib/api/toolCallApproval';
 
 // -- Stores de streaming --
 
@@ -49,6 +65,9 @@ export const isStreaming = writable<boolean>(false);
 /** Contenu accumule du streaming en cours. */
 export const streamingContent = writable<string>('');
 
+/** What the model is writing, when its answer comes whole once it called no tool: shown until the answer is there. */
+export const streamingDraft = writable<string>('');
+
 /** Contenu thinking accumule du streaming en cours. */
 export const streamingThinking = writable<string>('');
 
@@ -57,12 +76,6 @@ export const streamingModel = writable<string | null>(null);
 
 /** Erreur du dernier streaming. */
 export const streamingError = writable<string | null>(null);
-
-/** Metadata de recherche du dernier message (resultats inline). */
-export const lastSearchMetadata = writable<Record<string, unknown> | null>(null);
-
-/** Map de search metadata par message ID pour l'historique. */
-export const searchMetadataMap = writable<Map<string, Record<string, unknown>>>(new Map());
 
 /** Vision delegation state during streaming. */
 export const streamingVisionDelegation = writable<Record<string, unknown> | null>(null);
@@ -106,6 +119,9 @@ export const streamingLoader = writable<LoaderState | null>(null);
 /** The conversation the reply being streamed (or the last one) belongs to. */
 export const streamingConversation = writable<string | null>(null);
 
+/** The tool call the reply waits on, to be allowed or refused; null when it waits on none. */
+export const streamingAsk = writable<PendingApproval | null>(null);
+
 /** What the stream reported about the reply, attached to it when it is done. */
 export const streamingVerifications = writable<VerificationInfo[]>([]);
 export const streamingToolCalls = writable<ToolCallInfo[]>([]);
@@ -116,10 +132,42 @@ export const streamingReasoningMeta = writable<ReasoningMetaInfo | null>(null);
 
 let activeConnection: ChatConnection | null = null;
 
+/** The question being answered when it is not saved yet, and the answer asked again, back when no new one comes. */
+let asking: { question: MessageItem | null; earlier: MessageItem | null } = { question: null, earlier: null };
+
+/** What each chat sent last and the server did not store: asked again, it is sent again. */
+const unsent = new Map<string, { message: string; options: ChatOptions }>();
+
+/** Another reader signs in: the reply being written ends here, and nothing of it stays. */
+beforeSignOut({
+	settle: async () => true,
+	drop: () => {
+		activeConnection?.cancel();
+		activeConnection = null;
+		asking = { question: null, earlier: null };
+		unsent.clear();
+		resetStreaming();
+	}
+});
+
+/** Says that the answer being written has no sandbox, though one was asked for: its tools refuse. */
+function saySandbox(metadata: Record<string, unknown>): void {
+	if (typeof metadata.sandbox_refused !== 'string') return;
+	toastError(`No sandbox for this answer, so it cannot use files or run code: ${metadata.sandbox_refused}. Delete a workspace under Automate, Sandbox.`);
+}
+
+/** The reply ended: said when its chat is not the page on screen. */
+function sayReady(id: string): void {
+	if (typeof window === 'undefined' || window.location.pathname === `/chat/${id}`) return;
+	const title = get(conversations).find((one) => one.id === id)?.title;
+	toastInfo(title ? `The answer in "${title}" is ready` : 'An answer is ready in another chat');
+}
+
 /** Every live store of a reply back at rest: the one reset every path calls. */
 function resetStreaming(): void {
 	isStreaming.set(false);
 	streamingContent.set('');
+	streamingDraft.set('');
 	streamingThinking.set('');
 	streamingModel.set(null);
 	streamingVisionDelegation.set(null);
@@ -130,6 +178,7 @@ function resetStreaming(): void {
 	streamingToolCalls.set([]);
 	streamingReasoningSteps.set([]);
 	streamingReasoningMeta.set(null);
+	streamingAsk.set(null);
 	activeConnection = null;
 }
 
@@ -137,7 +186,6 @@ function resetStreaming(): void {
 function beginStream(conversationId: string): void {
 	resetStreaming();
 	streamingError.set(null);
-	lastSearchMetadata.set(null);
 	streamingConversation.set(conversationId);
 	streamingLoader.set(start(Date.now()));
 	isStreaming.set(true);
@@ -156,16 +204,29 @@ function endOf(response: ChatResponse): Partial<MessageItem> {
 		end.steps = response.steps;
 		end.duration_ms = response.duration_ms;
 	}
-	// A stopped reply is not saved: its facts belong to no answer (a retry's
+	// A stopped reply is not saved: its facts and its pages belong to no answer (a retry's
 	// reload would lay them under the answer before it).
 	if (response.project_context && !end.stopped) end.project_context = response.project_context;
+	if (response.web_sources && !end.stopped) end.web_sources = response.web_sources;
+	if (response.plugin_text && !end.stopped) end.plugin_text = response.plugin_text;
+	if (response.pipeline_run && !end.stopped) end.pipeline_run = response.pipeline_run;
 	return end;
 }
 
+/** A reply's text; one stopped before its answer came whole keeps the words shown. */
+function said(response: ChatResponse): string {
+	return response.content || (response.cancelled === true || stopAsked() ? get(streamingDraft) : '');
+}
+
 /** An error ended the reply: what was written stays, beside the error. */
-function keepPartialReply(): void {
-	const partial = get(streamingContent);
-	if (!partial) return;
+function keepPartialReply(conversationId: string): void {
+	const { question, earlier } = asking;
+	const partial = get(streamingContent) || get(streamingDraft);
+	if (!partial) {
+		holdUnsaved(conversationId, question ? [question, ...(earlier ? [earlier] : [])] : []);
+		if (earlier) changeMessages(conversationId, (msgs) => [...msgs, earlier]);
+		return;
+	}
 	const kept: MessageItem = {
 		id: null,
 		role: 'assistant',
@@ -177,10 +238,12 @@ function keepPartialReply(): void {
 		...streamReports(),
 	};
 	if (stopAsked()) kept.stopped = true;
-	messages.update((msgs) => [...msgs, kept]);
+	holdUnsaved(conversationId, question ? [question, kept] : [kept]);
+	changeMessages(conversationId, (msgs) => [...msgs, ...(earlier && !question ? [earlier] : []), kept]);
 }
 
 function feedLoader(frame: ChatToken): void {
+	streamingAsk.update((asked) => askAfter(asked, frame));
 	streamingLoader.update((state) => state && observe(state, frame, Date.now(), statusLine));
 }
 
@@ -196,7 +259,13 @@ function keepVerification(info: VerificationInfo): void {
 	streamingVerifications.update((list) => [...list, info]);
 }
 
+function keepDraft(text: string, start: boolean): void {
+	streamingDraft.update((prev) => (start ? text : prev + text));
+}
+
 function keepToolCall(info: ToolCallInfo): void {
+	// The words before a call were no answer.
+	streamingDraft.set('');
 	streamingToolCalls.update((list) => [...list, info]);
 }
 
@@ -238,12 +307,14 @@ function streamReports(): Partial<MessageItem> {
  * Envoie un message et streame la reponse.
  *
  * Ajoute immediatement le message user au store, puis accumule
- * les tokens de l'assistant au fur et a mesure.
+ * les tokens de l'assistant au fur et a mesure. `again` sends once more a
+ * question the server did not store, in place of the one on screen.
  */
 export async function sendMessage(
 	conversationId: string,
 	message: string,
-	options: ChatOptions = {}
+	options: ChatOptions = {},
+	again = false
 ): Promise<void> {
 	if (get(isStreaming)) return;
 
@@ -255,7 +326,7 @@ export async function sendMessage(
 	// Ajouter le message user localement
 	// As the server will save the turn: the words, then each attached file
 	// under a line naming it.
-	const userMsg = {
+	const userMsg: MessageItem = {
 		id: null,
 		role: 'user',
 		content: userTurnText(message, options.documents ?? []),
@@ -263,7 +334,13 @@ export async function sendMessage(
 		model: null,
 		token_estimate: 0,
 	};
-	messages.update((msgs) => [...msgs, userMsg]);
+	const before = again ? heldUnsaved(conversationId) : [];
+	const earlier = before.findLast((one) => one.role === 'assistant') ?? null;
+	if (again) changeMessages(conversationId, (msgs) => msgs.filter((one) => !before.includes(one)));
+	asking = { question: userMsg, earlier };
+	unsent.set(conversationId, { message, options });
+	holdUnsaved(conversationId, [userMsg]);
+	changeMessages(conversationId, (msgs) => [...msgs, userMsg]);
 
 	// The request: the conversation, the message, and every option that is a
 	// ChatRequest field (the builder drops any other key).
@@ -286,7 +363,7 @@ export async function sendMessage(
 			const assistantMsg: Record<string, unknown> = {
 				id: response.message_id,
 				role: 'assistant',
-				content: response.content,
+				content: said(response),
 				timestamp: new Date().toISOString(),
 				model: response.model,
 				token_estimate: response.tokens,
@@ -331,17 +408,15 @@ export async function sendMessage(
 					});
 				}
 			}
-			messages.update((msgs) => [...msgs, assistantMsg]);
-
-			// Sauvegarder les search metadata pour ce message
-			const searchMeta = get(lastSearchMetadata);
-			if (searchMeta && response.message_id != null) {
-				searchMetadataMap.update((map) => {
-					const newMap = new Map(map);
-					newMap.set(String(response.message_id), searchMeta);
-					return newMap;
-				});
-			}
+			const ended = assistantMsg as unknown as MessageItem;
+			const reply = ended.stopped && !ended.content && earlier ? earlier : ended;
+			if (!ended.stopped) unsent.delete(conversationId);
+			holdUnsaved(conversationId, ended.stopped ? [userMsg, reply] : []);
+			// The chat was opened again meanwhile: its messages, read or on their way, may hold this turn or not.
+			const reopened = get(messagesLoading) || !get(messages).includes(userMsg);
+			if (get(activeConversationId) === conversationId && reopened) void selectConversation(conversationId);
+			else changeMessages(conversationId, (msgs) => [...msgs, reply]);
+			if (!ended.stopped) sayReady(conversationId);
 
 			resetStreaming();
 
@@ -349,7 +424,7 @@ export async function sendMessage(
 			loadConversations();
 		},
 		onError: (error: string) => {
-			keepPartialReply();
+			keepPartialReply(conversationId);
 			streamingError.set(error);
 			resetStreaming();
 		},
@@ -357,10 +432,7 @@ export async function sendMessage(
 			if (metadata.model) {
 				streamingModel.set(metadata.model as string);
 			}
-			// Capture search results metadata
-			if (metadata.search_results || metadata.search) {
-				lastSearchMetadata.set(metadata);
-			}
+			saySandbox(metadata);
 			// Capture vision delegation from done metadata
 			if (metadata.vision_delegation) {
 				streamingVisionDelegation.set(metadata.vision_delegation as Record<string, unknown>);
@@ -381,6 +453,7 @@ export async function sendMessage(
 		// Live coding agent events during streaming
 		onCodingEvent: keepCodingEvent,
 		onVerification: keepVerification,
+		onDraft: keepDraft,
 		onToolCall: keepToolCall,
 		onReasoningStep: keepReasoningStep,
 		onReasoningDone: keepReasoningMeta,
@@ -395,28 +468,43 @@ export async function sendMessage(
 /**
  * Regenerate the last assistant response.
  *
- * Delete user+assistant messages locally, then
- * relance le streaming via /api/chat/retry.
+ * The model chosen in the composer answers, or the one that answered before; an answer a pipeline wrote is asked of
+ * that pipeline again. No other option of the first request is sent again. The answer before comes back when no new one does. A question the server did not store -- its
+ * reply was stopped, or failed -- is sent again as it was: the last exchange the server holds is not it.
  */
 export async function retryLastMessage(conversationId: string): Promise<void> {
 	if (get(isStreaming)) return;
+	const sent = unsent.get(conversationId);
+	if (sent) {
+		try {
+			if (!(await questionSaved(conversationId))) {
+				const model = get(selectedModel);
+				return await sendMessage(conversationId, sent.message, { ...sent.options, ...(model ? { model } : {}) }, true);
+			}
+			// Stored after all: the server's own messages are shown, then asked again.
+			unsent.delete(conversationId);
+			holdUnsaved(conversationId, []);
+			await selectConversation(conversationId);
+		} catch {
+			streamingError.set('The server did not answer: nothing was asked again.');
+			return;
+		}
+		// Pressed twice, it is asked once.
+		if (get(isStreaming) || get(activeConversationId) !== conversationId) return;
+	}
 
 	// The sandbox and coding records stay: a retry answers in the same session.
 	beginStream(conversationId);
 
-	// Supprimer les derniers messages localement (assistant puis user)
-	// Le backend s'occupe de la suppression en DB
-	messages.update((msgs) => {
-		const copy = [...msgs];
-		// Supprimer le dernier assistant
-		for (let i = copy.length - 1; i >= 0; i--) {
-			if (copy[i].role === 'assistant') {
-				copy.splice(i, 1);
-				break;
-			}
-		}
-		return copy;
-	});
+	// The last answer leaves the screen while it is asked again. The server keeps the exchange until a new answer is
+	// stored, and shows neither meanwhile: the question is held here.
+	const shown = get(messages);
+	const last = shown.at(-1);
+	const earlier = last?.role === 'assistant' ? last : null;
+	const question = shown.findLast((one) => one.role === 'user');
+	asking = { question: null, earlier };
+	holdUnsaved(conversationId, question ? [question] : []);
+	if (earlier) changeMessages(conversationId, (msgs) => msgs.filter((one) => one !== earlier));
 
 	const callbacks: ChatStreamCallbacks = {
 		onToken: (content: string) => {
@@ -430,10 +518,25 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
 			const end = endOf(response);
 			const reports = streamReports();
 			const thinkingText = get(streamingThinking);
+			// A stopped reply is not saved: the server gives the earlier one back, and this one is kept here after it.
+			// Stopped once it was saved, it is the server's own.
+			const text = response.replaced ? '' : said(response);
+			const cut: MessageItem | null = end.stopped && text
+				? { id: null, role: 'assistant', content: text, timestamp: new Date().toISOString(), model: response.model,
+					token_estimate: response.tokens, thinking: thinkingText || undefined, ...reports, ...end }
+				: null;
+			holdUnsaved(conversationId, cut ? [cut] : []);
+			if (!end.stopped) sayReady(conversationId);
 			resetStreaming();
+			if (get(activeConversationId) !== conversationId) return;
 			// Recharger les messages depuis l'API (le backend gere l'etat)
 			try {
 				const freshMessages = await getMessages(conversationId);
+				if (get(activeConversationId) !== conversationId) return;
+				if (end.stopped) {
+					messages.set(cut ? [...freshMessages, cut] : freshMessages);
+					return;
+				}
 				let last = -1;
 				freshMessages.forEach((msg, i) => {
 					if (msg.role === 'assistant') last = i;
@@ -454,11 +557,11 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
 					...reports,
 					...end,
 				};
-				messages.update((msgs) => [...msgs, assistantMsg]);
+				changeMessages(conversationId, (msgs) => [...msgs, ...(end.stopped && earlier ? [earlier] : []), assistantMsg]);
 			}
 		},
 		onError: (error: string) => {
-			keepPartialReply();
+			keepPartialReply(conversationId);
 			streamingError.set(error);
 			resetStreaming();
 		},
@@ -466,6 +569,7 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
 			if (metadata.model) {
 				streamingModel.set(metadata.model as string);
 			}
+			saySandbox(metadata);
 		},
 		onVisionDelegation: (info) => {
 			streamingVisionDelegation.set(info);
@@ -476,6 +580,7 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
 		},
 		onCodingEvent: keepCodingEvent,
 		onVerification: keepVerification,
+		onDraft: keepDraft,
 		onToolCall: keepToolCall,
 		onReasoningStep: keepReasoningStep,
 		onReasoningDone: keepReasoningMeta,
@@ -484,7 +589,7 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
 		onLost: loseLoader,
 	};
 
-	activeConnection = retryChat(conversationId, callbacks);
+	activeConnection = retryChat(conversationId, callbacks, get(selectedModel));
 }
 
 /**
@@ -493,14 +598,16 @@ export async function retryLastMessage(conversationId: string): Promise<void> {
  * The cancel goes first (POST /api/chat/cancel) and the socket keeps being
  * read: the server closes its open steps and sends done, which finishes the
  * reply through the stream's own callbacks. Only a stream that ends without
- * an answer leaves the partial reply to be kept here.
+ * an answer leaves the partial reply to be kept here. One reply is written at
+ * a time: it is the one stopped, whatever chat is open.
  */
 export async function cancelCurrentGeneration(conversationId: string): Promise<void> {
 	if (!get(isStreaming)) return;
 
 	streamingLoader.update((state) => state && stopLoader(state, Date.now()));
 	const connection = activeConnection;
-	const request = () => cancelGeneration(conversationId);
+	const written = get(streamingConversation) ?? conversationId;
+	const request = () => cancelGeneration(written);
 	if (connection) {
 		const ended = await connection.stop(request);
 		if (ended === 'done' || ended === 'error') return;
@@ -515,20 +622,6 @@ export async function cancelCurrentGeneration(conversationId: string): Promise<v
 	if (!get(isStreaming)) return;
 
 	// Nobody answered the Stop: the text written so far is the reply, marked stopped.
-	const partial = get(streamingContent);
-	if (partial) {
-		const partialMsg = {
-			id: null,
-			role: 'assistant',
-			content: partial,
-			timestamp: new Date().toISOString(),
-			model: get(streamingModel),
-			token_estimate: 0,
-			thinking: get(streamingThinking) || undefined,
-			...streamReports(),
-			stopped: true,
-		};
-		messages.update((msgs) => [...msgs, partialMsg]);
-	}
+	keepPartialReply(written);
 	resetStreaming();
 }

@@ -13,7 +13,7 @@
  * backend unavailable. `reachable` is null before the first answer.
  */
 
-import { writable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import { apiGet } from '$lib/api/client';
 
 export interface ActiveBackend {
@@ -95,3 +95,14 @@ export async function refreshBackendStatus(): Promise<void> {
 		scheduleNextRead();
 	}
 }
+
+export type BackendHealth = 'checking' | 'ok' | 'down' | 'none';
+
+/** The state in a few words, the same on the status card and in a phone's header. */
+export const backendLine = derived(backendStatus, ({ reachable, backend }): { health: BackendHealth; headline: string } => {
+	if (reachable === null) return { health: 'checking', headline: 'Checking the server' };
+	if (reachable === false) return { health: 'down', headline: 'Server unreachable' };
+	if (!backend) return { health: 'none', headline: 'No inference backend' };
+	const name = backend.display_name || backend.name || '';
+	return backend.healthy ? { health: 'ok', headline: name } : { health: 'down', headline: `${name} unavailable` };
+});

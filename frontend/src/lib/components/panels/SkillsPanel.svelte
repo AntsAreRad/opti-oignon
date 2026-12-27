@@ -313,7 +313,7 @@
 		color: var(--oo-fg-primary);
 	}
 	.skill-name:hover {
-		color: var(--oo-acc-600);
+		color: var(--oo-acc-ink);
 	}
 	.skill-sub {
 		font-size: var(--oo-text-xs);

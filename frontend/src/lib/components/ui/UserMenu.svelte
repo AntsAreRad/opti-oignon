@@ -16,6 +16,10 @@
 		doLogout,
 	} from '$lib/stores/auth';
 	import { toastError } from '$lib/stores/notifications';
+	import { settled } from '$lib/stores/signOut';
+	import { isPhone } from '$lib/stores/ui';
+	import ConfirmDialog from '$lib/ds/ConfirmDialog.svelte';
+	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
 	import Icon from '$lib/ds/Icon.svelte';
 
 	let open = false;
@@ -35,6 +39,15 @@
 
 	async function handleLogout() {
 		close();
+		// What is typed is sent while the session still stands.
+		if (await settled()) await signOut();
+		else losing = true;
+	}
+
+	let losing = false;
+
+	async function signOut() {
+		losing = false;
 		try {
 			await doLogout();
 			goto('/login');
@@ -92,6 +105,21 @@
 		{/if}
 	</div>
 {/if}
+
+<ConfirmDialog
+	open={losing}
+	title="Sign out and lose what is not saved?"
+	message="Words typed in a note did not reach the server. Signing out drops them."
+	confirmLabel="Sign out"
+	cancelLabel="Stay"
+	danger
+	onConfirm={signOut}
+	onCancel={() => (losing = false)}
+>
+	<svelte:fragment slot="actions">
+		<StopAllButton placement="dialog-head" large={$isPhone} />
+	</svelte:fragment>
+</ConfirmDialog>
 
 <style>
 	.user-menu {

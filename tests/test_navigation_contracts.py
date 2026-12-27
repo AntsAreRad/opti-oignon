@@ -75,7 +75,8 @@ The modules and the names the contracts read:
     through it.
   * NV5 -- the old pages are ``+page.ts`` redirects in ``load``, with a
     permanent status (the root's to the chats index is temporary, until
-    home exists); no page redirects from ``onMount``.
+    home exists); no page redirects from ``onMount``. Superseded by HM1
+    (tests/test_home_contracts.py): home exists.
   * NV6 -- the route announcer names the visible destination a page belongs
     to, from the table, and holds no map of its own; the componion is
     dropped when its switch is off.
@@ -965,7 +966,8 @@ _MOUNT_SAMPLE = (
 )
 
 
-def test_nv5_old_pages_redirect_in_load():
+def _old_page_problems():
+    """What is wrong with the old pages, and with any page that redirects once it is mounted."""
     assert _mount_redirects(*_MOUNT_SAMPLE) == 1, "the census reads a redirect from onMount"
 
     problems = []
@@ -981,6 +983,17 @@ def test_nv5_old_pages_redirect_in_load():
         if not re.search(r"\bfunction\s+load\b|\bconst\s+load\b|\bexport\s+(?:const|function)\s+load\b", code):
             problems.append(f"routes/{name}/+page.ts has no load")
 
+    mounted = {
+        path: count for path in _page_components()
+        if (count := _mount_redirects(path, read(path)))
+    }
+    if mounted:
+        problems.append(f"pages that redirect from onMount: {mounted}")
+    return problems
+
+
+def test_nv5_old_pages_redirect_in_load():
+    problems = _old_page_problems()
     root = sorted(p.name for p in (REPO / _ROUTES).iterdir() if p.name.startswith("+page"))
     if root != ["+page.ts"]:
         problems.append(f"the root holds {root}, not its redirect alone")
@@ -991,12 +1004,6 @@ def test_nv5_old_pages_redirect_in_load():
                 "the root does not send its reader to the chats index with a temporary status "
                 "(home comes later, and a permanent redirect would outlive it)"
             )
-    mounted = {
-        path: count for path in _page_components()
-        if (count := _mount_redirects(path, read(path)))
-    }
-    if mounted:
-        problems.append(f"pages that redirect from onMount: {mounted}")
     assert not problems, "\n".join(problems)
 
 
@@ -1095,7 +1102,7 @@ _PLACEMENT = {
     "memories": ("use", "memory"),
     **{g: ("workshop", "models") for g in (
         "prompt-config", "compression", "context-optimizer", "output-humanizer",
-        "model-health", "model-profiles", "model-assignment", "routing", "cascading",
+        "installed-models", "server-switches", "model-health", "model-profiles", "model-assignment", "routing", "cascading",
         "speculative", "vision", "resource-governor", "performance-tuner")},
     **{g: ("workshop", "knowledge") for g in ("knowledge-base", "rag-dashboard")},
     **{g: ("workshop", "extensions") for g in (
@@ -1118,7 +1125,7 @@ def test_nv7_every_settings_group_is_placed_exactly_once():
     catalog = _catalog()
     groups = _groups(catalog)
     ids = [group["id"] for group in groups]
-    assert len(ids) == len(set(ids)) == 52, f"the catalog holds its 52 groups once each: {len(ids)}"
+    assert len(ids) == len(set(ids)) == 54, f"the catalog holds its 54 groups once each: {len(ids)}"
     assert set(ids) == set(_PLACEMENT), (
         f"the placement table and the catalog name the same groups: "
         f"unplaced {sorted(set(ids) - set(_PLACEMENT))}, unknown {sorted(set(_PLACEMENT) - set(ids))}"
@@ -1163,7 +1170,7 @@ def test_nv7_every_settings_group_is_placed_exactly_once():
                 problems.append(f"{group['id']} is embedded in {group['embeddedIn']}, which has no page")
     assert not problems, "\n".join(problems)
     assert counts["use"] == 11 and counts["retired"] == 1, counts
-    assert counts["workshop"] + counts["embedded"] == 40, counts
+    assert counts["workshop"] + counts["embedded"] == 42, counts
 
 
 # ---------------------------------------------------------------------------
@@ -1566,7 +1573,7 @@ _SHORTCUTS = {
 }
 # The files that read the old addresses, which the interface no longer
 # produces: that is their purpose.
-_OLD_READERS = (_LEGACY, _ROOT_PAGE, *(f"{_ROUTES}/{name}/+page.ts" for name in _OLD_PAGES))
+_OLD_READERS = (_LEGACY, *(f"{_ROUTES}/{name}/+page.ts" for name in _OLD_PAGES))
 
 
 def _produces(code, key):
@@ -1619,12 +1626,14 @@ def _layouts_above(page):
 
 
 def _level_one(page, text=None):
-    """How many ``<h1`` the page, what it mounts and the layouts above it draw."""
+    """How many ``<h1`` the page, the layouts above it and what each mounts draw."""
     sources = [_markup(page, text)]
     for imported in _imports(page, text):
         if imported.endswith(".svelte") and (REPO / imported).is_file():
             sources.append(_markup(imported))
-    sources += [_markup(layout) for layout in _layouts_above(page)]
+    for layout in _layouts_above(page):
+        sources.append(_markup(layout))
+        sources += [_markup(path) for path in _imports(layout) if path.endswith(".svelte") and (REPO / path).is_file()]
     return sum(len(re.findall(r"<h1\b", source)) for source in sources)
 
 

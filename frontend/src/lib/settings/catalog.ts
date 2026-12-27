@@ -77,7 +77,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 	{
 		id: 'appearance',
 		label: 'Appearance',
-		description: 'Theme, density, typography and motion.',
+		description: 'Style, theme, drawings, density, typography and motion.',
 		intro: 'appearance',
 		groups: []
 	},
@@ -116,6 +116,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 		label: 'Models & Inference',
 		description: 'Model assignment, routing, cascading, speculative decoding and vision.',
 		groups: [
+			{ id: 'installed-models', title: 'Installed models', description: 'Add a model, use one in a chat, update it or delete it.', synonyms: ['pull', 'download', 'install', 'ollama', 'delete model', 'update model', 'disk', 'size'], panel: 'InstalledModels', space: 'workshop', section: 'models' },
+			{ id: 'server-switches', title: 'Server-wide switches', description: 'Semantic cache, cascading, humanizer, and what new messages start with.', synonyms: ['cache', 'cascade', 'humanizer', 'sandbox default', 'coding agent default', 'toggle'], panel: 'ServerSwitches', space: 'workshop', section: 'models' },
 			{ id: 'model-health', title: 'Model health', description: 'Per-model availability and warmup monitor.', synonyms: ['warmup', 'status', 'lifecycle'], panel: 'ModelHealthWidget', space: 'workshop', section: 'models' },
 			{ id: 'model-profiles', title: 'Model profiles', description: 'Per-profile model parameters and assignment.', synonyms: ['profile', 'parameters'], panel: 'ModelProfilePanel', space: 'workshop', section: 'models' },
 			{ id: 'model-assignment', title: 'Model assignment', description: 'Map task types to specific models.', synonyms: ['assign', 'task type', 'mapping'], panel: 'ModelAssignment', space: 'workshop', section: 'models' },
@@ -202,7 +204,11 @@ export const PREFERENCES_SECTIONS: { id: string; label: string }[] = [
 // render. Their ids are the ids of the SettingsGroup each introduction
 // renders, so a deep link scrolls to them.
 export const INLINE_GROUPS: InlineGroup[] = [
+	{ sectionId: 'appearance', id: 'appearance-style', title: 'Style', description: 'Sheet or Linen: the look of the whole interface.', synonyms: ['look', 'sheet', 'linen style', 'paper', 'skin'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-theme', title: 'Theme', description: 'Match system, day, night or high contrast.', synonyms: ['dark mode', 'light mode', 'palette', 'colors', 'day', 'night', 'high contrast', 'match system'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-accent', title: 'Accent', description: 'Sage, moss, cornflower, heather or bark, over day and night.', synonyms: ['accent', 'colour', 'color', 'sage', 'green', 'blue', 'highlight'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-garden', title: 'Garden drawings', description: 'Where the plants and the animals show.', synonyms: ['garden', 'drawings', 'pixel art', 'specimen'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-componion', title: 'Componion', description: 'The little onion on Home and on the message field.', synonyms: ['companion', 'componion', 'onion', 'mascot'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-density', title: 'Density', description: 'Compact, comfortable or spacious spacing.', synonyms: ['spacing', 'compact', 'comfortable', 'spacious'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-typography', title: 'Text size', description: 'Scales every text size across the app. Composes with density.', synonyms: ['font size', 'text size', 'typography', 'zoom', 'scale'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-motion', title: 'Motion', description: 'How much the interface animates.', synonyms: ['animation', 'reduce motion', 'reduced motion', 'transitions'], space: 'use', section: 'appearance' },
@@ -229,4 +235,3 @@ export const LEGACY_TAB_TO_SECTION: Readonly<Record<string, string>> = {
 	'security': 'account',
 	'advanced': 'performance'
 };
-

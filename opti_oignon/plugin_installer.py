@@ -208,11 +208,13 @@ class RemotePluginInstaller:
                         m, str(target_dir), auto_enable=False,
                     )
                     registered_ok = True
+                    if hasattr(self._loader, "stop_if_put_off"):
+                        self._loader.stop_if_put_off(m.name)
                 except Exception as exc:
                     logger.warning("Registry registration failed: %s", exc)
 
             # Load if auto_enable and loader available
-            loaded = None
+            loaded, refused = None, ""
             if auto_enable and self._loader:
                 try:
                     if registered_ok and hasattr(self._loader, "enable_plugin"):
@@ -224,6 +226,7 @@ class RemotePluginInstaller:
                         loaded = self._loader.load_plugin(target_dir)
                         loaded.initialize()
                 except Exception as exc:
+                    refused = str(exc) or type(exc).__name__
                     logger.warning("Auto-enable load failed: %s", exc)
             elif auto_enable and self._registry and registered_ok:
                 # No loader in this process: mark enabled so the plugin
@@ -243,7 +246,9 @@ class RemotePluginInstaller:
             name = manifest["name"]
             version = manifest.get("version", "0.0.0")
             msg = f"Plugin '{name}' v{version} installed from URL"
-            if auto_enable:
+            if refused:
+                msg += f", but it did not start: {refused}"
+            elif auto_enable:
                 msg += " and enabled"
 
             logger.info(msg)

@@ -21,7 +21,7 @@ import threading
 from typing import Any
 
 __plugin_name__: str = "diff-tracker"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,9 @@ _DEFAULT_MAX_HISTORY = 50
 _history_lock = threading.Lock()
 
 # List of previously seen code blocks: (language, code, names)
-_code_history: list[dict[str, Any]] = []
+# By conversation: code of one is never compared with, nor shown in, another. The oldest goes first.
+_code_history: dict[str, list[dict[str, Any]]] = {}
+_MAX_CONVERSATIONS = 50
 
 # =========================================================================
 # Code block extraction
@@ -307,6 +309,7 @@ def annotate_response(
     threshold: float,
     show_stats: bool,
     max_history: int,
+    conversation: str = "",
 ) -> tuple[str, int]:
     """Annotate code blocks in response with diffs against history.
 
@@ -320,6 +323,8 @@ def annotate_response(
         Show addition/deletion counts.
     max_history : int
         Maximum history size.
+    conversation : str
+        The conversation the answer belongs to.
 
     Returns
     -------
@@ -334,7 +339,7 @@ def annotate_response(
 
     # Process blocks in reverse order to preserve positions
     with _history_lock:
-        history_snapshot = list(_code_history)
+        history_snapshot = list(_code_history.get(conversation, ()))
 
     insertions: list[tuple[int, str]] = []
 
@@ -356,15 +361,19 @@ def annotate_response(
 
     # Add current blocks to history
     with _history_lock:
+        kept = _code_history.pop(conversation, [])
+        _code_history[conversation] = kept
+        while len(_code_history) > _MAX_CONVERSATIONS:
+            del _code_history[next(iter(_code_history))]
         for block in blocks:
-            _code_history.append({
+            kept.append({
                 "language": block["language"],
                 "code": block["code"],
                 "names": block.get("names", set()),
             })
             # Trim history
-            while len(_code_history) > max_history:
-                _code_history.pop(0)
+            while len(kept) > max_history:
+                kept.pop(0)
 
     return text, diffs_inserted
 
@@ -395,7 +404,7 @@ def hook_post_inference(ctx: Any) -> dict[str, Any] | None:
     max_history = config.get("max_history", _DEFAULT_MAX_HISTORY)
 
     annotated, diff_count = annotate_response(
-        response, threshold, show_stats, max_history,
+        response, threshold, show_stats, max_history, getattr(ctx, "conversation_id", None) or "",
     )
 
     if diff_count == 0:
@@ -423,6 +432,5 @@ def init() -> None:
 
 def shutdown() -> None:
     """Plugin shutdown: clear history."""
-    global _code_history
     with _history_lock:
         _code_history.clear()

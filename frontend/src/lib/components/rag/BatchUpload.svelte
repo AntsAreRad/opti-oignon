@@ -56,6 +56,7 @@
 		if (!SUPPORTED_EXTENSIONS.has(ext)) {
 			return `Unsupported file type: ${ext}`;
 		}
+		if (file.size === 0) return 'This file is empty';
 		if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
 			return `File too large: ${(file.size / (1024 * 1024)).toFixed(1)}MB (max ${MAX_FILE_SIZE_MB}MB)`;
 		}
@@ -233,7 +234,7 @@
 		</div>
 		<p class="text-sm" style="color: var(--oo-fg-secondary);">
 			Drag and drop files here or
-			<label class="underline cursor-pointer" style="color: var(--oo-acc-600);">
+			<label class="underline cursor-pointer" style="color: var(--oo-acc-ink);">
 				browse
 				<input
 					id="batch-file-input"

@@ -83,9 +83,35 @@ config_schema:
 | `entry_point` | Yes | Relative path to the Python file (must end in `.py`) |
 | `hooks` | No | List of hook points this plugin uses |
 | `permissions` | No | List of permissions requested |
+| `commands` | No | The commands the chat suggests: a list of `usage` and `about` |
 | `dependencies` | No | List of other plugin names required |
 | `min_opti_version` | No | Minimum Opti-Oignon version (default: `1.0.0`) |
 | `config_schema` | No | Configuration schema for user-editable settings |
+
+### Commands
+
+A command typed alone in the chat goes to the plugin that declares it, and to
+no model. The plugin answers it in its `tool_call` hook, which receives the
+whole line in `user_input` (`tool_name` is then empty), and returns its text in
+`response`. The answer is shown above the message field and is not part of the
+conversation.
+
+```yaml
+hooks:
+  - tool_call
+commands:
+  - usage: "/count <words>"
+    about: Count the words
+```
+
+### Reading the Answers
+
+A plugin without the `inference_content` permission receives a placeholder in
+place of the questions and the answers, and what it returns in their place is
+dropped. One that has it may return another `response` from `post_inference`:
+the chat shows that text, says which plugins changed it, and keeps the model's
+own words one click away. Later turns read the model's words, never the
+plugins'.
 
 ### Name Rules
 
@@ -295,7 +321,7 @@ entry_point: "entry_point.py"
 hooks:
   - post_inference
 permissions:
-  - conversation_read
+  - inference_content
 config_schema:
   show_count:
     type: "boolean"

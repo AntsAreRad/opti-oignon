@@ -1,34 +1,79 @@
 <!--
-  ChatInput.svelte
-  Text input with auto-resize, send, cancel, retry, and image upload.
-  Integrates ChatControlBar above the input area.
-  Image upload button with thumbnails.
-  Ctrl+Enter global send shortcut support.
-  Mobile responsive -- full-width, 44px touch targets, enterkeyhint, safe-area.
+  ChatInput.svelte -- where a message is written: one form.
+
+  "+" takes any file: an image travels with the message as an image, any
+  other file as a document of its own beside the words. Files also come by
+  paste or by a drop anywhere on the window, through the same path; each is
+  shown while it is read, and one that is refused says why. The four options,
+  the armed pipeline and the context gauge sit under the text; Send becomes
+  Stop while a reply streams.
+
   The textarea stays usable while a reply streams: the next message can be
   written meanwhile, and sending it waits for the reply's end (canSend).
+  When the reply ends, focus comes back to the text if it was on Stop.
+
   Every edit is tracked through $lib/pasteRanges: what the user pasted or
   dropped, rather than typed, is sent as pasted ranges beside the text, and
   the server saves it as a document part of the turn.
+
+  A message that starts with a command of an enabled plugin goes to that
+  plugin: no model reads it, and the reply stands above the composer, out of
+  the conversation. Typing "/" lists them. A command that was pasted is text.
+
+  The message goes to `submit`, and the composer empties only once it was
+  taken: nothing written is lost when a chat could not be started. On Home
+  (`home`) the text is larger and no context is measured.
 -->
 <script lang="ts">
-	import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
-	import ChatControlBar from './ChatControlBar.svelte';
-	import { validateImageFile, isImageFile, imageToBase64 } from '$lib/api/files';
-	import { toastError } from '$lib/stores/notifications';
+	import { afterNavigate } from '$app/navigation';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import Button from '$lib/ds/Button.svelte';
+	import IconButton from '$lib/ds/IconButton.svelte';
 	import Icon from '$lib/ds/Icon.svelte';
-	import type { AttachedImage } from '$lib/types';
-	import { applyEdit, editBetween, isTypedInput, sendable, typedCommand, type Range } from '$lib/pasteRanges';
+	import ComposerOptions from './ComposerOptions.svelte';
+	import CommandReply from '$lib/components/plugins/CommandReply.svelte';
+	import ContextGauge from './ContextGauge.svelte';
+	import PipelineChip from './PipelineChip.svelte';
+	import {
+		imageToBase64,
+		isImageFile,
+		uploadFile,
+		validateFile,
+		validateImageFile
+	} from '$lib/api/files';
+	import { runPluginCommand } from '$lib/api/plugins';
+	import { parseApiError } from '$lib/api/errorHandler';
+	import { looksLikeCommand, suggested, written, type PluginCommand } from '$lib/plugins/words';
+	import { activeConversationId } from '$lib/stores/conversations';
+	import { toastError } from '$lib/stores/notifications';
+	import { commandsKnown, pluginCommands, wantCommands } from '$lib/stores/plugins';
+	import { isPhone } from '$lib/stores/ui';
+	import type { AttachedFile, AttachedImage } from '$lib/types';
+	import type { ComposedMessage } from '$lib/chat/composed';
+	import { FOCUS_COMPOSER } from '$lib/nav/newChat';
+	import { applyEdit, editBetween, isTypedInput, sendable, commandOf, typedCommand, type Range } from '$lib/pasteRanges';
 
 	export let disabled: boolean = false;
 	export let isStreaming: boolean = false;
-	export let canRetry: boolean = false;
+	/** Home's composer, which starts a chat. */
+	export let home: boolean = false;
+	/** Takes the message; false keeps it here. */
+	export let submit: (message: ComposedMessage) => Promise<boolean>;
+	/** Stops the reply being written. */
+	export let stop: () => void = () => {};
+	/** Nothing can be sent for now; writing goes on. */
+	export let waiting: boolean = false;
+	/** What the empty field says, when the page has its own words for it. */
+	export let prompt: string | undefined = undefined;
+	/** A document the page puts in, once; it can be taken off as any other. */
+	export let given: AttachedFile | null = null;
+	let taken: AttachedFile | null = null;
 
-	const dispatch = createEventDispatcher<{
-		send: { text: string; images: string[]; pasted: Range[] };
-		cancel: void;
-		retry: void;
-	}>();
+	/** The most files one choice, paste or drop may bring. */
+	const MAX_BATCH = 10;
+	/** The most documents the server takes with one message. */
+	const MAX_DOCUMENTS = 10;
+	const MAX_HEIGHT = 208;
 
 	let inputText = '';
 	// What the user pasted or dropped in the text, the text as last tracked,
@@ -37,28 +82,41 @@
 	let tracked = '';
 	let selection: { start: number; end: number } | null = null;
 	let textarea: HTMLTextAreaElement;
-	let imageInput: HTMLInputElement;
+	let fileInput: HTMLInputElement;
+	let actions: HTMLElement;
 
-	// Detect /code slash command for visual feedback: typed, since a /code
-	// the user pasted starts nothing.
-	$: isCodeCommand = typedCommand(inputText, pastedRanges, '/code');
-
-	// Attached images
 	let attachedImages: AttachedImage[] = [];
+	let attachedFiles: AttachedFile[] = [];
+	$: if (given !== taken) {
+		taken = given;
+		if (given) attachedFiles = [...attachedFiles, given];
+	}
+	/** The files being read, by name. */
+	let reading: { id: number; name: string; image: boolean }[] = [];
+	let nextId = 0;
+	let gone = false;
 
-	const MIN_ROWS = 1;
-	const MAX_ROWS = 6;
-	const LINE_HEIGHT = 24;
-
-	$: canSend = (inputText.trim().length > 0 || attachedImages.length > 0) && !disabled && !isStreaming;
+	// /code starts the coding agent when typed; one the user pasted starts nothing.
+	$: isCodeCommand = typedCommand(inputText, pastedRanges, '/code');
+	// The plugin's command the message starts with, typed as /code is.
+	$: command = commandOf(inputText, pastedRanges, $pluginCommands);
+	$: choices = submitting || hasAttachments || pastedRanges.length > 0 ? [] : suggested(inputText, $pluginCommands);
+	let answered: { command: string; plugin: string; text: string } | null = null;
+	// A plugin's reply stays with the chat it was asked in.
+	$: chat = home || !$activeConversationId ? null : String($activeConversationId);
+	let answeredIn: string | null = null;
+	$: if (answered && chat !== answeredIn) answered = null;
+	$: hasAttachments = attachedImages.length + attachedFiles.length > 0;
+	/** The message is with `submit`: neither changed nor sent twice meanwhile. */
+	let submitting = false;
+	$: canSend =
+		(inputText.trim().length > 0 || attachedImages.length > 0) &&
+		!disabled && !isStreaming && !waiting && !submitting && reading.length === 0;
 
 	function autoResize() {
 		if (!textarea) return;
 		textarea.style.height = 'auto';
-		const maxHeight = MAX_ROWS * LINE_HEIGHT;
-		const minHeight = MIN_ROWS * LINE_HEIGHT;
-		const newHeight = Math.min(Math.max(textarea.scrollHeight, minHeight), maxHeight);
-		textarea.style.height = `${newHeight}px`;
+		textarea.style.height = `${Math.min(textarea.scrollHeight, MAX_HEIGHT)}px`;
 	}
 
 	// The selection an edit is made in, read before the edit; a change the
@@ -89,333 +147,512 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		// Ctrl+Enter or Cmd+Enter: send message
-		if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-			event.preventDefault();
-			handleSend();
-			return;
-		}
-		// Enter (without Shift): send message
-		if (event.key === 'Enter' && !event.shiftKey) {
-			event.preventDefault();
-			handleSend();
-			return;
-		}
+		// Enter sends, with or without Ctrl or Cmd; Shift+Enter is a new line.
+		// While an input method composes, Enter is its own.
+		if (event.key !== 'Enter' || event.isComposing) return;
+		if (event.shiftKey && !event.ctrlKey && !event.metaKey) return;
+		event.preventDefault();
+		handleSend();
 	}
 
-	function handleSend() {
+	function choose(one: PluginCommand) {
+		inputText = written(one.usage);
+		tracked = inputText;
+		pastedRanges = [];
+		textarea?.focus();
+	}
+
+	/** Gives the message to its plugin; it stays written when the plugin does not take it. */
+	async function giveCommand() {
+		if (!command) return;
+		// In the plugin's own spelling, however it was typed.
+		const text = command.command + inputText.trim().slice(command.command.length);
+		const asked = chat;
+		submitting = true;
+		try {
+			const reply = await runPluginCommand(text, asked);
+			if (gone) return;
+			answeredIn = asked;
+			// A token given to a plugin is not shown again.
+			answered = { command: text.startsWith('/gh auth ') ? '/gh auth' : text.split('\n')[0].slice(0, 80), ...reply };
+			inputText = '';
+			tracked = '';
+			pastedRanges = [];
+			await tick();
+			autoResize();
+		} catch (error) {
+			if (!gone) toastError(parseApiError(error, 'running the command').message);
+		} finally {
+			submitting = false;
+		}
+		await tick();
+		if (!gone) textarea?.focus();
+	}
+
+	async function handleSend() {
 		if (!canSend) return;
+		if (!command && pastedRanges.length === 0 && looksLikeCommand(inputText)) {
+			submitting = true;
+			const known = await commandsKnown();
+			submitting = false;
+			await tick();
+			if (gone) return;
+			if (!known) {
+				toastError('The plugins\' commands could not be read. Nothing was sent: try again.');
+				return;
+			}
+		}
+		if (command && hasAttachments) {
+			toastError(`${command.command} takes no file: remove it first`);
+			return;
+		}
+		if (command) return giveCommand();
 		const { text, pasted } = sendable(inputText, pastedRanges);
-		const images = attachedImages.map((img) => img.base64_data);
+		const images = attachedImages.map((image) => image.base64_data);
+		const documents = attachedFiles.map(({ filename, content }) => ({ filename, content }));
+		const message: ComposedMessage = { text, images, pasted, documents };
+		submitting = true;
+		const taken = await submit(message);
+		submitting = false;
+		if (!taken || gone) return;
 		inputText = '';
 		tracked = '';
 		pastedRanges = [];
-		clearAttachedImages();
+		clearAttachments();
 		if (textarea) textarea.style.height = 'auto';
-		dispatch('send', { text, images, pasted });
 	}
 
-	function handleCancel() {
-		dispatch('cancel');
-	}
-
-	function handleRetry() {
-		dispatch('retry');
-	}
-
-	// Image handling
-	function handleImageClick() {
-		if (!disabled && !isStreaming && imageInput) {
-			imageInput.click();
+	// Stop leaves the page with the reply it stops: focus that was on it
+	// goes to the text, not to the top of the page.
+	let wasStreaming = false;
+	$: if (wasStreaming !== isStreaming) {
+		wasStreaming = isStreaming;
+		if (!isStreaming && typeof document !== 'undefined' && actions?.contains(document.activeElement)) {
+			void tick().then(() => textarea?.focus());
 		}
 	}
 
-	async function handleImageChange(event: Event) {
-		const input = event.target as HTMLInputElement;
-		if (!input.files) return;
-		await processImageFiles(input.files);
-		input.value = '';
+	// -- Attachments: one path for a choice, a paste and a drop. ----------------
+	async function addFiles(files: File[]) {
+		if (disabled || submitting || files.length === 0) return;
+		if (files.length > MAX_BATCH) {
+			toastError(`Too many files: ${files.length} (max ${MAX_BATCH} at once)`);
+			return;
+		}
+		const documents =
+			attachedFiles.length +
+			reading.filter((entry) => !entry.image).length +
+			files.filter((file) => !isImageFile(file)).length;
+		if (documents > MAX_DOCUMENTS) {
+			toastError(`A message carries at most ${MAX_DOCUMENTS} documents`);
+			return;
+		}
+		await Promise.all(files.map(addFile));
 	}
 
-	async function processImageFiles(files: FileList) {
-		const skippedNonImage: string[] = [];
-		for (const file of Array.from(files)) {
-			if (!isImageFile(file)) {
-				skippedNonImage.push(file.name);
-				continue;
-			}
-
-			const error = validateImageFile(file);
-			if (error) {
-				toastError(`${file.name}: ${error}`);
-				continue;
-			}
-
-			try {
+	async function addFile(file: File) {
+		const image = isImageFile(file);
+		const refusal = image ? validateImageFile(file) : validateFile(file);
+		if (refusal) {
+			toastError(`${file.name}: ${refusal}`);
+			return;
+		}
+		const id = nextId++;
+		reading = [...reading, { id, name: file.name, image }];
+		// Taken off the list, or left with the page, while it was read: dropped.
+		const wanted = () => !gone && reading.some((entry) => entry.id === id);
+		try {
+			if (image) {
 				const base64 = await imageToBase64(file);
-				const previewUrl = URL.createObjectURL(file);
-
-				const attached: AttachedImage = {
-					filename: file.name,
-					base64_data: base64,
-					mime_type: file.type || 'image/png',
-					size_bytes: file.size,
-					preview_url: previewUrl,
-				};
-
-				attachedImages = [...attachedImages, attached];
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : 'Unknown error';
-				toastError(`Failed to process "${file.name}": ${msg}. Try a different image format.`);
+				if (!wanted()) return;
+				attachedImages = [
+					...attachedImages,
+					{
+						filename: file.name,
+						base64_data: base64,
+						mime_type: file.type || 'image/png',
+						size_bytes: file.size,
+						preview_url: URL.createObjectURL(file)
+					}
+				];
+			} else {
+				const { filename, content, size_bytes, extension } = await uploadFile(file);
+				if (!wanted()) return;
+				attachedFiles = [...attachedFiles, { filename, content, size_bytes, extension }];
 			}
-		}
-		// Inform user about skipped non-image files
-		if (skippedNonImage.length > 0) {
-			const names = skippedNonImage.length <= 3
-				? skippedNonImage.join(', ')
-				: `${skippedNonImage.slice(0, 2).join(', ')} and ${skippedNonImage.length - 2} more`;
-			toastError(`Skipped non-image files: ${names}. Only images are accepted here.`);
+		} catch (error) {
+			if (wanted()) toastError(`${file.name}: ${error instanceof Error ? error.message : 'it could not be read'}`);
+		} finally {
+			reading = reading.filter((entry) => entry.id !== id);
 		}
 	}
 
 	function removeImage(index: number) {
-		const removed = attachedImages[index];
-		if (removed?.preview_url) {
-			URL.revokeObjectURL(removed.preview_url);
-		}
+		const url = attachedImages[index]?.preview_url;
+		if (url) URL.revokeObjectURL(url);
 		attachedImages = attachedImages.filter((_, i) => i !== index);
+		textarea?.focus();
 	}
 
-	function clearAttachedImages() {
-		for (const img of attachedImages) {
-			if (img.preview_url) URL.revokeObjectURL(img.preview_url);
+	function removeFile(index: number) {
+		attachedFiles = attachedFiles.filter((_, i) => i !== index);
+		textarea?.focus();
+	}
+
+	function stopReading(id: number) {
+		reading = reading.filter((entry) => entry.id !== id);
+		textarea?.focus();
+	}
+
+	function clearAttachments() {
+		for (const image of attachedImages) {
+			if (image.preview_url) URL.revokeObjectURL(image.preview_url);
 		}
 		attachedImages = [];
+		attachedFiles = [];
+	}
+
+	function handleChosen(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const files = Array.from(input.files ?? []);
+		// Cleared at once, so the same file can be chosen again.
+		input.value = '';
+		void addFiles(files);
+	}
+
+	function handlePaste(event: ClipboardEvent) {
+		const data = event.clipboardData;
+		if (!data) return;
+		// A copy from a sheet or a document carries its text, its rich text and
+		// a picture of it: the text is what is pasted. A file copied from a file
+		// manager may carry its name as plain text: the file is what is pasted.
+		if (data.types.includes('text/plain') && data.types.includes('text/html')) return;
+		const files = Array.from(data.files);
+		if (files.length === 0) return;
+		event.preventDefault();
+		void addFiles(files);
+	}
+
+	// A drop anywhere on the window; enters and leaves are counted, since
+	// each child element crossed says one of each.
+	let dragDepth = 0;
+	$: dropping = dragDepth > 0;
+
+	function carriesFiles(event: DragEvent): boolean {
+		return !disabled && Array.from(event.dataTransfer?.types ?? []).includes('Files');
+	}
+	function handleDragEnter(event: DragEvent) {
+		if (!carriesFiles(event)) return;
+		event.preventDefault();
+		dragDepth += 1;
+	}
+	function handleDragOver(event: DragEvent) {
+		if (carriesFiles(event)) event.preventDefault();
+	}
+	function handleDragLeave(event: DragEvent) {
+		if (carriesFiles(event)) dragDepth = Math.max(0, dragDepth - 1);
+	}
+	function handleDrop(event: DragEvent) {
+		dragDepth = 0;
+		// A panel that takes files of its own has already taken this one.
+		if (!carriesFiles(event) || event.defaultPrevented) return;
+		event.preventDefault();
+		void addFiles(Array.from(event.dataTransfer?.files ?? []));
 	}
 
 	function formatSize(bytes: number): string {
-		if (bytes < 1024) return `${bytes}B`;
-		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+		if (bytes < 1024) return `${bytes} B`;
+		if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	}
 
-	// Handle image paste (Ctrl+V)
-	function handlePaste(event: ClipboardEvent) {
-		const items = event.clipboardData?.items;
-		if (!items) return;
-
-		const imageFiles: File[] = [];
-		for (const item of Array.from(items)) {
-			if (item.type.startsWith('image/')) {
-				const file = item.getAsFile();
-				if (file) imageFiles.push(file);
-			}
-		}
-
-		if (imageFiles.length > 0) {
-			event.preventDefault();
-			const dt = new DataTransfer();
-			for (const f of imageFiles) dt.items.add(f);
-			processImageFiles(dt.files);
-		}
-	}
-
-	// Handle image drag-and-drop
-	let isDragOver = false;
-
-	function handleDragOver(event: DragEvent) {
-		event.preventDefault();
-		if (!disabled && !isStreaming) isDragOver = true;
-	}
-
-	function handleDragLeave() {
-		isDragOver = false;
-	}
-
-	function handleDrop(event: DragEvent) {
-		event.preventDefault();
-		isDragOver = false;
-		if (disabled || isStreaming) return;
-		const files = event.dataTransfer?.files;
-		if (files) {
-			const dt = new DataTransfer();
-			for (const f of Array.from(files)) {
-				if (isImageFile(f)) dt.items.add(f);
-			}
-			if (dt.files.length > 0) {
-				processImageFiles(dt.files);
-			}
-		}
-	}
-
-	// Listen for global Ctrl+Enter send event (from KeyboardShortcuts)
-	function handleGlobalSend() {
-		handleSend();
-	}
-
+	// The send shortcut reaches the composer as a window event.
+	const takeFocus = () => textarea?.focus();
+	// Arriving on a page, the router gives focus back to its body: the text takes it after that.
+	// On a phone, focus would open the keyboard over the conversation.
+	afterNavigate(() => {
+		if (!$isPhone) takeFocus();
+	});
 	onMount(() => {
-		if (textarea) textarea.focus();
-		window.addEventListener('opti-send-message', handleGlobalSend);
+		wantCommands();
+		window.addEventListener(FOCUS_COMPOSER, takeFocus);
+		window.addEventListener('opti-send-message', handleSend);
 	});
 
 	onDestroy(() => {
-		clearAttachedImages();
-		window.removeEventListener('opti-send-message', handleGlobalSend);
+		gone = true;
+		clearAttachments();
+		if (typeof window === 'undefined') return;
+		window.removeEventListener('opti-send-message', handleSend);
+		window.removeEventListener(FOCUS_COMPOSER, takeFocus);
 	});
 </script>
 
-<!-- Hidden image input -->
-<input
-	bind:this={imageInput}
-	type="file"
-	class="hidden"
-	accept="image/png,image/jpeg,image/gif,image/webp,image/bmp"
-	multiple
-	on:change={handleImageChange}
-/>
-
-<!-- svelte-ignore a11y-no-static-element-interactions -->
-<div
-	class="flex flex-col gap-1 relative"
+<svelte:window
+	on:dragenter={handleDragEnter}
 	on:dragover={handleDragOver}
 	on:dragleave={handleDragLeave}
 	on:drop={handleDrop}
->
-	<!-- Drag overlay -->
-	{#if isDragOver}
-		<div class="absolute inset-0 z-10 flex items-center justify-center
-			rounded-xl pointer-events-none"
-			style="background-color: var(--oo-warning-bg); border: 2px dashed var(--oo-warning-bd);">
-			<div class="flex items-center gap-2 text-sm font-medium" style="color: var(--oo-acc-400);">
-				<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-					<path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-				</svg>
-				Drop images here
-			</div>
-		</div>
-	{/if}
+/>
 
-	<!-- Control bar -->
-	<ChatControlBar />
-
-	<!-- Image preview thumbnails (improved size and quality) -->
-	{#if attachedImages.length > 0}
-		<div class="flex flex-wrap gap-2 px-1">
-			{#each attachedImages as img, i}
-				<div class="relative group">
-					<img
-						src={img.preview_url}
-						alt={img.filename}
-						class="w-20 h-20 object-cover rounded-xl"
-						style="border: 1px solid var(--oo-bd-default);"
-					/>
-					<span class="absolute bottom-0 left-0 right-0 text-center text-[9px]
-						bg-surface-800/80 text-surface-200 rounded-b-xl py-0.5 truncate px-0.5">
-						{formatSize(img.size_bytes)}
-					</span>
-					<button
-						on:click|stopPropagation={() => removeImage(i)}
-						class="absolute -top-1.5 -right-1.5 w-5 h-5 flex items-center justify-center
-							rounded-full bg-[var(--oo-error)] text-[var(--oo-fg-on-semantic)] text-xs
-							opacity-0 group-hover:opacity-100 transition-opacity"
-						title="Remove image"
-					>
-						<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
-							<path d="M6 18L18 6M6 6l12 12" />
-						</svg>
-					</button>
-				</div>
-			{/each}
-		</div>
-	{/if}
-
-	<div class="flex items-end gap-1 sm:gap-2">
-		<!-- Image upload button -- touch-friendly -->
-		<button
-			on:click={handleImageClick}
-			disabled={disabled || isStreaming}
-			class="shrink-0 p-2 rounded-lg transition-colors touch-target
-				disabled:opacity-30 disabled:cursor-not-allowed"
-			style="color: var(--oo-fg-muted);"
-			title="Attach image (or paste/drag)"
-			aria-label="Attach image"
-		>
-			<Icon name="image" size="sm" />
-		</button>
-
-		<!-- Textarea -- full-width mobile, enterkeyhint for mobile keyboard -->
-		<div class="flex-1 relative">
-			<!-- /code slash command indicator -->
-			{#if isCodeCommand}
-				<div class="absolute -top-5 left-1 flex items-center gap-1 text-xs px-1.5 py-0.5 rounded z-10"
-					style="background-color: var(--oo-sage-bg); color: var(--oo-sage); border: 1px solid var(--oo-sage-bd);">
-					<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-						<path d="M16 18l2-2-2-2" /><path d="M8 6L6 8l2 2" />
-						<path d="M14.5 4l-5 16" />
-					</svg>
-					Code Agent
-				</div>
-			{/if}
-			<textarea
-				bind:this={textarea}
-				bind:value={inputText}
-				on:beforeinput={handleBeforeInput}
-				on:input={handleInput}
-				on:keydown={handleKeydown}
-				on:paste={handlePaste}
-				enterkeyhint="send"
-				placeholder={isStreaming ? 'Generating...' : attachedImages.length > 0 ? 'Describe the image...' : 'Type a message...'}
-				disabled={disabled}
-				rows={MIN_ROWS}
-				class="w-full text-sm rounded-xl outline-none resize-none
-					disabled:opacity-50 disabled:cursor-not-allowed"
-				style="background-color: var(--oo-input-bg); color: var(--oo-fg-primary);
-					padding: 0.625rem 1rem; border: 1px solid var(--oo-input-bd);
-					line-height: {LINE_HEIGHT}px; max-height: {MAX_ROWS * LINE_HEIGHT}px;
-					font-family: var(--oo-font-sans); font-size: max(16px, var(--oo-text-md));"
-			/>
-		</div>
-
-		<!-- Send/stop button -- 44x44px touch target -->
-		{#if isStreaming}
-			<button
-				on:click={handleCancel}
-				class="shrink-0 rounded-xl transition-colors touch-target"
-				style="background-color: var(--oo-error-bg); color: var(--oo-error);
-					width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;"
-				title="Stop generation"
-				aria-label="Stop generation"
-			>
-				<Icon name="square" size="md" />
-			</button>
-		{:else}
-			<button
-				on:click={handleSend}
-				disabled={!canSend}
-				class="shrink-0 rounded-xl transition-colors touch-target
-					disabled:opacity-30 disabled:cursor-not-allowed"
-				style="background-color: var(--oo-btn-primary-bg); color: var(--oo-btn-primary-fg);
-					width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;"
-				title="Send (Enter or Ctrl+Enter)"
-				aria-label="Send message"
-			>
-				<Icon name="send" size="md" />
-			</button>
-		{/if}
+{#if dropping}
+	<div class="oo-composer-drop" aria-hidden="true">
+		<p>Drop files to attach them</p>
 	</div>
+{/if}
 
-	<!-- Retry button -->
-	{#if canRetry && !isStreaming}
-		<button
-			on:click={handleRetry}
-			class="self-center inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs
-				transition-colors touch-target"
-			style="color: var(--oo-fg-muted);"
-			title="Regenerate response"
-			aria-label="Regenerate response"
-		>
-			<Icon name="refresh-cw" size="sm" />
-			Regenerate
-		</button>
+<input bind:this={fileInput} type="file" class="hidden" tabindex="-1" aria-hidden="true" multiple on:change={handleChosen} />
+
+{#if answered}
+	<CommandReply {...answered} on:close={() => { answered = null; textarea?.focus(); }} />
+{/if}
+{#if choices.length > 0}
+	<ul class="oo-composer-commands" aria-label="Plugin commands">
+		{#each choices as one (one.usage)}
+			<li>
+				<Button variant="ghost" size="sm" block on:click={() => choose(one)}><code>{one.usage}</code><span>{one.about}</span></Button>
+			</li>
+		{/each}
+	</ul>
+{/if}
+
+<div class="oo-composer" data-home={home ? 'true' : undefined}>
+	{#if hasAttachments || reading.length > 0}
+		<ul class="oo-composer-attached" aria-label="Attached files">
+			{#each attachedImages as image, index (image.preview_url)}
+				<li class="oo-composer-image">
+					<img src={image.preview_url} alt={image.filename} />
+					<IconButton icon="x" size={$isPhone ? 'lg' : 'md'} label={`Remove ${image.filename}`} on:click={() => removeImage(index)} />
+				</li>
+			{/each}
+			{#each attachedFiles as file, index}
+				<li class="oo-composer-file">
+					<Icon name="paperclip" size="sm" />
+					<span class="oo-composer-filename">{file.filename}</span>
+					<span class="oo-composer-size">{formatSize(file.size_bytes)}</span>
+					<IconButton icon="x" size={$isPhone ? 'lg' : 'md'} label={`Remove ${file.filename}`} on:click={() => removeFile(index)} />
+				</li>
+			{/each}
+			{#each reading as entry (entry.id)}
+				<li class="oo-composer-file">
+					<Icon name="paperclip" size="sm" />
+					<span class="oo-composer-filename">{entry.name}</span>
+					<span class="oo-composer-size">Reading</span>
+					<IconButton icon="x" size={$isPhone ? 'lg' : 'md'} label={`Remove ${entry.name}`} on:click={() => stopReading(entry.id)} />
+				</li>
+			{/each}
+		</ul>
 	{/if}
+
+	<PipelineChip />
+
+	<textarea
+		bind:this={textarea}
+		bind:value={inputText}
+		on:beforeinput={handleBeforeInput}
+		on:input={handleInput}
+		on:keydown={handleKeydown}
+		on:paste={handlePaste}
+		enterkeyhint="send"
+		aria-label="Message"
+		placeholder={attachedImages.length > 0 ? 'Ask about the image' : prompt ? prompt : home ? 'What would you like to do?' : 'Write a message'}
+		{disabled}
+		readonly={submitting}
+		rows="1"
+	/>
+
+	<div class="oo-composer-row">
+		<IconButton icon="plus" size={$isPhone ? 'lg' : 'md'} label="Attach files" {disabled} on:click={() => fileInput?.click()} />
+		<ComposerOptions />
+		<div class="oo-composer-end" bind:this={actions}>
+			{#if isCodeCommand}<span class="oo-composer-command">Coding agent</span>{/if}
+			{#if command && !hasAttachments}<span class="oo-composer-command">{command.plugin}</span>{/if}
+			{#if !home}<ContextGauge />{/if}
+			{#if isStreaming}
+				<IconButton icon="stop-fill" size="lg" variant="primary" label="Stop the reply" on:click={() => stop()} />
+			{:else}
+				<IconButton icon="arrow-up" size="lg" variant="primary" label={home ? 'Start chat' : 'Send'} disabled={!canSend} on:click={handleSend} />
+			{/if}
+		</div>
+	</div>
 </div>
+
+<style>
+	.oo-composer-commands {
+		max-height: 40vh;
+		margin: 0 0 var(--oo-space-2);
+		padding: var(--oo-space-1);
+		overflow-y: auto;
+		border-radius: var(--oo-radius-lg);
+		background-color: var(--oo-bg-elevated);
+		list-style: none;
+	}
+	.oo-composer-commands code {
+		margin-inline-end: var(--oo-space-3);
+	}
+	.oo-composer-commands span {
+		color: var(--oo-fg-secondary);
+	}
+	.oo-composer {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-2);
+		padding: var(--oo-space-3);
+		border: 1px solid var(--oo-bd-default);
+		border-radius: 28px;
+		background-color: var(--oo-bg-surface);
+	}
+	.oo-composer:focus-within {
+		border-color: var(--oo-acc-mark);
+	}
+	.oo-composer textarea {
+		width: 100%;
+		max-height: 208px;
+		padding: var(--oo-space-3) var(--oo-space-4) 0;
+		border: 0;
+		outline: none;
+		resize: none;
+		background-color: transparent;
+		color: var(--oo-fg-primary);
+		font-family: var(--oo-font-sans);
+		font-size: 16px;
+		line-height: 26px;
+	}
+	.oo-composer[data-home='true'] textarea {
+		font-family: var(--oo-font-serif);
+		font-size: 23px;
+		line-height: 32px;
+	}
+	.oo-composer textarea::placeholder {
+		color: var(--oo-fg-secondary);
+		opacity: 1;
+	}
+	.oo-composer-row > :global(.oo-icon-btn) {
+		align-self: center;
+	}
+	.oo-composer-row {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--oo-space-1);
+		min-width: 0;
+	}
+	.oo-composer-end {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: var(--oo-space-2);
+		margin-inline-start: auto;
+	}
+	.oo-composer-command {
+		color: var(--oo-acc-ink);
+		font-size: var(--oo-text-sm);
+		white-space: nowrap;
+	}
+	/* On a phone: what is attached, then the plus, the text and the send on one line, then the options on theirs. */
+	@media (max-width: 767.98px) {
+		.oo-composer {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			align-items: end;
+			gap: var(--oo-space-1) var(--oo-space-2);
+			padding: var(--oo-space-2);
+		}
+		.oo-composer > :global(*) {
+			grid-column: 1 / -1;
+		}
+		.oo-composer-row {
+			display: contents;
+		}
+		.oo-composer textarea,
+		.oo-composer[data-home='true'] textarea {
+			grid-row: 3;
+			grid-column: 2;
+			padding: 9px 0;
+			font-size: 17px;
+			line-height: 26px;
+		}
+		.oo-composer textarea::placeholder {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.oo-composer-row > :global(.oo-icon-btn) {
+			grid-row: 3;
+			grid-column: 1;
+			align-self: end;
+		}
+		.oo-composer-end {
+			grid-row: 3;
+			grid-column: 3;
+		}
+		.oo-composer-row > :global(.oo-composer-options) {
+			grid-row: 4;
+			grid-column: 1 / -1;
+		}
+		/* The text keeps its width: the command is already read in it. */
+		.oo-composer-command {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+	.oo-composer-attached {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--oo-space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.oo-composer-image {
+		position: relative;
+	}
+	.oo-composer-image img {
+		width: 80px;
+		height: 80px;
+		object-fit: cover;
+		border-radius: var(--oo-radius-lg);
+	}
+	.oo-composer-image :global(.oo-icon-btn) {
+		position: absolute;
+		top: 0;
+		right: 0;
+		background-color: var(--oo-bg-surface);
+	}
+	.oo-composer-file {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--oo-space-2);
+		max-width: 100%;
+		min-height: 36px;
+		padding-inline: var(--oo-space-4) var(--oo-space-1);
+		border: 1px solid var(--oo-edge);
+		border-radius: var(--oo-radius-full);
+		background-color: var(--oo-bg-elevated);
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-composer-filename {
+		overflow: hidden;
+		max-width: 14rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.oo-composer-size {
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-xs);
+	}
+	.oo-composer-drop {
+		position: fixed;
+		inset: 0;
+		z-index: var(--oo-z-overlay);
+		display: grid;
+		place-items: center;
+		background-color: color-mix(in srgb, var(--oo-bg-base) 85%, transparent);
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-lg);
+		pointer-events: none;
+	}
+</style>

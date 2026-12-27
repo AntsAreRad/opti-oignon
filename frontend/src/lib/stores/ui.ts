@@ -11,18 +11,24 @@
 
 import { writable } from 'svelte/store';
 
+/** The one question that says whether the screen is a phone's. */
+export const PHONE_QUERY = '(max-width: 767.98px)';
+
+const phoneNow = typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches;
+
 /**
  * The sidebar: on a desktop, expanded (true) or the 72 px rail (false), and
  * mounted either way; on a phone, the drawer open (true) or shut (false).
  */
-export const sidebarOpen = writable<boolean>(true);
+export const sidebarOpen = writable<boolean>(!phoneNow);
 
 /**
  * Whether the shell is drawn for a phone (under 768 px): a header holding
  * the stop and the drawer's opener, the sidebar as a drawer. The shell sets
- * it from the viewport's width.
+ * it from the viewport's width; it is known before the first paint, so a
+ * phone never draws the desktop's shell.
  */
-export const isPhone = writable<boolean>(false);
+export const isPhone = writable<boolean>(phoneNow);
 
 /**
  * Whether motion should be reduced: the user's motion choice, or the

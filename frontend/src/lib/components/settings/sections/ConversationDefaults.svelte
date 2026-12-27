@@ -6,14 +6,14 @@
   This is where the legacy "Quick" tab content now lives (spec 5.5: the
   default model, temperature, code execution, memory injection and the
   one-click system presets were scattered across quick / prompt / presets and
-  the runtime ChatControlBar). Each toggle here is the effective application
-  default that the per-conversation ChatControlBar toggles start from.
+  the chat's control bar). The switches the server holds for everyone have a
+  group of their own (components/workshop/ServerSwitches.svelte).
 
   Controls apply immediately with a toast (spec 5.9). Built on the ds
   primitives (Switch, Input, Button) inside SettingsGroup wrappers. A preset
   applied, or the configuration reloaded from disk, is followed by a read
   of what it changed (lib/stores/configRefresh.ts): the chat's models and
-  default model, the feature map, the backends, the control bar's switches.
+  default model, the feature map, the backends, the server-wide switches.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -262,7 +262,7 @@
 		<SettingsGroup
 			id="conversation-defaults"
 			title="Defaults for new conversations"
-			description="The starting values every new conversation inherits. Per-conversation overrides live in the chat control bar."
+			description="The starting values every new conversation inherits. The chat screen changes them for its own messages."
 			onReset={resetDefaults}
 		>
 			{#if loading}

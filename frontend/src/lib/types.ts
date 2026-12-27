@@ -4,6 +4,8 @@
  * Each interface mirrors its Python counterpart for type-safe API communication.
  */
 
+import type { PluginCommand } from '$lib/plugins/words';
+
 // -- Conversations --
 
 export interface ConversationSummary {
@@ -76,6 +78,50 @@ export interface MessageItem {
 	steps?: PipelineStepFrame[];  // The steps' record the reply's done carried
 	duration_ms?: number;  // The reply's duration, as the server measured it
 	project_context?: ProjectContextFacts | null;  // Where its project's context came from (never a name)
+	web_sources?: WebSource[] | null;  // The pages its web search gave it, by the numbers it cites
+	plugin_text?: PluginText | null;  // The answer as the plugins changed it
+	pipeline_run?: PipelineRunRecord | null;  // The pipeline that wrote it, each step with its text
+}
+
+/** One step of a run an answer keeps (the server's `pipeline_record`). */
+export interface PipelineRunStep {
+	index: number;
+	label: string;
+	step_type: string;
+	state: 'done' | 'failed' | 'skipped' | 'cancelled' | 'not_run';
+	model: string | null;
+	reason: string | null;
+	duration_ms: number | null;
+	output: string;
+}
+
+/** The run an answer keeps: the pipeline, and how each step ended. */
+export interface PipelineRunRecord {
+	id: string;
+	name: string;
+	steps: PipelineRunStep[];
+}
+
+/** One run of the history: where it is, and its steps without their texts. */
+export interface PipelineRunInfo extends Omit<PipelineRunRecord, 'steps'> {
+	conversation_id: string;
+	message_id: number;
+	title: string;
+	at: string;
+	steps: Omit<PipelineRunStep, 'output'>[];
+}
+
+/** An answer as the enabled plugins changed it (the server's `plugin_answers`); its `content` stays the model's words. */
+export interface PluginText {
+	text: string;
+	by: string[];
+}
+
+/** A page an answer's web search gave it (the server's `web_sources`). */
+export interface WebSource {
+	n: number;
+	title: string;
+	url: string;
 }
 
 /** What an answer kept of its project's context (the server's `project_facts`): closed forms, never a name. */
@@ -141,6 +187,10 @@ export interface ModelInfo {
 	parameter_size: string | null;
 	quantization_level: string | null;
 	mtp_capable: boolean;
+	/** False for a model that cannot write an answer (an embedding model); null when unknown. */
+	writes_text?: boolean | null;
+	/** The engine that runs it: 'ollama', or 'llama_server' for a GGUF file. */
+	engine?: string | null;
 }
 
 export interface ModelListResponse {
@@ -244,7 +294,7 @@ export interface ChatRequest {
 }
 
 export interface ChatToken {
-	type: 'token' | 'thinking' | 'done' | 'error' | 'metadata' | 'verification' | 'tool_call' | 'tool_call_pending' | 'tool_call_resolved' | 'reasoning_step' | 'reasoning_done' | 'consensus_model_done' | 'consensus_done' | 'correction_step' | 'correction_done' | 'vision_delegation' | 'status' | 'pipeline_step' | 'ping' | 'coding_plan' | 'coding_step' | 'coding_test' | 'coding_fix' | 'coding_done' | 'coding_status' | 'coding_error';
+	type: 'token' | 'draft' | 'thinking' | 'done' | 'error' | 'metadata' | 'verification' | 'tool_call' | 'tool_call_pending' | 'tool_call_resolved' | 'reasoning_step' | 'reasoning_done' | 'consensus_model_done' | 'consensus_done' | 'correction_step' | 'correction_done' | 'vision_delegation' | 'status' | 'pipeline_step' | 'ping' | 'coding_plan' | 'coding_step' | 'coding_test' | 'coding_fix' | 'coding_done' | 'coding_status' | 'coding_error';
 	content: string;
 	metadata?: Record<string, unknown>;
 }
@@ -278,9 +328,17 @@ export interface ChatResponse {
 	duration_ms: number;
 	// Whether a Stop ended the reply, and the last state of every step it ran
 	cancelled?: boolean;
+	// An answer asked again took the place of the one before, which is gone
+	replaced?: boolean;
 	steps?: PipelineStepFrame[];
 	// What the turn kept of its project's context, when it had a project
 	project_context?: ProjectContextFacts;
+	// The pages of its web search, when it had one
+	web_sources?: WebSource[];
+	// The answer as the enabled plugins changed it
+	plugin_text?: PluginText;
+	// The pipeline that wrote it, each step with its text
+	pipeline_run?: PipelineRunRecord;
 	// Quick sandbox metadata (present when sandbox was used)
 	sandbox_active?: boolean;
 	sandbox_session_id?: string;
@@ -294,6 +352,8 @@ export interface ChatResponse {
 
 export interface ChatRetryRequest {
 	conversation_id: string;
+	/** The model to answer with; left out, the one the conversation used. */
+	model?: string;
 }
 
 export interface ChatCancelRequest {
@@ -302,6 +362,8 @@ export interface ChatCancelRequest {
 
 export interface ChatStreamCallbacks {
 	onToken: (content: string) => void;
+	/** Words of an answer that comes whole once it is written; `start` begins it anew. */
+	onDraft?: (content: string, start: boolean) => void;
 	onThinking?: (content: string) => void;  // Tokens de reflexion
 	onVerification?: (info: VerificationInfo) => void;  // Verification de code
 	onToolCall?: (info: ToolCallInfo) => void;  // Appels d'outils
@@ -590,6 +652,8 @@ export interface CodeExecuteResponse {
 	truncated: boolean;
 	error_message: string;
 	output_files: string[];
+	/** The pictures the run made, whole. */
+	images: { name: string; src: string }[];
 }
 
 export interface CodeBlockInfo {
@@ -825,6 +889,8 @@ export interface ExecStepInfo {
 	parameters: Record<string, any>;
 	condition: string | null;
 	pass_previous_output: boolean;
+	/** What the step is asked to do, beside the message. */
+	instructions?: string;
 }
 
 export interface ExecPipelineInfo {
@@ -875,10 +941,6 @@ export interface KeyboardShortcut {
 	description: string;
 	action: string;
 }
-
-// -- Panels --
-
-export type PanelType = 'none' | 'artifacts' | 'code' | 'memory' | 'pipelines' | 'context' | 'exec-pipelines' | 'plugins' | 'agent' | 'sandbox';
 
 // --: Feedback & Analytics types --
 
@@ -1450,6 +1512,11 @@ export interface SandboxStatusResponse {
 	nproc_room?: number | null;
 	limit_cpu_seconds?: number | null;
 	disk_soft_limit_bytes?: number | null;
+	/** The workspaces that last: why none can be made, what they take, and whether a passphrase guards their key. */
+	vault_refusal?: string | null;
+	vault_used_bytes?: number;
+	vault_limit_bytes?: number;
+	vault_passphrase?: boolean;
 }
 
 /** The quick sandbox's server-wide default: whether requests that do not
@@ -1560,6 +1627,21 @@ export interface SandboxSessionInfo {
 	running: boolean;
 	disk_use_bytes: number;
 	has_cloned_baseline?: boolean;
+	/** It lasts: put away when it is idle, its files kept. */
+	kept?: boolean;
+}
+
+/** A workspace that was put away; one that cannot be read has its id, its size and why. */
+export interface SandboxSavedInfo {
+	vault_id: string;
+	readable: boolean;
+	why: string;
+	label: string;
+	session_id: string;
+	conversation_id: string | null;
+	size: number;
+	last_activity: number;
+	by_chat: boolean;
 }
 
 /** Stop-path response. stopped=false means nothing was
@@ -3151,12 +3233,18 @@ export interface PluginInfo {
 	plugin_dir: string;
 	installed_at: number;
 	updated_at: number;
+	/** What it answers when a message starts with it, as its manifest declares it. */
+	commands: PluginCommand[];
+	/** What a new version asks for beyond what the user had allowed: it is off until they turn it on again. */
+	asks_more?: string[];
 }
 
 export interface PluginListResponse {
 	plugins: PluginInfo[];
 	total: number;
 	enabled: number;
+	/** Why no plugin can start on this machine now; empty when they can. */
+	blocked: string;
 }
 
 export interface PluginInstallRequest {
@@ -3449,34 +3537,6 @@ export interface PullJob {
 	started_at: number;
 	completed_at: number;
 	error: string;
-}
-
-export interface ModelUpdateInfo {
-	model_name: string;
-	current_digest: string;
-	latest_digest: string;
-	has_update: boolean;
-	checked_at: number;
-	error: string;
-}
-
-export interface ModelLifecycleStatus {
-	available: boolean;
-	enabled: boolean;
-	ollama_base_url: string;
-	max_concurrent_pulls: number;
-	active_pulls: number;
-	alias_count: number;
-	stale_threshold_days: number;
-}
-
-export interface ModelEntry {
-	name: string;
-	size: number;
-	size_human: string;
-	modified_at: number;
-	digest: string;
-	details: Record<string, unknown>;
 }
 
 // =========================================================================

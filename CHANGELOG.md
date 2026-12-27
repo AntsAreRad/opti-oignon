@@ -11,6 +11,132 @@ package costs.
 
 ### Added
 
+- A pipeline's work stays with its answer (contracts QE1-QE23). The
+  conversation gets one exchange, the message and the last answer, where each
+  step used to save its own; the answer keeps what every step wrote, encrypted
+  with the message, and opens it again later. While it runs, each step's words
+  show as a draft. A step carries instructions of its own, the eight built-in
+  pipelines say what each of theirs does, and a new Runs tab lists the replies
+  a pipeline wrote (`GET /api/execution-pipelines/runs`). The model picked in
+  the chat answers every step that names none, and the automatic choice only
+  takes a model that is installed. A step whose engine is away or whose call
+  fails is a failed step, and the run keeps the answers it has. Retry runs the
+  same pipeline again, and says so when it is not there any more.
+
+- The pictures of the garden lead somewhere and move (contracts GD1-GD15). The
+  drawings of Home open a page each: the mushroom opens Memory, and the
+  earthworm, drawn among the threads of the mycelium, Knowledge. While a
+  pipeline runs the componion waters one plant a step, on a plain ground
+  line, and a plant grows only on what the server says; under a plain reply,
+  while its words come, a small dung beetle rolls its ball. Reduced motion
+  holds every one of them still.
+
+- Preferences, Appearance, offers five accents besides the style's own: sage,
+  moss, cornflower, heather and bark, in both styles, by day and by night.
+  High contrast keeps its own. Linen has its own palettes now, a warm paper
+  and the matte charcoal, and its own two typefaces, shipped with the app
+  under the SIL Open Font License.
+
+- The interface has a new look, Sheet, and keeps the plainer one, Linen
+  (contracts ST1-ST14). Sheet is paper with numbered squares, a light sans
+  with an italic beside it, and pixel drawings of the garden: each chat
+  keeps one plant or animal that can be found in the month it was made, in
+  the sidebar, on Home, in the list and on its page. It has a day palette
+  and a matte charcoal night one; high contrast is shared. Preferences,
+  Appearance, chooses the style, where the drawings show and whether the
+  componion does. The two typefaces ship with the app, under the SIL Open
+  Font License: no page asks another server for them.
+
+- The pages follow the sheet too. A project is one page: a message field
+  that starts a chat already in the project, its instructions, its chats,
+  its files, its outputs, and its settings in a drawer. Preferences shows one
+  section at a time beside the list of them. Notes, the project list, the
+  Inspector and Automate stand in the same numbered squares. In both styles a
+  note opens to be read, its boxes can be ticked there, Write edits it, and
+  "Ask about this note" starts a chat with the note attached.
+
+- On a phone (under 768 px), the interface has a layout of its own
+  (contracts MB1-MB11). A bar at the foot leads to Home, Chats, Notes and
+  Projects, and leaves the screen to a conversation. Home's header says
+  the machine's state and leads to the Workshop and Preferences; a
+  conversation's says its title, its model and its preset, and opens its
+  details: the model, the preset, Inspector, Automate, the export. Stop all
+  stays one tap away on every page. The composer holds the files, the text
+  and the send on one line and its four options under them, and Home lists
+  the recent chats, which only the drawer did. The shared buttons, chips,
+  list rows and tabs are 44 px targets there, and a switch is no longer
+  drawn as a square.
+
+- Notes and Projects are pages of the interface's own drawing (contracts
+  NT1-NT8 and PP1-PP7). A note has an address, `/notes/<id>`, and what is
+  typed in it is saved by itself: a save that fails keeps the words, says
+  so and is tried again, where opening another note used to drop them; a
+  note changed or deleted elsewhere meanwhile is never written over unasked,
+  the server refusing a change made over an older version (409). A project opens on its
+  chats, by their titles, starts a chat in the project, and makes a file
+  searchable as it is added. Two of its settings had no effect and now do
+  what they say: the model it names answers in its chats when the chat's own
+  model and preset are automatic, and "Make new files searchable" is
+  followed. The menu on a file, a chat or a project no longer needs the
+  pointer over its row.
+
+- Models are added, updated and deleted from the interface, in Workshop
+  under Models and inference, first group (contracts IM1-IM6). A model is
+  downloaded by the name its library gives it, its progress counts the whole
+  model where the server counted one part at a time, it goes on when the page
+  is left, and its end is said on any page. A download the engine refused or
+  that was cut short is no longer taken for a finished one, and a model just
+  added answers at once. The server had the routes; no page used them.
+
+- GGUF files are models like any other (contracts GG1-GG9,
+  `opti_oignon/gguf_server.py`). A file of a model directory
+  (`~/models/gguf`) is listed with the installed models, and one is added
+  from its link, Hugging Face's included. The first request starts
+  llama-server on it, the one of the PATH or the one Ollama ships, on this
+  machine and behind a key; another file takes its place, and it ends with
+  the application, killed or not. A server started by hand is still used as
+  it is. `llama_server.start: false` keeps the former behaviour. On the way:
+  the model directories of `backends.yaml` were never read by the
+  application, so a GGUF download had nowhere to go; a tool's result was
+  refused by llama-server for its shape; what a model thinks was dropped on
+  that engine; and a file's quantization was misnamed (Q8_0 said Q5_1).
+
+- Plugins, code and the sandbox do in the chat what the pages say (contracts
+  PW1-PW9, SB1-SB3 and C6-C9 of the quick sandbox). What a plugin makes of
+  an answer is shown, with the plugin's name and the model's own words one
+  click away; it was computed and read by nothing, and most plugins were
+  shown a placeholder for want of a permission. Their commands (`/note`,
+  `/tasks`, `/summary`, `/gh`) reach them and are suggested while typing. A
+  plugin that did not start is no longer said on, and its settings are
+  fields where they were JSON. A block of Python, R or shell of an answer
+  opens in the Code panel, which shows a run's pictures and why it failed.
+  The Sandbox panel names its workspaces by their chats, shows which one a
+  chat is attached to (the list never did) and asks before deleting files.
+
+- A sandbox workspace can be saved, closed and opened again (contracts SV1 to
+  SV25), as many as the disk allows: only the open ones count among the five.
+  It is an encrypted folder on the disk (gocryptfs), where it was a plain one
+  in memory, so a large project no longer has to fit there: a folder of 8 GiB
+  or 100,000 files can be copied in. An idle workspace, one whose place is
+  needed and those open when the application stops are saved, where their
+  files were deleted; a chat finds its own again at its next question. All
+  together they take 20 GiB at most and leave 5 GiB free (`vault_dir`,
+  `vault_limit_bytes` and `vault_free_floor_bytes` in `sandbox.yaml`). They
+  need gocryptfs and the application's encryption key; without them
+  workspaces are as before, and the page says so.
+
+- [SECURITY] Two chats that answer at once never share a sandbox (contract
+  C10). The second one's files went to the first one's workspace, and the
+  first to end took the sandbox from the other. Three recent chats also held
+  every place, and the next one's tools refused without the page saying why:
+  a place with nothing in it now goes to the chat that needs one, an expired
+  one is ended, and the page says it when none is left.
+
+- A tool the model asks to use while it answers is allowed or denied in the
+  conversation itself (contract TA1), with the whole call shown. It was only
+  a count in the sidebar, and the reply seemed stuck. A tool that was denied
+  or failed is no longer said to have been used.
+
 - The console's `/set-aside-patterns` puts in the trash the facts the
   memory's patterns wrote that the user names (block 284f,
   `opti_oignon/cli/session.py`, `memory/extraction.py`; contracts
@@ -2965,6 +3091,47 @@ package costs.
 
 ### Changed
 
+- The app opens on Home, "Today" (`routes/(app)/(use)/+page.svelte`;
+  contracts HM1-HM8), in place of the chats index: the composer, the model
+  and the preset, then the last chat, the recent project and up to three
+  pinned notes. New chat, its shortcut and the palette's command go there
+  with the composer focused and create nothing: the conversation is
+  created when its first message is sent, so an empty one is no longer
+  left behind. If it cannot be created, the composer keeps the words and
+  the files. The message is held for the chat it starts, in the tab
+  alone, sent once, and dropped after ten minutes.
+- Under an answer that used a web search, the chat lists the pages it was
+  given (`opti_oignon/web_sources.py`, `WebSources.svelte`; contracts
+  WQ1-WQ10). The answer cited them by number, and the numbers named
+  nothing: the list waited for a key the server never sent. Each page
+  keeps its number, its title and its address, never its excerpt; only a
+  page that reached the prompt is named; the list is encrypted in the
+  conversations' store as the messages are, comes back after a reload,
+  and is written with the answer a pipeline saves itself. No icon is
+  asked of the sites: nothing leaves the machine until a link is opened.
+  Not covered: the searches a tool-using turn makes through its tools.
+- The chat screen is drawn around one header, one composer and two panels
+  (CM1-CM4, CM8-CM13, CM15-CM26 in
+  `tests/test_chat_surface_contracts.py`). The model and the preset are
+  each chosen in one place, the header, automatic first. The composer
+  takes files by its button, by paste or by a drop anywhere on the
+  window, holds the four options of a message (Thinking, Web search,
+  Sandbox, Code), names an armed pipeline, and shows how full the
+  context is; Send becomes Stop while a reply is written. Inspector
+  (artifacts, code, memory, context, branches) and Automate (pipelines,
+  runs, agent, sandbox, plugins) replace the row of nine panel buttons:
+  a panel beside the conversation, a sheet on a phone. Copy and Ask
+  again stay in sight under a reply. Export and the wipe from memory are
+  in the More menu.
+- Sandbox and Code are sent with each message as on or off, starting
+  from the server's defaults, so turning one off in the composer holds
+  even where the server's default is on. The composer no longer writes a
+  server-wide switch: the semantic cache, cascading, the humanizer and
+  the two defaults are in the Workshop, under Models and inference, each
+  saying whether a change is saved or lasts until the server restarts.
+- Notifications show under the page's header instead of the bottom
+  corner, where one could cover Send and Stop. The optional status
+  footer is gone, and its stored choice is removed.
 - A statement the model draws replaces a fact the model drew when a
   number it brings was said after the fact (block 284e, DT1-DT29). A
   capture re-reads its conversation's last thirty typed turns, so the
@@ -4596,6 +4763,104 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- [SECURITY] A web search that was not allowed stays so for the whole message.
+  The chat's own search sends the typed words alone and so asks no leave:
+  a pipeline whose first step had its search denied could look pages up at its
+  second one. Every step now reads the answer given, and a question left with
+  no answer counts as a refusal. The model's own search reads it too, even
+  one that would send the very words the user typed. The question also shows under the words a
+  step has already written, where it could stand above the screen.
+
+- With the onion on, the tools of a chat find its sandbox (contract QE19).
+  They run there in the thread that streams, which did not carry what the
+  turn had set for them: writing or reading a file and running code were
+  refused every time.
+
+- [SECURITY] A plugin that asks for more than when it was turned on waits for
+  the user again (contracts PW10 to PW11b). An update could give a running
+  plugin a new permission without a word; it now stops, and is off until it
+  is turned on again, and Preferences, Plugins, says what it asks for. The delivered
+  plugins that work on answers ask to read them since their version 1.1.0:
+  those already on are off after this update.
+
+- What the reader typed or chose stays (contracts KP1-KP8). A question whose
+  answer never began can be asked again from its own message; a note asked
+  about goes with the words typed last; the code in the Code panel is kept
+  aside when a reply's takes its place; a note action replaces the passage it
+  was asked about and no other; a branch is deleted after a yes. The panels
+  say the deletions that were refused, the workspace a chat no longer has and
+  the run that ended while the link was lost, how to free a place when every
+  workspace is open, and the projects of one reader are not left in the tab
+  for the next.
+
+- The agent's tab gives the run a place to work (contracts AW1-AW3). A chat
+  with no workspace had every file and command of the run refused, and the
+  tab did not say why: Start now ties a new, empty workspace to it, and says
+  so before. A run the user stopped is no longer said done.
+
+- A step whose answer the engine could not write is a failed step: its error
+  message no longer stands for the answer nor feeds the next step.
+
+- An answer stays in its chat (contracts AA1-AA6). With another chat
+  opened while a model was writing, its words were drawn there, its end
+  was added there and Stop aimed there; the chat it belonged to had lost
+  the question until the answer came. Each now shows in its own chat
+  alone, the other says that a reply is being written, and its end is said
+  wherever the reader is.
+- Asking an answer again loses nothing. The question and the answer were
+  deleted before the new one was asked for: a model that failed, a Stop
+  or a closed app lost both. They now stay stored until a new answer is,
+  and come back when none does. The model chosen in the composer answers;
+  with none chosen, the one that answered before.
+- With tools offered, an answer shows while it is written (contracts
+  SW1-SW9). The model was asked for its whole answer, to read whether it
+  called a tool: nothing showed until the last word, Stop did not reach
+  the engine, which wrote on, and a model that thinks by default thought
+  unseen with thinking off. With Ollama the words now show as they come,
+  until the answer itself is there; Stop closes the request, and keeps
+  what was written on the page; thinking follows the turn's choice. Stop
+  closes the calls of the reasoning, consensus and self-correction stages
+  the same way.
+- "Ask again" under a reply that was stopped, or failed, sends its own
+  question again: that turn was never stored, and the exchange before it
+  was the one asked again and replaced (contracts AA8-AA9).
+- The thread follows a reply as it grows, its steps and its waiting line
+  with it, until the reader scrolls away from its end (contract AA7).
+- Every page names the browser's tab: the Workshop's pages and the chats
+  kept the title of the page before them. The sidebar brings the current
+  page's entry into view, and the network's reachability keeps the column
+  of the settings under it (contracts PF1-PF3).
+- A chat of a project reads the project when its turn has tools and the
+  onion is off, its passages asked for as a turn without tools asks: the model was handed the question alone, neither the
+  files' passages nor the project's instructions (contract FC1).
+- The copies an upload to the knowledge base left in the temporary folder,
+  in clear beside an encrypted base, go when its job ends (contract FC2b).
+- Files uploaded together to the knowledge base keep their own names, and a job that
+  added nothing says so and why, in words, instead of "Completed". Enter
+  confirms a dialog of several fields, and no word is written in the
+  accent's pale fill any more (contracts FC2-FC4, PF4). The page and the
+  guide say what a chat reads: its project's files, not the collections.
+- A settings page opened first, by its address or a reload, stops the
+  interface's router no more (contracts SA1-SA2). The router's first
+  arrival names an origin without an address, the page read it, and every
+  link after that loaded the whole app again, dropping what the page held.
+- A first use on a machine whose models are not the ones the settings
+  name (contracts FU1-FU9). Automatic took the first model installed,
+  even an embedding model, which cannot answer: it now takes the first
+  one that can write an answer, as its engine lists it, and a preset's
+  default model is chosen the same way; the model chip no longer offers
+  the others. A chat turn with tools, which is every turn while the
+  sandbox is on, named no context: Ollama took its own default (4096
+  tokens on a small card or none) and dropped the start of a longer
+  conversation without a word; each request now goes with the context
+  the governor admits for it, and the log says so when that is less than
+  the conversation holds. The first-run dialog came back at every
+  load once skipped: Skip is remembered until "Reset onboarding". It
+  read "595.78M" parameters as 595.78 billion. A reply whose sandbox
+  held no file carried a "NO WORKSPACE" card. The model chosen for the
+  chat was forgotten at each reload, which handed the next message to
+  Automatic: the browser keeps it until it is changed or the model is
+  removed. A chat opened slowly no longer draws its messages in another.
 - The memory's extraction no longer writes or proposes the pattern
   fallback over a model's answer (block 284c, XA1-XA5). A model that judged nothing
   durable answers an empty array, and the patterns ran anyway: they read
@@ -4885,6 +5150,13 @@ package costs.
   a loopback name is now served only with the whole mTLS, or not at all
   (`remote_bind_refused` audited). Contracts tg1-tg7 in
   `tests/test_revoked_device_never_reaches_the_api_contracts.py`.
+
+- [SECURITY] The server no longer stops for good while pages load (contracts
+  TT1-TT2). The SQLite inside the SQLCipher driver can deadlock when one
+  thread opens an encrypted store while another closes it, and the whole
+  process then waits for ever, Stop all included. SQLite 3.51.2 repairs it;
+  until the driver ships it, openings and closings take turns in the process.
+  A server without encryption was not concerned.
 
 - [SECURITY] A request the Ollama engine's own client sends to this
   machine goes there, and only there. Ollama's client library follows a

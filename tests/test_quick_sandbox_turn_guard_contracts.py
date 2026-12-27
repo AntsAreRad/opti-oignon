@@ -37,6 +37,7 @@ packages when installed, minimal stand-ins otherwise).
 
 import asyncio
 import sys
+import threading
 import time as real_time
 import traceback
 import types
@@ -608,6 +609,189 @@ def test_c5c_no_bracket_without_quick_sandbox():
         types_sent = [d.get("type") for d in ws.sent]
         assert "done" in types_sent, f"stream did not complete: {types_sent}"
         assert registry.modes == [], registry.modes
+    finally:
+        restore()
+
+
+# ---------------------------------------------------------------------------
+# Contracts 6 to 11 -- the places: freed when nothing is lost, else said; one a turn
+# ---------------------------------------------------------------------------
+def _pool(qs, mgr, places=2):
+    return qs.QuickSandboxManager(sandbox_mgr=mgr, config=qs.QuickSandboxConfig(
+        enabled=True, auto_destroy_minutes=1, max_concurrent_quick_sessions=places))
+
+
+def _turn(pool, name, *files):
+    session = pool.get_or_create_session(request_id=name)
+    session.begin_turn()
+    for path in files:
+        session.handle_write_file(path, "x")
+    session.end_turn()
+    return session
+
+
+def test_c6_a_place_with_nothing_in_it_goes_to_the_next_conversation():
+    clock = FakeClock()
+    qs, restore = _load_quick_sandbox(clock)
+    try:
+        mgr = FakeManager()
+        pool = _pool(qs, mgr)
+        kept = _turn(pool, "files", "a.txt")
+        clock.advance(1.0)
+        empty = _turn(pool, "empty")
+        clock.advance(1.0)
+        third = pool.get_or_create_session(request_id="third")
+        assert pool.get_session("files") is kept and pool.get_session("third") is third
+        assert pool.get_session("empty") is None and empty is not third
+        assert mgr.destroy_calls == [], "no workspace was ever made for it"
+    finally:
+        restore()
+
+
+def test_c7_files_a_turn_and_a_turn_on_its_way_each_keep_the_place():
+    clock = FakeClock()
+    qs, restore = _load_quick_sandbox(clock)
+    try:
+        for hold in ("files", "turn", "on its way", "unreadable"):
+            mgr = FakeManager()
+            pool = _pool(qs, mgr, places=1)
+            session = pool.get_or_create_session(request_id="first")
+            if hold != "on its way":
+                session.begin_turn()
+                if hold != "turn":
+                    session.handle_write_file("a.txt", "x")
+                    session.end_turn()
+            if hold == "unreadable":
+                def unreadable(session_id):
+                    raise OSError("gone")
+                mgr.sessions["first"].files.clear()
+                mgr.extract_files = unreadable
+            try:
+                pool.get_or_create_session(request_id="second")
+            except qs.QuickSandboxFull as full:
+                assert "hold files in a sandbox" in str(full), hold
+            else:
+                raise AssertionError(f"the place was taken: {hold}")
+            assert pool.get_session("first") is session and mgr.destroy_calls == [], hold
+        clock.advance(61.0)
+        _turn(_pool(qs, FakeManager(), places=1), "later")
+    finally:
+        restore()
+
+
+def test_c8_an_expired_sandbox_goes_when_any_conversation_asks():
+    clock = FakeClock()
+    qs, restore = _load_quick_sandbox(clock)
+    try:
+        mgr = FakeManager()
+        pool = _pool(qs, mgr, places=3)
+        _turn(pool, "old", "a.txt")
+        clock.advance(61.0)
+        _turn(pool, "new")
+        assert mgr.destroy_calls == ["old"] and pool.get_session("old") is None
+    finally:
+        restore()
+
+
+class RefusingPool(SpyQuickPool):
+    def get_or_create_session(self, request_id=None, bound_sandbox_id=None):
+        raise RuntimeError("no place left")
+
+
+def test_c9_an_answer_without_its_sandbox_says_so():
+    """The question is answered; no tool is given a sandbox, and the first frame says why."""
+    rc, schemas, restore = _load_routes()
+    try:
+        registry = SpyToolRegistry()
+        ws = _run_stream(rc, schemas, FakeExecutor(), RefusingPool(SpyQuickSession()), registry)
+        first = next(frame for frame in ws.sent if frame.get("type") == "metadata")["metadata"]
+        assert first["quick_sandbox"] is False and first["sandbox_refused"] == "no place left"
+        assert ws.sent[-1]["type"] == "done" and True not in registry.modes
+        ws = _run_stream(rc, schemas, FakeExecutor(), SpyQuickPool(SpyQuickSession()), registry)
+        assert "sandbox_refused" not in next(f for f in ws.sent if f.get("type") == "metadata")["metadata"]
+    finally:
+        restore()
+
+
+def test_c10_two_turns_at_once_each_keep_their_own_sandbox():
+    """In the threads that generate, as the chat runs them; the first to end takes nothing from the other."""
+    loaded, restore = isolate(targets={"opti_oignon.tool_registry": source("tool_registry.py")})
+    try:
+        module = loaded["opti_oignon.tool_registry"]
+        registry = module.ToolRegistry()
+        for name in ("execute_code", "read_file", "write_file", "list_files"):
+            registry.register(module.ToolDefinition(
+                name=name, description="d", parameters={}, handler=module._needs_sandbox(name, registry)))
+        both, ended, said = threading.Barrier(2, timeout=5), threading.Event(), {}
+
+        def turn(name):
+            box = types.SimpleNamespace(files_created=[], handle_write_file=lambda path, content: f"{name}:{path}")
+            registry.set_quick_sandbox_mode(True, session=box)
+            both.wait()
+            first = registry.get("write_file").handler(path="a", content="x")
+            if name == "one":
+                registry.set_quick_sandbox_mode(False)
+                ended.set()
+            else:
+                assert ended.wait(5)
+            said[name] = (first, registry.get("write_file").handler(path="b", content="x"))
+
+        threads = [threading.Thread(target=turn, args=(name,)) for name in ("one", "two")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        assert said["two"] == ("two:a", "two:b"), said
+        assert said["one"][0] == "one:a" and said["one"][1].startswith("Refused"), said
+        assert not registry.quick_sandbox_mode
+        assert registry.get("write_file").handler(path="c", content="x").startswith("Refused"), "a turn with none"
+    finally:
+        restore()
+
+
+def test_c11_what_the_panel_does_keeps_or_frees_a_place():
+    clock = FakeClock()
+    qs, restore = _load_quick_sandbox(clock)
+    try:
+        mgr = FakeManager()
+        pool = _pool(qs, mgr, places=1)
+        _turn(pool, "a", "a.txt")
+        clock.advance(61.0)
+        mgr.sessions["a"].last_activity = clock.now - 5
+        try:
+            pool.get_or_create_session(request_id="b")
+        except qs.QuickSandboxFull:
+            pass
+        else:
+            raise AssertionError("a file put in from the panel a moment ago was thrown away")
+        mgr.sessions["a"].last_activity = 0.0
+        mgr.sessions["a"].host_operations = 1
+        assert not pool.get_session("a").expired, "a review under way"
+        mgr.sessions["a"].host_operations = 0
+        # A workspace the reader attached asks for no place.
+        mgr.create_sandbox("ws-1")
+        clock.advance(-30.0)
+        assert pool.get_or_create_session(request_id="c", bound_sandbox_id="ws-1").bound_sandbox_id == "ws-1"
+        assert pool.get_session("a") is not None
+        # Deleted from the panel, its place is free at once.
+        mgr.destroy_sandbox("a")
+        listed = mgr.extract_files
+
+        def strict(session_id):
+            if session_id not in mgr.sessions:
+                raise ValueError("unknown session")
+            return listed(session_id)
+        mgr.extract_files = strict
+        assert pool.get_or_create_session(request_id="b") is pool.get_session("b") and pool.get_session("a") is None
+        # A session used before, handed to a turn that has not begun, is not spare.
+        _turn(pool, "b")
+        pool.get_or_create_session(request_id="b")
+        try:
+            pool.get_or_create_session(request_id="d")
+        except qs.QuickSandboxFull:
+            pass
+        else:
+            raise AssertionError("a turn on its way was robbed")
     finally:
         restore()
 

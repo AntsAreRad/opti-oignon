@@ -8,7 +8,8 @@
  * tried to propose more writes for review than one run may. A run that tries
  * that many writes is likelier to be following words it read in a page or a
  * file than its task; what it proposed before waits in the review. This
- * module holds no state and imports nothing.
+ * module holds no state and imports nothing. 'lost' is the panel's own word:
+ * the run ended while its events could not reach it.
  */
 
 /** A loop event as the panel receives it: its kind, and its data. */
@@ -24,6 +25,7 @@ const LABELS: Record<string, string> = {
 	doom_loop: 'Stopped: repeating',
 	proposal_cap: 'Stopped: too many writes',
 	max_rounds: 'Stopped: round limit',
+	lost: 'Ended while the link was lost',
 };
 
 const SENTENCES: Record<string, string> = {
@@ -36,6 +38,7 @@ const SENTENCES: Record<string, string> = {
 		'that many; an instruction read in a page or a file often asks for them. What it proposed waits in your ' +
 		'review, where you can decline it.',
 	max_rounds: 'Stopped: the run reached its round limit.',
+	lost: 'The run ended while the link to the server was lost.',
 };
 
 /**

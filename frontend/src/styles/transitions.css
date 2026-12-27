@@ -149,3 +149,11 @@
 @keyframes spin {
 	to { transform: rotate(360deg); }
 }
+
+/* A block of a reply being written, coming in (style-sheet.css plays it). */
+@keyframes oo-block-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}

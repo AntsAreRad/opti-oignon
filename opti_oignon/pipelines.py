@@ -19,6 +19,7 @@ Author: Leon
 import copy
 import logging
 import re
+import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -129,17 +130,20 @@ VALID_STEP_TYPES = [
     "self_correct",
 ]
 
-# Descriptions des types de step
+# The longest instructions a step carries, in characters.
+INSTRUCTIONS_LIMIT = 8000
+
+# What each type of step does, in one line.
 STEP_TYPE_DESCRIPTIONS = {
-    "direct": "Reponse directe sans traitement special",
-    "tools": "Execution avec outils disponibles (ReAct loop)",
-    "think": "Mode reflexion approfondie (chain-of-thought)",
-    "think_tools": "Reflexion + outils combines",
-    "web_search": "Search web + synthese",
-    "code_verify": "Generation de code avec verification",
-    "reasoning": "Raisonnement structure (Decompose/ToT/Self-Consistency)",
-    "consensus": "Multi-model avec vote et fusion",
-    "self_correct": "Auto-correction iterative",
+    "direct": "Answers directly, with no special treatment",
+    "tools": "Answers with the tools at hand",
+    "think": "Thinks at length before it answers",
+    "think_tools": "Thinks, and uses the tools at hand",
+    "web_search": "Looks pages up and answers from them",
+    "code_verify": "Writes code, then checks it",
+    "reasoning": "Reasons in a set form, and compares its ways to the answer",
+    "consensus": "Asks several models, then merges their answers",
+    "self_correct": "Reads its own answer again and corrects it",
 }
 
 
@@ -153,12 +157,13 @@ class ExecutionStep:
     A step in an execution pipeline.
 
     Attributes:
-        step_type: Type de pipeline agentic (direct, tools, think, etc.)
-        label: Nom d'affichage de l'etape
-        model_override: Model specifique pour this etape (None = default)
-        parameters: Parametres specifiques au step_type
-        condition: Condition d'execution optionnelle (ex: "if_code_detected")
-        pass_previous_output: Si True, injecte le result precedent dans le prompt
+        step_type: The agentic pipeline that runs the step (direct, tools, think...)
+        label: The name the step is shown by
+        model_override: The model of this step alone (None: the run's)
+        parameters: What the step type alone takes
+        condition: When the step runs, if not always ("if_code_detected")
+        pass_previous_output: Whether the prompt holds what the step before wrote
+        instructions: What the step is told to do, in the words its prompt carries; its label alone when empty
     """
     step_type: str
     label: str = ""
@@ -166,6 +171,7 @@ class ExecutionStep:
     parameters: dict[str, Any] = field(default_factory=dict)
     condition: str | None = None
     pass_previous_output: bool = True
+    instructions: str = ""
 
     def __post_init__(self):
         # Default label = capitalized type
@@ -182,6 +188,8 @@ class ExecutionStep:
             )
         if not self.label.strip():
             errors.append("Label requis")
+        if len(self.instructions) > INSTRUCTIONS_LIMIT:
+            errors.append(f"instructions over {INSTRUCTIONS_LIMIT} characters")
         return errors
 
     def to_dict(self) -> dict[str, Any]:
@@ -198,6 +206,8 @@ class ExecutionStep:
             d["condition"] = self.condition
         if not self.pass_previous_output:
             d["pass_previous_output"] = False
+        if self.instructions.strip():
+            d["instructions"] = self.instructions
         return d
 
     @classmethod
@@ -210,6 +220,7 @@ class ExecutionStep:
             parameters=data.get("parameters", {}),
             condition=data.get("condition"),
             pass_previous_output=data.get("pass_previous_output", True),
+            instructions=str(data.get("instructions") or ""),
         )
 
 
@@ -564,6 +575,94 @@ class PipelineRunner:
         message: str,
         routing: Any,
         conversation_id: str | None = None,
+        run: Any = None,
+        **hooks: Any,
+    ) -> Generator:
+        """Run the pipeline and give its one answer; the arguments are ``_run_steps``'s.
+
+        The conversation gets one exchange, the message and the answer: the
+        steps' own rows are held (``pipeline_record``). A run that can show a
+        draft (``run.draft``) shows each step's words there while they are
+        written, and the reply is the answer alone, whole, at the end. Without
+        one the steps' words are yielded as they come.
+        """
+        # The caches mark the turn now, before its first step draws on any store: every step's answer is judged by the
+        # turn's beginning, its prompt carrying the steps before it.
+        _begin_cached_turn(run)
+        trail: list[dict] = []
+        steps = self._run_steps(pipeline, message, routing, conversation_id=conversation_id, run=run, trail=trail,
+                                **hooks)
+        rows = self._hold_rows(run) if conversation_id else None
+        draft = getattr(run, "draft", None)
+        try:
+            if not callable(draft):
+                yield from steps
+            else:
+                yield from self._drafted(steps, draft, trail)
+            if run is None or run.stop.is_set():
+                return
+            record = {"id": pipeline.id, "name": pipeline.name, "steps": [dict(step) for step in trail]}
+            if isinstance(getattr(run, "results", None), dict):
+                run.results["pipeline_run"] = record
+            if rows is not None:
+                self._save_exchange(run, conversation_id, message, trail, record)
+        finally:
+            steps.close()
+            if rows is not None:
+                run.rows = None
+
+    @staticmethod
+    def _hold_rows(run: Any) -> Any:
+        """The run's rows, held from here; None when the run cannot carry them, and each step then saves its own."""
+        if run is None:
+            return None
+        try:
+            from .pipeline_record import HeldRows
+
+            run.rows = HeldRows()
+        except (ImportError, AttributeError) as exc:
+            logger.debug("PipelineRunner: the steps save their own rows: %s", exc)
+            return None
+        return run.rows
+
+    @staticmethod
+    def _drafted(steps: Generator, draft: Callable[[str, bool], None], trail: list[dict]) -> Generator:
+        """The steps' words as drafts, their tuples as they come, then the answer; what went wrong when there is none."""
+        said, first = "", True
+        for chunk in steps:
+            if isinstance(chunk, str):
+                if chunk:
+                    draft(chunk, first)
+                    said = chunk if first else said + chunk
+                    first = False
+                continue
+            if isinstance(chunk, tuple) and len(chunk) == 3:
+                first = True
+            yield chunk
+        answers = [step["output"] for step in trail if step["state"] == "done" and step["output"].strip()]
+        if answers:
+            yield answers[-1]
+        elif said.strip():
+            yield said
+
+    @staticmethod
+    def _save_exchange(run: Any, conversation_id: str, message: str, trail: list[dict], record: dict) -> None:
+        """Save the run's one exchange. A save that fails is a warning in the log, never a broken reply."""
+        try:
+            from . import pipeline_record
+            from .conversation import conversation_manager
+
+            if conversation_manager is not None:
+                pipeline_record.save(run, conversation_manager, conversation_id, message, trail, record)
+        except Exception as exc:
+            logger.warning("PipelineRunner: the run's exchange was not saved: %s", exc, exc_info=True)
+
+    def _run_steps(
+        self,
+        pipeline: ExecutionPipeline,
+        message: str,
+        routing: Any,
+        conversation_id: str | None = None,
         on_status: Callable[[str], None] | None = None,
         on_step_start: Callable[[int, ExecutionStep], None] | None = None,
         on_step_end: Callable[[int, ExecutionStep, str], None] | None = None,
@@ -573,6 +672,8 @@ class PipelineRunner:
         on_correction_step: Callable | None = None,
         approval_fn: Callable | None = None,
         run: Any = None,
+        trail: list[dict] | None = None,
+        keep_model: bool = False,
     ) -> Generator:
         """Run the pipeline step by step.
 
@@ -601,13 +702,14 @@ class PipelineRunner:
                 every step, and the run is handed to each step's call, so a
                 stop reaches the stage in progress. Without a run each step
                 is called exactly as before.
+            trail: Filled with every step as it ended: its index, label,
+                type, state, model, reason, duration and output
+            keep_model: The user chose the model themselves: every step
+                without a model of its own runs on it
 
         Yields:
             Streaming chunks (str or tuples)
         """
-        # The caches mark the turn now, before its first step draws on any store: every step's answer is judged by the
-        # turn's beginning, its prompt carrying the steps before it.
-        _begin_cached_turn(run)
         executor = self._get_executor()
         if executor is None:
             yield "[ERR] AgenticExecutor not available"
@@ -638,7 +740,22 @@ class PipelineRunner:
         if step_run is None:
             recorder = None
 
+        trail = trail if trail is not None else []
+        begun: dict[int, tuple[str | None, float]] = {}
+
         def emit(event, *args, **kwargs):
+            if event == "running":
+                begun[args[0]] = (begun.get(args[0], (None,))[0], time.monotonic())
+            elif event == "end":
+                index, state = args
+                model, since = (*begun.get(index, ()), None, None)[:2]
+                trail.append({
+                    "index": index, "label": pipeline.steps[index].label,
+                    "step_type": pipeline.steps[index].step_type, "state": state, "model": model,
+                    "reason": kwargs.get("reason"),
+                    "duration_ms": None if since is None else int((time.monotonic() - since) * 1000),
+                    "output": step_output if state in ("done", "failed", "cancelled") and since is not None else "",
+                })
             if recorder is not None:
                 pipeline_step.emit(recorder, event, step_run, *args, **kwargs)
 
@@ -652,6 +769,7 @@ class PipelineRunner:
         # Contexte passe entre les etapes
         current_input = message
         accumulated_output = ""
+        step_output = ""
 
         for step_idx, step in enumerate(pipeline.steps):
             # Inter-step emergency-stop check. A stop
@@ -694,7 +812,12 @@ class PipelineRunner:
                 )
 
             # Construire le prompt pour this etape
-            if step_idx > 0 and step.pass_previous_output and accumulated_output:
+            if step.instructions.strip():
+                step_prompt = self._instructed(
+                    step, message, accumulated_output if step.pass_previous_output else "",
+                    last=step_idx == total - 1 and total > 1,
+                )
+            elif step_idx > 0 and step.pass_previous_output and accumulated_output:
                 step_prompt = (
                     f"Based on the following previous analysis:\n\n"
                     f"---\n{accumulated_output}\n---\n\n"
@@ -737,7 +860,7 @@ class PipelineRunner:
                     step_routing = self._override_model(
                         routing, step.model_override
                     )
-                else:
+                elif not keep_model:
                     # Try smart routing for automatic model selection
                     sr = self._get_smart_router()
                     if sr and sr.enabled:
@@ -797,9 +920,12 @@ class PipelineRunner:
                 # is its own, so the previous step's reports are cleared.
                 if results is not None:
                     for key in ("pipeline", "admission_refused", "step_error", "stream_failed",
-                                "offline_queued"):
+                                "offline_queued", "web_sources"):
                         results.pop(key, None)
                 started = True
+                begun[step_idx] = (getattr(step_routing, "model", None), 0.0)
+                if getattr(run, "rows", None) is not None:
+                    run.rows.begin(step_idx)
                 emit("running", step_idx)
 
                 for chunk in executor.execute(
@@ -838,6 +964,11 @@ class PipelineRunner:
                     emit("running", step_idx)
                 emit("end", step_idx, "failed", reason=str(e))
 
+            # The run's reply keeps the pages of its last search, whatever
+            # step comes after: each saved answer names its own only.
+            if results is not None and results.get("web_sources"):
+                results["run_web_sources"] = results["web_sources"]
+
             # How the step ended, when it did not raise. A stop is never a
             # failure; a refusal inside the step ends the run, and its text
             # never reaches a later step.
@@ -861,6 +992,10 @@ class PipelineRunner:
                     # a later step.
                     step_failed = True
                     emit("end", step_idx, "failed", reason="The step's answer failed before it was whole")
+                elif results is not None and results.get("offline_queued"):
+                    # The engine was not there: the notice is no answer.
+                    step_failed = True
+                    emit("end", step_idx, "failed", reason="Ollama could not be reached")
                 else:
                     emit("end", step_idx, "done",
                          ran_as=results.get("pipeline") if results is not None else None)
@@ -885,6 +1020,17 @@ class PipelineRunner:
             if not step_failed:
                 accumulated_output = step_output
                 current_input = step_output
+
+    @staticmethod
+    def _instructed(step: ExecutionStep, message: str, before: str, last: bool) -> str:
+        """The prompt of a step that carries instructions: the request, what the step before gave, then the task."""
+        parts = [f"The user's request:\n\n{message}"]
+        if before.strip():
+            parts.append(f"What the step before gave:\n\n---\n{before}\n---")
+        parts.append(f"Your task now ({step.label}):\n\n{step.instructions.strip()}")
+        if last:
+            parts.append("The user reads this answer alone, not the steps before it: give it whole.")
+        return "\n\n".join(parts)
 
     def _evaluate_condition(
         self, condition: str, current_input: str, prev_output: str

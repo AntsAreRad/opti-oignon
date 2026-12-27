@@ -38,7 +38,7 @@
 		type ClaimVerdict,
 		type CitationVerificationResult
 	} from '$lib/api/citationVerification';
-	import { listModels } from '$lib/api/models';
+	import { listModels, writers } from '$lib/api/models';
 	import { selectedModel } from '$lib/stores/chatOptions';
 	import { recordVerdict } from '$lib/stores/verdictHistory';
 	import VerdictHistory from './VerdictHistory.svelte';
@@ -74,7 +74,7 @@
 		model = get(selectedModel) || '';
 		try {
 			const resp = await listModels();
-			const names = (resp?.models ?? []).map((m) => m.name);
+			const names = writers(resp?.models ?? []).map((m) => m.name);
 			models = names.map((name) => ({ value: name, label: name }));
 			if (!model && names.length > 0) model = names[0];
 		} catch {

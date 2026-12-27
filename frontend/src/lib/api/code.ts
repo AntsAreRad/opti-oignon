@@ -5,7 +5,7 @@
  * and workdir management.
  */
 
-import { apiPost } from './client';
+import { apiGet, apiPost } from './client';
 import type { CodeExecuteResponse, CodeBlockInfo } from '$lib/types';
 
 /** Execute du code dans le sandbox. */
@@ -24,7 +24,7 @@ export async function extractCodeBlocks(text: string): Promise<CodeBlockInfo[]> 
 	return result.blocks;
 }
 
-/** Reset the sandbox working directory. */
-export async function resetWorkdir(): Promise<void> {
-	await apiPost<void>('/api/code/reset-workdir');
+/** The languages this machine can run, and whether code may run at all. */
+export async function whatRuns(): Promise<{ languages: string[]; enabled: boolean }> {
+	return apiGet<{ languages: string[]; enabled: boolean }>('/api/code/languages');
 }

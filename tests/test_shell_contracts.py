@@ -272,10 +272,10 @@ def _plant(name, text):
     return path
 
 
-def _wrapper(name, component, sets, body=None, attrs=""):
+def _wrapper(name, component, sets, body=None, attrs="", path="/"):
     """A wrapper that sets stores (``sets``: lines of script) and mounts a
     component (``component``: its repository path), with ``attrs`` written
-    on its tag."""
+    on its tag, on the page at ``path``."""
     tag = PurePosixPath(component).stem
     lib = "$lib/" + str(PurePosixPath(component).relative_to(f"{_SRC}/lib"))
     stores = {}
@@ -292,9 +292,10 @@ def _wrapper(name, component, sets, body=None, attrs=""):
         "<script>\n"
         + "\n".join(imports) + "\n"
         + f"\timport {tag} from '{lib}';\n"
+        + f"\tglobalThis.__ooPath = '{path}';\n"
         + "\n".join(f"\t{line}" for line in sets) + "\n"
         + "</script>\n"
-        + inner + "\n"
+        + inner + "\n{(globalThis.__ooPath = undefined, '')}\n"
     ))
 
 
@@ -658,7 +659,7 @@ _SPACE_PATHS = (
 )
 _SPACE_STEPS = (
     (("switch", "workshop"), "/workshop"),
-    (("switch", "use"), "/chat"),
+    (("switch", "use"), "/"),
     (("remember", "/workshop/models?g=routing"), None),
     (("remember", "/chat/abc"), None),
     (("switch", "workshop"), "/workshop/models?g=routing"),
@@ -671,11 +672,11 @@ _SPACE_STEPS = (
     (("stored", "workshop", {"workshop": "/workshop/models"}), "/workshop/models"),
     (("stored", "use", {"use": "/notes"}), "/notes"),
     (("stored", "workshop", {"workshop": "/chat"}), "/workshop"),
-    (("stored", "use", {"use": "/workshop/models"}), "/chat"),
-    (("stored", "use", {"use": "//evil.example/x"}), "/chat"),
-    (("stored", "use", {"use": "/" + chr(92) + "evil.example"}), "/chat"),
-    (("stored", "use", {"use": "https://evil.example/"}), "/chat"),
-    (("stored", "use", {"use": "javascript:alert(1)"}), "/chat"),
+    (("stored", "use", {"use": "/workshop/models"}), "/"),
+    (("stored", "use", {"use": "//evil.example/x"}), "/"),
+    (("stored", "use", {"use": "/" + chr(92) + "evil.example"}), "/"),
+    (("stored", "use", {"use": "https://evil.example/"}), "/"),
+    (("stored", "use", {"use": "javascript:alert(1)"}), "/"),
 )
 
 
@@ -724,7 +725,7 @@ def test_sh8_switching_space_goes_to_its_last_route_else_its_home(half):
         "space", ("OO_DESTINATIONS", "OO_SPACE"),
         {"paths": [path for path, _ in _SPACE_PATHS], "steps": [step for step, _ in _SPACE_STEPS]},
     )
-    assert result["homes"] == {"use": "/chat", "workshop": "/workshop"}, (
+    assert result["homes"] == {"use": "/", "workshop": "/workshop"}, (
         f"each space's home is its first ready destination: {result['homes']}"
     )
     spaces = dict(zip([path for path, _ in _SPACE_PATHS], result["spaces"]))
@@ -816,12 +817,12 @@ def test_sh11_sync_and_skills_panels_keep_show_text_and_the_sync_state():
 # ---------------------------------------------------------------------------
 # SH12 -- on a desktop the sidebar stays; collapsed, its rail keeps Stop all
 # ---------------------------------------------------------------------------
-def _shell(name, phone, open_):
+def _shell(name, phone, open_, path="/notes"):
     return _render(_wrapper(name, _APP_SHELL, [
         f"isPhone.set({'true' if phone else 'false'});",
         f"sidebarOpen.set({'true' if open_ else 'false'});",
         _estop(True), _mode("daily"), _backend(True, "Ollama", True),
-    ], body='<p id="oo-page-probe">page</p>'))
+    ], body='<p id="oo-page-probe">page</p>', path=path))
 
 
 @pytest.mark.parametrize("half", ("width", "mounted"))
@@ -1559,11 +1560,7 @@ _SHOWS_MODAL = re.compile(r"\.showModal\s*\(")
 # it inert, so while it is open the stop is two actions away. Named debt:
 # the list only shrinks, and a dialog that gains the stop leaves it.
 STOPLESS_DIALOGS = {
-    "frontend/src/lib/components/chat/ChatControlBar.svelte": 1,
-    "frontend/src/lib/components/panels/FileManager.svelte": 1,
     "frontend/src/lib/components/panels/MemoriesPanel.svelte": 1,
-    "frontend/src/lib/components/panels/NotesPanel.svelte": 1,
-    "frontend/src/lib/components/panels/ProjectList.svelte": 1,
     "frontend/src/lib/components/settings/sections/AppearanceSection.svelte": 1,
     "frontend/src/routes/(app)/(use)/chat/+page.svelte": 1,
 }

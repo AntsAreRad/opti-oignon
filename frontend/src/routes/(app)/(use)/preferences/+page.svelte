@@ -7,8 +7,4 @@
 	import SettingsHub from '$lib/components/settings/SettingsHub.svelte';
 </script>
 
-<svelte:head>
-	<title>Preferences</title>
-</svelte:head>
-
 <SettingsHub space="use" />

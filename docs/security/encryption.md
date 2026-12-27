@@ -280,7 +280,12 @@ tampering. This covers:
   user, so it is encrypted like them -- one written before is encrypted
   when the backend next starts, except one that begins as a ciphertext
   does, which stays as it is -- and a title still encrypted (the key
-  absent, or another key's) is shown empty
+  absent, or another key's) is shown empty -- and so are the pages a web
+  search gave an answer, their titles and their addresses, which say what
+  was looked for. Not covered: the first message of a chat started from
+  Home, with its files, waits in clear in the tab's session storage while
+  the page changes; it is erased once sent, at logout, or, ten minutes
+  old, when the app next starts in that tab
 - Two-factor authentication secrets (in base64, which hides nothing,
   only when encryption is off)
 - Note attachments (one subkey per attachment, streamed in

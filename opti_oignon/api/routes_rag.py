@@ -25,6 +25,7 @@ GET    /api/rag/injection-defense/config             -- Get defense config
 
 import logging
 import os
+import shutil
 import tempfile
 from typing import Any
 
@@ -517,16 +518,19 @@ async def ingest_batch(
         if not upload.filename:
             continue
 
-        suffix = os.path.splitext(upload.filename)[1] or ".txt"  # noqa: F841
-        # Use a unique name to avoid collisions
-        safe_name = f"{len(saved_paths):04d}_{upload.filename}"
-        tmp_path = os.path.join(tmp_dir, safe_name)
+        # A folder of its own for each file: two may share a name, and a file is listed, and cited, by its own.
+        name = os.path.basename(upload.filename.replace("\\", "/"))
+        if name in ("", ".", ".."):
+            continue
+        folder = os.path.join(tmp_dir, f"{len(saved_paths):04d}")
+        tmp_path = os.path.join(folder, name)
 
         try:
             content = await upload.read()
             if len(content) == 0:
                 logger.warning("Skipping empty file: %s", upload.filename)
                 continue
+            os.makedirs(folder, exist_ok=True)
             with open(tmp_path, "wb") as f:
                 f.write(content)
             saved_paths.append(tmp_path)
@@ -534,12 +538,18 @@ async def ingest_batch(
             logger.error("Failed to save uploaded file %s: %s", upload.filename, exc)
 
     if not saved_paths:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail="No valid files to ingest")
 
-    # Create and start the batch job
-    engine = _get_batch_engine()
-    job = engine.create_batch_job(filepaths=saved_paths, collection=collection)
-    engine.start_job(job.job_id)
+    # Create and start the batch job; one that does not start leaves no copy behind
+    started = False
+    try:
+        engine = _get_batch_engine()
+        job = engine.create_batch_job(filepaths=saved_paths, collection=collection)
+        started = engine.start_job(job.job_id, scratch=tmp_dir)
+    finally:
+        if not started:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     # Refresh job state
     job = engine.get_job(job.job_id)

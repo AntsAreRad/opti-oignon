@@ -16,6 +16,8 @@
 import { writable, derived, get } from 'svelte/store';
 import { setAccessToken } from '$lib/api/client';
 import * as authApi from '$lib/api/auth';
+import { dropMessage } from '$lib/stores/pendingMessage';
+import { dropAll, settled } from '$lib/stores/signOut';
 import { httpRefusal } from '$lib/switches/serverSwitch';
 import type {
 	AuthUser,
@@ -34,6 +36,14 @@ import type {
 
 /** Current authenticated user (null if not logged in). */
 export const currentUser = writable<AuthUser | null>(null);
+
+// A session that ended by itself keeps what was typed for the same reader, and for no other.
+let reader: string | null = null;
+currentUser.subscribe((user) => {
+	if (!user) return;
+	if (reader !== null && reader !== user.user_id) dropAll();
+	reader = user.user_id;
+});
 
 /** Auth system status. */
 export const authStatus = writable<AuthStatus | null>(null);
@@ -383,6 +393,8 @@ async function doRefreshToken(): Promise<boolean> {
 /** Log out the current user. */
 export async function doLogout(): Promise<void> {
 	cancelRefresh();
+	dropMessage();
+	dropAll();
 
 	if (_cookieMode) {
 		// In cookie mode, backend reads refresh cookie and clears both.
@@ -436,6 +448,7 @@ export async function doChangePassword(
 	newPassword: string
 ): Promise<boolean> {
 	try {
+		if (!(await settled())) return false;
 		await authApi.changePassword({
 			current_password: currentPassword,
 			new_password: newPassword,

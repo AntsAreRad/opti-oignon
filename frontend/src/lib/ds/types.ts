@@ -39,6 +39,18 @@ export interface MenuItem {
 	danger?: boolean;
 }
 
+/** One row of a chip's list. */
+export interface ListboxOption {
+	value: string;
+	label: string;
+	/** A second line, under the label. */
+	description?: string;
+	/** A short figure at the row's end, such as a size. */
+	detail?: string;
+	/** The heading the row stands under; rows of one group follow each other. */
+	group?: string;
+}
+
 export interface SelectOption {
 	value: string;
 	label: string;

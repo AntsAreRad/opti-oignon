@@ -1,20 +1,21 @@
-# Pipeline: Research Assistant
-# Sequence optimisee pour la recherche et l'analyse.
-# WEB_SEARCH -> REASONING -> SELF_CORRECT
+# Searches the web, weighs what it found, then checks the claims.
 id: research-assistant
 name: Research Assistant
 description: >
-  Pipeline de recherche approfondie. Commence par une recherche web
-  pour collecter des informations, applique un raisonnement structure
-  pour analyser les resultats, puis verifie la coherence.
+  Searches the web, weighs what it found, then checks each claim against
+  its sources.
 steps:
   - step_type: web_search
     label: Information Gathering
-    parameters: {}
+    instructions: >
+      Gather what the sources say on the request. Keep each fact with the number of the source it comes from, and say
+      where the sources disagree.
   - step_type: reasoning
     label: Structured Analysis
     parameters:
       strategy: decompose
   - step_type: self_correct
     label: Fact Check
-    parameters: {}
+    instructions: >
+      Write the answer to the request from this analysis. Keep the source numbers beside the facts, remove any claim no
+      source holds, and say what stays uncertain.

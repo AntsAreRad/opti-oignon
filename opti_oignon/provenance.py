@@ -102,6 +102,9 @@ NETWORK = "network"
 APPROVED = "approved"
 EFFECTS = (NONE, SESSION, SANDBOX, DEFERRED, NETWORK, APPROVED)
 
+# The search the chat makes itself and a model may ask for: one refusal stands for both.
+SEARCH = "web_search"
+
 # The closed table: every tool the agent and the chat declare, with its class.
 TOOL_EFFECTS: Mapping[str, str] = MappingProxyType({
     # The agent: the sandboxed seven, the network search, the three writes
@@ -113,7 +116,7 @@ TOOL_EFFECTS: Mapping[str, str] = MappingProxyType({
     "grep": SANDBOX,
     "glob": SANDBOX,
     "ls": SANDBOX,
-    "web_search": NETWORK,
+    SEARCH: NETWORK,
     "manage_memory": DEFERRED,
     "manage_notes": DEFERRED,
     "manage_skills": DEFERRED,
@@ -507,9 +510,14 @@ def check(tool_name: str, arguments: Mapping[str, Any] | None, provenance: TurnP
 
     With ``approval_required`` left unset, a call is put to ``approval`` when
     one is given, and in any mode but Daily when its class acts outside the
-    run.
+    run. A web search the user did not allow stays so for the whole turn,
+    whatever words the next one would send: the turn's way to ask keeps the
+    names it was refused (``refused``).
     """
     assessment = assess(tool_name, arguments, provenance, defaults=defaults, network=network)
+    if tool_name == SEARCH and SEARCH in (getattr(getattr(provenance, "demand", None), "refused", None) or ()):
+        return Verdict(False, DENIED, "Refused: the user did not allow a web search earlier in this turn; nothing was "
+                                      "sent. Answer without it.", assessment)
     resolved = mode if mode is not None else machine_mode()
     if approval_required is None:
         approval_required = approval is not None or (resolved != MODE_DAILY and assessment.effect not in _UNASKED)

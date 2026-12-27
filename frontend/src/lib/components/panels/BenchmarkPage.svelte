@@ -47,8 +47,8 @@
 	];
 </script>
 
-<div class="oo-bench">
-	<header class="oo-bench-head">
+<div class="oo-shop-page oo-bench">
+	<header class="oo-shop-head oo-bench-head">
 		<h1 class="oo-bench-title">Benchmarks</h1>
 		<p class="oo-bench-desc">
 			The quality evaluation: run a profile over your models, then rank, compare and follow them.

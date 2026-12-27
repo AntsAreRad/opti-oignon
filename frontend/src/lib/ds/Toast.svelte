@@ -87,11 +87,12 @@
 <style>
 	.oo-toasts {
 		position: fixed;
-		bottom: var(--oo-space-5);
+		/* Under the page's header: neither Stop nor Send is ever under a toast. */
+		top: calc(68px + var(--oo-space-3));
 		right: var(--oo-space-5);
 		z-index: var(--oo-z-toast);
 		display: flex;
-		flex-direction: column-reverse;
+		flex-direction: column;
 		gap: var(--oo-space-3);
 		max-width: 24rem;
 		width: 100%;

@@ -79,6 +79,8 @@ class ReasoningResult:
     confidence: float = 0.0
     total_duration_ms: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Why ``final_answer`` is no answer of the model's, or "".
+    failed: str = ""
 
 
 @dataclass
@@ -477,6 +479,8 @@ class ReasoningEngine:
             sub_steps = sub_steps[:_max_steps]
 
         except Exception as e:
+            if _stop_requested(should_stop):
+                return self._finish_stopped(result, start_time, _model)
             logger.error(f"Decomposition echouee: {e}")
             # Fallback: reponse directe
             sub_steps = [{"title": "Direct answer", "question": question}]
@@ -495,6 +499,7 @@ class ReasoningEngine:
 
         # Phase 2: Resoudre each sous-etape
         previous_context = ""
+        solved: list[ReasoningStep] = []
         for i, step_data in enumerate(sub_steps):
             if _stop_requested(should_stop):
                 return self._finish_stopped(result, start_time, _model)
@@ -521,6 +526,8 @@ class ReasoningEngine:
                     temperature=self._config.base_temperature,
                 )
             except Exception as e:
+                if _stop_requested(should_stop):
+                    return self._finish_stopped(result, start_time, _model)
                 step_answer = f"[Error solving step: {e}]"
                 step_error = str(e)
 
@@ -537,6 +544,8 @@ class ReasoningEngine:
                 duration_ms=step_duration,
             )
             result.steps.append(step)
+            if step_error is None:
+                solved.append(step)
 
             # Accumuler le contexte pour les etapes suivantes
             previous_context += f"\nStep {i + 1} ({step_title}): {step_answer}\n"
@@ -574,10 +583,14 @@ class ReasoningEngine:
             result.final_answer = final_answer
             _report(on_progress, "end", index=combine, state="done")
         except Exception as e:
+            if _stop_requested(should_stop):
+                return self._finish_stopped(result, start_time, _model)
             # Fallback: concatener les reponses des etapes
             result.final_answer = "\n\n".join(
-                f"**{s.title}**: {s.content}" for s in result.steps
+                f"**{s.title}**: {s.content}" for s in solved or result.steps
             )
+            if not solved:
+                result.failed = str(e)
             _report(on_progress, "end", index=combine, state="failed", reason=str(e))
 
         result.confidence = min(1.0, len(result.steps) / max(1, _max_steps))
@@ -657,6 +670,8 @@ class ReasoningEngine:
 
             _report(on_progress, "end", index=0, state="done")
         except Exception as e:
+            if _stop_requested(should_stop):
+                return self._finish_stopped(result, start_time, _model)
             logger.error(f"Generation de branches echouee: {e}")
             branches_data = [{"approach": f"Direct analysis of: {question}"}]
             _report(on_progress, "end", index=0, state="failed", reason=str(e))
@@ -706,6 +721,8 @@ class ReasoningEngine:
                     score = max(0.0, min(1.0, score))  # Clamper
 
             except Exception as e:
+                if _stop_requested(should_stop):
+                    return self._finish_stopped(result, start_time, _model)
                 logger.warning(f"Evaluation branche {i} echouee: {e}")
 
             branch = TreeBranch(
@@ -760,8 +777,11 @@ class ReasoningEngine:
                 result.final_answer = elaboration
                 _report(on_progress, "end", index=2, state="done")
             except Exception as e:
+                if _stop_requested(should_stop):
+                    return self._finish_stopped(result, start_time, _model)
                 logger.error(f"Elaboration echouee: {e}")
                 result.final_answer = best_branch.approach
+                result.failed = str(e)
                 _report(on_progress, "end", index=2, state="failed", reason=str(e))
 
             elab_step = ReasoningStep(
@@ -778,6 +798,7 @@ class ReasoningEngine:
                     pass
         else:
             result.final_answer = "[No valid approaches generated]"
+            result.failed = "No valid approaches generated"
             _report(on_progress, "end", index=2, state="not_run",
                     reason="No valid approaches generated")
 
@@ -861,6 +882,8 @@ class ReasoningEngine:
                 answers.append(answer)
                 _report(on_progress, "end", index=i, state="done")
             except Exception as e:
+                if _stop_requested(should_stop):
+                    return self._finish_stopped(result, start_time, _model)
                 logger.warning(f"Run {i} echouee: {e}")
                 answers.append("")
                 _report(on_progress, "end", index=i, state="failed", reason=str(e))
@@ -883,6 +906,7 @@ class ReasoningEngine:
         valid_answers = [a for a in answers if a]
         if not valid_answers:
             result.final_answer = "[All runs failed]"
+            result.failed = "All runs failed"
             result.confidence = 0.0
         elif len(valid_answers) == 1:
             result.final_answer = valid_answers[0]

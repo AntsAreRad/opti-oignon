@@ -1164,7 +1164,8 @@ def _held_at_head():
 
 
 def _growth_findings(now, at_head, root=REPO):
-    findings = [f"{entry} left HELD" for entry in at_head if entry not in now]
+    # A held file that left the tree leaves the list with it: the list names files of the tree.
+    findings = [f"{entry} left HELD" for entry in at_head if entry not in now and (Path(root) / entry).exists()]
     findings += [f"{entry} is on HELD twice" for entry in set(now) if now.count(entry) > 1]
     for entry in now:
         try:

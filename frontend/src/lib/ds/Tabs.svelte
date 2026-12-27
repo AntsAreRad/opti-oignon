@@ -182,6 +182,11 @@
 		font-size: var(--oo-text-base);
 		padding: var(--oo-space-3) var(--oo-space-5);
 	}
+	@media (max-width: 767.98px) {
+		.oo-tab {
+			min-height: var(--oo-control-md);
+		}
+	}
 	.oo-tab:hover {
 		color: var(--oo-fg-primary);
 	}

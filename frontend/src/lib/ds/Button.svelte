@@ -159,12 +159,12 @@
 	.oo-btn[data-size='sm'] {
 		font-size: var(--oo-text-xs);
 		padding: var(--oo-space-2) var(--oo-space-3);
-		min-height: 28px;
+		min-height: var(--oo-control-sm);
 	}
 	.oo-btn[data-size='md'] {
 		font-size: var(--oo-text-sm);
 		padding: var(--oo-space-3) var(--oo-space-4);
-		min-height: 36px;
+		min-height: var(--oo-control-md);
 	}
 	.oo-btn[data-size='lg'] {
 		font-size: var(--oo-text-base);
@@ -190,11 +190,11 @@
 	}
 	.oo-btn[data-icon-only='true'][data-size='sm'],
 	.oo-btn[data-shape='round'][data-size='sm'] {
-		width: 28px;
+		width: var(--oo-control-sm);
 	}
 	.oo-btn[data-icon-only='true'][data-size='md'],
 	.oo-btn[data-shape='round'][data-size='md'] {
-		width: 36px;
+		width: var(--oo-control-md);
 	}
 	.oo-btn[data-icon-only='true'][data-size='lg'],
 	.oo-btn[data-shape='round'][data-size='lg'] {
@@ -249,6 +249,11 @@
 		min-height: auto;
 		text-decoration: underline;
 		text-underline-offset: 2px;
+	}
+	@media (max-width: 767.98px) {
+		.oo-btn[data-variant='link'] {
+			min-height: var(--oo-control-sm);
+		}
 	}
 	.oo-btn[data-variant='link']:hover:not(:disabled):not([aria-disabled='true']) {
 		color: var(--oo-fg-primary);

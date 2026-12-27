@@ -174,6 +174,12 @@ async def lifespan(app: FastAPI):
         init_backends_from_config()
     except Exception:  # noqa: BLE001 - boot must not break on backend config
         logger.warning("boot: backends.yaml could not be applied", exc_info=True)
+    # The directories GGUF files are read from and downloaded to: without this none was ever set.
+    try:
+        from opti_oignon.model_manager import init_model_manager
+        init_model_manager()
+    except Exception:  # noqa: BLE001 - boot must not break on the model directories
+        logger.warning("boot: the GGUF model directories could not be read", exc_info=True)
     # The first network check: importing the network manager reaches nothing,
     # so the API runs its first health check here, off the event loop, and a
     # check that fails is an offline status, never a boot that does not happen.
@@ -325,6 +331,13 @@ async def lifespan(app: FastAPI):
             plugin_loader.shutdown_all()
     except Exception:  # noqa: BLE001 - shutdown is defensive
         logger.debug("plugins: shutdown_all failed", exc_info=True)
+    # The open workspaces that last are put away; the others end with the process, as they did.
+    sandboxes = getattr(sys.modules.get("opti_oignon.sandbox_manager"), "sandbox_manager", None)
+    if sandboxes is not None:
+        try:
+            await asyncio.to_thread(sandboxes.put_away_all)
+        except Exception:  # noqa: BLE001 - shutdown goes on; a watcher closes what stays
+            logger.warning("shutdown: the workspaces could not all be put away", exc_info=True)
     # Close the garden's store if a status request built one; builds nothing. Defensive.
     try:
         allium_close_garden()

@@ -18,12 +18,14 @@ import type {
 	ChatResponse,
 	ChatStreamCallbacks,
 	ChatToken,
+	PipelineRunRecord,
 	PipelineStepFrame,
 	ProjectContextFacts,
 	ReasoningMetaInfo,
 	ReasoningStepInfo,
 	ToolCallInfo,
 	VerificationInfo,
+	PluginText, WebSource,
 } from '$lib/types';
 
 export const MAX_RETRIES = 3;
@@ -88,11 +90,15 @@ export function responseOf(data: ChatToken, conversationId: string): ChatRespons
 		tokens: (meta.tokens as number) ?? 0,
 		duration_ms: (meta.duration_ms as number) ?? 0,
 		cancelled: meta.cancelled === true,
+		replaced: meta.replaced === true,
 		steps: Array.isArray(meta.steps) ? (meta.steps as PipelineStepFrame[]) : undefined,
 		project_context:
 			meta.project_context && typeof meta.project_context === 'object'
 				? (meta.project_context as ProjectContextFacts)
 				: undefined,
+		web_sources: Array.isArray(meta.web_sources) ? (meta.web_sources as WebSource[]) : undefined,
+		pipeline_run: meta.pipeline_run && typeof meta.pipeline_run === 'object' ? (meta.pipeline_run as PipelineRunRecord) : undefined,
+		plugin_text: meta.plugin_text && typeof meta.plugin_text === 'object' ? (meta.plugin_text as PluginText) : undefined,
 		// Quick sandbox metadata
 		sandbox_active: (meta.sandbox_active as boolean) ?? false,
 		sandbox_session_id: (meta.sandbox_session_id as string) ?? undefined,
@@ -116,6 +122,9 @@ export function dispatch(
 	switch (data.type) {
 		case 'token':
 			callbacks.onToken(data.content);
+			return null;
+		case 'draft':
+			callbacks.onDraft?.(data.content, meta?.start === true);
 			return null;
 		case 'thinking':
 			callbacks.onThinking?.(data.content);

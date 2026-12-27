@@ -153,6 +153,8 @@
 	}
 
 	function handleJobCompleted(job: RAGIngestJob) {
+		// The list keeps the job as it ended: only a finished one can be dismissed.
+		activeJobs = activeJobs.map((one) => (one.job_id === job.job_id ? job : one));
 		// Refresh document manager and collections after job finishes
 		if (docManagerRef) docManagerRef.refresh();
 		loadCollections();
@@ -223,13 +225,18 @@
 	});
 </script>
 
+<p class="oo-knowledge-where">
+	A collection is searched here, under Query Test, and by the command line. A chat reads the files of its
+	<a href="/projects">project</a>: add there the ones it should answer from.
+</p>
+
 <!-- Sub-tab navigation -->
 <div class="flex gap-2 mb-4" style="border-bottom: 1px solid var(--oo-bd-subtle);">
 	{#each SUB_TABS as tab}
 		<button
 			on:click={() => { activeSubTab = tab.id; }}
 			class="px-3 py-2 text-sm font-medium transition-colors"
-			style="color: {activeSubTab === tab.id ? 'var(--oo-acc-600)' : 'var(--oo-fg-muted)'};
+			style="color: {activeSubTab === tab.id ? 'var(--oo-acc-ink)' : 'var(--oo-fg-muted)'};
 				border-bottom: 2px solid {activeSubTab === tab.id ? 'var(--oo-acc-600)' : 'transparent'};"
 		>
 			{tab.label}
@@ -484,3 +491,14 @@
 		<StopAllButton placement="dialog-head" large={$isPhone} />
 	</svelte:fragment>
 </ConfirmDialog>
+
+<style>
+	.oo-knowledge-where {
+		margin: 0 0 var(--oo-space-4);
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-knowledge-where a {
+		color: var(--oo-acc-ink);
+	}
+</style>

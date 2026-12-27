@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """A measured placement, expressed as a recipe rather than as a launch.
 
-This repository never starts llama-server. The process is launched host-side
-and consumed through ``inference_backend.LlamaServerBackend``; what belongs
-here is the DESCRIPTION of how a model should be laid out across the memory
+The process is launched host-side, or by ``gguf_server.GgufServerBackend`` for
+a GGUF file of this machine, which reads this same plan; what belongs here is the DESCRIPTION of how a model should be laid out across the memory
 hierarchy, and the rule for turning that description into an argv. The same
 plan must answer the same command every time, because a placement that cannot
 be reproduced cannot be compared, and a placement that cannot be compared

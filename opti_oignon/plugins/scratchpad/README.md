@@ -34,10 +34,10 @@ side panel.
 
 ## Permissions
 
-- `conversation_read` -- reads user input for command detection
-- `tool_register` -- registers slash commands
-- `ui_panel_register` -- registers the side panel
-- `filesystem_plugin_dir` -- stores the SQLite database
+- `conversation_read` -- declared for the conversation; the answers themselves need `inference_content`
+- `tool_register` -- answers its commands
+- `ui_panel_register` -- declares a panel
+- `filesystem_plugin_dir` -- keeps its data in its own folder
 
 ## Auto-Tagging
 

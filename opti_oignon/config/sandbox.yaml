@@ -109,6 +109,20 @@ reconcile_on_start: true
 idle_ttl_seconds: 3600
 disk_soft_limit_bytes: 536870912
 
+# ---- Workspaces that last ----
+# A chat's workspace, and one made on the Sandbox page, are encrypted folders
+# (gocryptfs) under vault_dir: closed, they keep their files and take no place
+# among max_concurrent_sessions; open, they work on the disk, not in memory.
+# They need gocryptfs, FUSE and the application's encryption key; without one, or with
+# vault_dir empty, a workspace is a plain folder of workspace_base and goes
+# when it is idle. vault_limit_bytes bounds all of them together, in place of
+# disk_soft_limit_bytes; vault_free_floor_bytes is what they leave free on the
+# disk: a copy that would go under it is refused, and a command that brings
+# the disk there is ended (clamped to 1 GiB at least).
+vault_dir: ~/.local/share/opti-oignon/workspaces
+vault_limit_bytes: 21474836480
+vault_free_floor_bytes: 5368709120
+
 # ---- Copy-in ----
 # All copy-in is EXPLICIT and user-initiated through the manager UI; the
 # model can trigger neither an upload nor a browse nor a clone.
@@ -132,8 +146,8 @@ disk_soft_limit_bytes: 536870912
 host_share_roots: []
 upload_max_files: 64
 upload_max_file_bytes: 134217728
-clone_max_bytes: 536870912
-clone_max_files: 20000
+clone_max_bytes: 8589934592
+clone_max_files: 100000
 
 # ---- Diff-gated write-back ----
 # The review and the apply are EXPLICIT and user-initiated through the
@@ -149,7 +163,7 @@ clone_max_files: 20000
 # only from their own separately-confirmed set; everything audited per
 # file. No knob disables the approval gate: checkpoint-before-apply is
 # hardcoded, not configuration.
-diff_max_entries: 50000
+diff_max_entries: 200000
 
 # ---- Optional Daily network: provision phase ----
 # There is deliberately NO key here that turns the sandbox network on:

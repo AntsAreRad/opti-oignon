@@ -501,9 +501,9 @@ STORES = {
     "conversation": _store(
         "opti_oignon/conversation.py", classes=("ConversationManager",), instances=("conversation_manager",),
         writes=("add_message", "apply_synced_conversation", "create_conversation", "update_conversation_metadata",
-                "delete_last_message", "delete_conversation", "migrate_json_history"),
+                "delete_last_message", "settle_aside", "delete_conversation", "migrate_json_history"),
         functions=("add_message", "create_conversation", "delete_last_message"),
-        quiet=("delete_last_message", "delete_conversation"), place="db_path",
+        quiet=("delete_last_message", "settle_aside", "delete_conversation"), place="db_path",
         aside={
             "rename_conversation": "the title, shown in the lists and the exports; no model reads it back",
             "use_automatic_title": "the title given back to the store's rule, shown in the lists and the exports; "
@@ -512,6 +512,7 @@ STORES = {
                            "encrypts, shown in the lists and the exports; no model reads them back",
             "commit_refined_title": "the title the local model chose among the rule's own words, shown in the lists "
                                     "and the exports; no model reads it back",
+            "keep_with_answer": "what the plugins made of an answer, shown beside it; no model reads it back",
             "withdraw_source": _WITHDRAWAL,
         },
         reason="the transcript and its metadata, the summary of its older messages included, read back as "
@@ -720,6 +721,9 @@ EXEMPT = {
         "quiet", "a deletion forgets the turn index's parts of the conversation it deletes (block 280)"),
     ("opti_oignon/memory/trash.py", "facts"): (
         "quiet", "the trash erases the facts the user deleted, past its days or at the user's asking"),
+    ("opti_oignon/pipeline_record.py", "conversation"): (
+        "transcript", "a pipeline's one exchange, written once its run is over: the user's message as they sent it "
+                      "and the last answer, labelled by every step behind it, with what each step wrote"),
     ("opti_oignon/executor.py", "turn_index"): (
         "transcript", "after a saved turn, the turn index keeps the conversation's own turns, the user's and the "
                       "assistant's, with their vectors, and lets a withdrawn one go (block 280; off as shipped)"),
@@ -826,6 +830,8 @@ ARGUED_SITES = {
         ("ChatSession._adopt", "adopt"),),
     ("opti_oignon/cli/session.py", "facts"): (
         ("ChatSession._adopt_memory", "adopt"), ("ChatSession._set_aside_patterns", "soft_delete"),),
+    ("opti_oignon/pipeline_record.py", "conversation"): (
+        ("save", "add_message"), ("save", "add_message"), ("save", "update_conversation_metadata"),),
     ("opti_oignon/executor.py", "semantic_cache"): (
         ("Executor.execute_cascade", "put"), ("Executor.execute_speculative", "put"),),
     ("opti_oignon/executor.py", "turn_index"): (

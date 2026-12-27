@@ -14,7 +14,7 @@ from typing import Any
 
 # Plugin metadata (injected by loader)
 __plugin_name__: str = "calculator"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 # Configuration defaults
 _MAX_EXPR_LENGTH = 500
@@ -68,13 +68,30 @@ _SAFE_CONSTANTS = {
     "inf": math.inf,
 }
 
-# Pattern to detect calc requests in text
-_CALC_PATTERN = re.compile(
-    r"\bcalc(?:ulate)?\s*[:\(]\s*(.+?)\s*[\)\n]?"
-    r"|"
-    r"\beval(?:uate)?\s*[:\(]\s*(.+?)\s*[\)\n]?",
-    re.IGNORECASE,
-)
+# Where a text asks for a calculation: calc(...), calculate: ..., eval(...)
+_CALC_CALL = re.compile(r"\b(?:calc|calculate|eval|evaluate)[ \t]?([:(])", re.IGNORECASE)
+_MAX_CALCULATIONS = 20
+
+
+def _asked_in(text: str) -> list[str]:
+    """Each expression the text asks for: up to the parenthesis that closes it, or, after a colon, its line."""
+    found: list[str] = []
+    for call in _CALC_CALL.finditer(text):
+        line = text[call.end():].split("\n", 1)[0][:_MAX_EXPR_LENGTH + 1]
+        if call.group(1) == "(":
+            depth = 1
+            for at, char in enumerate(line):
+                depth += (char == "(") - (char == ")")
+                if depth == 0:
+                    line = line[:at]
+                    break
+            else:
+                continue
+        if line.strip():
+            found.append(line.strip())
+        if len(found) == _MAX_CALCULATIONS:
+            break
+    return found
 
 
 class CalculatorError(Exception):
@@ -228,26 +245,16 @@ def hook_post_inference(ctx: Any) -> dict[str, Any] | None:
     if not response_text:
         return None
 
-    matches = _CALC_PATTERN.findall(response_text)
-    if not matches:
-        return None
-
     results: list[dict[str, str]] = []
-    for groups in matches:
-        expr = groups[0] or groups[1]
-        if not expr.strip():
-            continue
+    for expr in _asked_in(response_text):
         try:
-            result = evaluate(expr.strip())
-            results.append({
-                "expression": expr.strip(),
-                "result": format_result(result),
-            })
+            results.append({"expression": expr, "result": format_result(evaluate(expr))})
         except CalculatorError:
             pass
 
     if results:
-        return {"calculator_results": results}
+        lines = "\n".join(f"- `{one['expression']}` = **{one['result']}**" for one in results)
+        return {"response": f"{response_text}\n\n**Calculated:**\n\n{lines}", "calculator_results": results}
     return None
 
 

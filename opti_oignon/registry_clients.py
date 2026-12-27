@@ -77,6 +77,21 @@ def installed_model_names():
     return names
 
 
+def writes_text(model, backend=None):
+    """Whether ``model`` can write an answer: False when its engine lists what it does and ``completion`` is not
+    there (an embedding model), None when nobody can say. Only a False rules a model out. ``backend`` is the one
+    that listed the model, when the caller holds it: resolving it asks the engine again."""
+    asked = getattr(backend or _resolve_backend(model), "capabilities", None)
+    if not callable(asked):
+        return None
+    try:
+        known = asked(model)
+    except Exception as exc:  # noqa: BLE001 - what cannot be read is unknown
+        logger.debug("Capabilities of %s unreadable: %s", model, exc)
+        return None
+    return "completion" in known if isinstance(known, (list, tuple)) and known else None
+
+
 def describe_model(model):
     """The registry's ``model_info`` for ``model``: None when no backend is registered or none knows it."""
     backend = _resolve_backend(model)

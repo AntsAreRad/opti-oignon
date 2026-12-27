@@ -1488,14 +1488,14 @@ class ProjectStore:
     # =========================================================================
 
     def link_conversation(self, project_id: str, conversation_id: str) -> bool:
-        """Link a conversation to a project.
+        """Link a conversation to a project. Of several, the one linked last is the conversation's.
 
         Args:
             project_id: The project ID.
             conversation_id: The conversation ID.
 
         Returns:
-            True if linked successfully, False if already linked or project missing.
+            True once linked, already or now; False when the project is missing.
         """
         project = self.get_project(project_id)
         if project is None:
@@ -1505,7 +1505,7 @@ class ProjectStore:
         try:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO project_conversations (project_id, conversation_id, linked_at)
+                INSERT OR REPLACE INTO project_conversations (project_id, conversation_id, linked_at)
                 VALUES (?, ?, ?)
                 """,
                 (project_id, conversation_id, _iso_now()),
@@ -1594,7 +1594,8 @@ class ProjectStore:
         conn = self._get_conn()
         try:
             row = conn.execute(
-                "SELECT project_id FROM project_conversations WHERE conversation_id = ? LIMIT 1",
+                "SELECT project_id FROM project_conversations WHERE conversation_id = ? "
+                "ORDER BY linked_at DESC, rowid DESC LIMIT 1",
                 (conversation_id,),
             ).fetchone()
             if row is None:

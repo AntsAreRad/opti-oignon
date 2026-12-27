@@ -132,10 +132,12 @@ def _parse_parameter_count(model_name: str, model_details: Any = None) -> float:
 
     # Try details if available (ollama show response)
     if model_details and hasattr(model_details, 'parameter_size'):
+        # Ollama writes the small models in millions ("595.78M").
         size_str = str(model_details.parameter_size)
-        match = re.search(r'(\d+(?:\.\d+)?)', size_str)
+        match = re.search(r'(\d+(?:\.\d+)?)\s*([KMB]?)', size_str, re.IGNORECASE)
         if match:
-            return float(match.group(1))
+            per_billion = {"K": 1e6, "M": 1e3}.get(match.group(2).upper(), 1.0)
+            return round(float(match.group(1)) / per_billion, 2)
 
     # Fallback: estimate from file size (very rough)
     return 0.0
@@ -221,16 +223,11 @@ def _select_model_by_strategy(models: list[ModelInfo], strategy: str) -> str | N
     Returns:
         Model name string or None.
     """
-    # Filter out embedding models and vision-only models for main selection
-    chat_models = [
-        m for m in models
-        if "embed" not in m.name.lower()
-        and m.parameter_count_b > 0
-    ]
+    from .registry_clients import writes_text
 
-    if not chat_models:
-        # Fallback: use all models
-        chat_models = [m for m in models if "embed" not in m.name.lower()]
+    # The model chosen here answers the chats: an embedding model cannot, whatever its name says
+    writers = [m for m in models if "embed" not in m.name.lower() and writes_text(m.name) is not False]
+    chat_models = [m for m in writers if m.parameter_count_b > 0] or writers
 
     if not chat_models:
         return None
@@ -492,6 +489,12 @@ class SystemPresetsManager:
             "applied_preset": None,
             "applied_at": None,
         }
+        self._save_onboarding()
+
+    def skip_onboarding(self) -> None:
+        """The reader set the first-run dialog aside: it does not come back until a reset. A preset applied
+        before is kept."""
+        self._onboarding["user_initialized"] = True
         self._save_onboarding()
 
     def _save_onboarding(self) -> None:

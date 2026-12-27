@@ -1,16 +1,14 @@
 name: diff-tracker
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Detects code blocks in LLM responses that are iterations of
-  previously seen code in the conversation. Computes and displays
-  a colored diff (additions/deletions) using difflib. Matches
-  code blocks by function/class names or structural similarity.
+  Shows what changed when an answer gives a new version of code this conversation already had.
 entry_point: entry_point.py
 hooks:
   - post_inference
 dependencies: []
 permissions:
+  - inference_content
   - conversation_read
 min_opti_version: "1.10.0"
 config_schema:

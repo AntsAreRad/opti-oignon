@@ -1,15 +1,14 @@
 name: response-stats
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Appends a statistics footer to LLM responses: estimated token count,
-  reading time, Flesch-Kincaid readability score (adapted for technical
-  content), word/sentence/paragraph counts, and a complexity label.
+  Gives the words, reading time and difficulty of each answer under it.
 entry_point: entry_point.py
 hooks:
   - post_inference
 dependencies: []
-permissions: []
+permissions:
+  - inference_content
 min_opti_version: "1.10.0"
 config_schema:
   enabled_stats:

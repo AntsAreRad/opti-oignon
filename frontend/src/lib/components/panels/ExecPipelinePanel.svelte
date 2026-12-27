@@ -1,216 +1,313 @@
 <!--
-  ExecPipelinePanel.svelte
-  Panneau de gestion des pipelines d execution.
+  ExecPipelinePanel.svelte -- the pipelines a message can go through: which
+  there are, the one in use, what each step is asked, and the reader's own to
+  write. The one in use stays in use until it is dropped, here or in the
+  composer.
 -->
 <script lang="ts">
-	import { onMount } from "svelte";
-	import PipelineEditor from "./PipelineEditor.svelte";
-	import { listExecPipelines, createExecPipeline, updateExecPipeline, deleteExecPipeline, duplicateExecPipeline, listStepTypes } from "$lib/api/execPipelines";
-	import { selectedExecPipeline } from "$lib/stores/chatOptions";
-	import { toastSuccess, toastError } from "$lib/stores/notifications";
-	import type { ExecPipelineInfo, ExecStepInfo, ExecStepTypeInfo } from "$lib/types";
+	import { onMount } from 'svelte';
+	import { Button, ConfirmDialog, EmptyState, IconButton, InlineError, Input, Menu, PanelHeader } from '$lib/ds';
+	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
+	import RowSquare from '$lib/components/sheet/RowSquare.svelte';
+	import PipelineEditor from './PipelineEditor.svelte';
+	import {
+		createExecPipeline,
+		deleteExecPipeline,
+		duplicateExecPipeline,
+		listExecPipelines,
+		updateExecPipeline
+	} from '$lib/api/execPipelines';
+	import { parseApiError } from '$lib/api/errorHandler';
+	import { idFor } from '$lib/chat/stepKinds';
+	import { selectedExecPipeline } from '$lib/stores/chatOptions';
+	import { toastSuccess } from '$lib/stores/notifications';
+	import { isPhone } from '$lib/stores/ui';
+	import type { ExecPipelineInfo, ExecStepInfo } from '$lib/types';
 
 	let pipelines: ExecPipelineInfo[] = [];
-	let stepTypes: ExecStepTypeInfo[] = [];
 	let loading = true;
-	let error: string | null = null;
-	let view: "list" | "detail" | "create" = "list";
-	let selectedPipeline: ExecPipelineInfo | null = null;
-	let editMode = false;
-	let formId = "";
-	let formName = "";
-	let formDescription = "";
-	let formSteps: ExecStepInfo[] = [];
+	let error = '';
+	/** The pipeline shown, by id; null is the list. */
+	let shownId: string | null = null;
+	/** The form: a new pipeline, or the shown one being edited. */
+	let form: { id: string | null; name: string; description: string; steps: ExecStepInfo[] } | null = null;
 	let saving = false;
-	let deleteConfirm: string | null = null;
+	let problem = '';
+	let leaving: ExecPipelineInfo | null = null;
+	let deleting = false;
 
-	async function loadPipelines() {
-		loading = true; error = null;
-		try { pipelines = await listExecPipelines(); }
-		catch (e) { error = e instanceof Error ? e.message : 'Failed to load'; }
-		finally { loading = false; }
+	$: shown = pipelines.find((one) => one.id === shownId) ?? null;
+	$: used = $selectedExecPipeline;
+
+	async function load() {
+		try {
+			pipelines = await listExecPipelines();
+			error = '';
+		} catch (failure) {
+			error = parseApiError(failure, 'reading the pipelines').message;
+		} finally {
+			loading = false;
+		}
+	}
+	onMount(load);
+
+	function use(one: ExecPipelineInfo) {
+		selectedExecPipeline.set(used === one.id ? null : one.id);
 	}
 
-	async function loadStepTypes() {
-		try { stepTypes = await listStepTypes(); }
-		catch { stepTypes = [
-			{ type: 'direct', description: 'Direct response' },
-			{ type: 'tools', description: 'Tool execution' },
-			{ type: 'think', description: 'Chain-of-thought' },
-			{ type: 'think_tools', description: 'Think + Tools' },
-			{ type: 'web_search', description: 'Web search' },
-			{ type: 'code_verify', description: 'Code verification' },
-			{ type: 'reasoning', description: 'Structured reasoning' },
-			{ type: 'consensus', description: 'Multi-model consensus' },
-			{ type: 'self_correct', description: 'Self-correction' },
-		]; }
+	function back() {
+		problem = '';
+		if (form) form = null;
+		else shownId = null;
 	}
 
-	onMount(() => { loadPipelines(); loadStepTypes(); });
-
-	function showList() { view = 'list'; selectedPipeline = null; editMode = false; deleteConfirm = null; }
-	function showDetail(p: ExecPipelineInfo) { selectedPipeline = p; view = 'detail'; editMode = false; }
-	function showCreate() {
-		formId = ''; formName = ''; formDescription = '';
-		formSteps = [{ step_type: 'direct', label: 'Step 1', model_override: null, parameters: {}, condition: null, pass_previous_output: true }];
-		view = 'create';
-	}
-	function startEdit() {
-		if (!selectedPipeline) return;
-		formId = selectedPipeline.id; formName = selectedPipeline.name;
-		formDescription = selectedPipeline.description;
-		formSteps = selectedPipeline.steps.map(s => ({ ...s }));
-		editMode = true;
+	function write(from: ExecPipelineInfo | null) {
+		problem = '';
+		form = from
+			? { id: from.id, name: from.name, description: from.description, steps: from.steps.map((step) => ({ ...step })) }
+			: {
+					id: null,
+					name: '',
+					description: '',
+					steps: [
+						{ step_type: 'direct', label: 'Plan', model_override: null, parameters: {}, condition: null, pass_previous_output: true, instructions: '' },
+						{ step_type: 'direct', label: 'Write', model_override: null, parameters: {}, condition: null, pass_previous_output: true, instructions: '' }
+					]
+				};
 	}
 
-	async function handleCreate() {
-		if (!formId.trim() || !formName.trim()) { toastError('ID and name required'); return; }
-		if (formSteps.length === 0) { toastError('At least one step required'); return; }
+	async function save() {
+		if (!form || saving) return;
+		if (!form.name.trim()) {
+			problem = 'Give the pipeline a name.';
+			return;
+		}
 		saving = true;
+		problem = '';
+		const said = { name: form.name.trim(), description: form.description.trim(), steps: form.steps };
 		try {
-			const c = await createExecPipeline({ id: formId.trim(), name: formName.trim(), description: formDescription.trim(), steps: formSteps });
-			toastSuccess('Pipeline created'); await loadPipelines(); showDetail(c);
-		} catch (e) { toastError(e instanceof Error ? e.message : 'Failed'); }
-		finally { saving = false; }
+			const kept = form.id
+				? await updateExecPipeline(form.id, said)
+				: await createExecPipeline({ id: idFor(said.name, pipelines.map((one) => one.id)), ...said });
+			await load();
+			shownId = kept.id;
+			form = null;
+			toastSuccess('Pipeline saved');
+		} catch (failure) {
+			problem = parseApiError(failure, 'saving the pipeline').message;
+		} finally {
+			saving = false;
+		}
 	}
 
-	async function handleUpdate() {
-		if (!selectedPipeline) return; saving = true;
+	async function copy(one: ExecPipelineInfo) {
 		try {
-			const u = await updateExecPipeline(selectedPipeline.id, { name: formName.trim(), description: formDescription.trim(), steps: formSteps });
-			toastSuccess('Updated'); await loadPipelines(); selectedPipeline = u; editMode = false;
-		} catch (e) { toastError(e instanceof Error ? e.message : 'Failed'); }
-		finally { saving = false; }
+			const made = await duplicateExecPipeline(one.id, idFor(`${one.name} copy`, pipelines.map((each) => each.id)));
+			await load();
+			shownId = made.id;
+			toastSuccess('Copied. This one is yours to change.');
+		} catch (failure) {
+			error = parseApiError(failure, 'copying the pipeline').message;
+		}
 	}
 
-	async function handleDelete(id: string) {
-		try { await deleteExecPipeline(id); toastSuccess('Deleted'); await loadPipelines();
-			if (selectedPipeline?.id === id) showList();
-			if ($selectedExecPipeline === id) selectedExecPipeline.set(null);
-		} catch (e) { toastError(e instanceof Error ? e.message : 'Failed'); }
-		deleteConfirm = null;
+	async function remove() {
+		if (!leaving) return;
+		deleting = true;
+		const { id } = leaving;
+		try {
+			await deleteExecPipeline(id);
+			if (used === id) selectedExecPipeline.set(null);
+			if (shownId === id) shownId = null;
+			leaving = null;
+			await load();
+			toastSuccess('Pipeline deleted');
+		} catch (failure) {
+			leaving = null;
+			error = parseApiError(failure, 'deleting the pipeline').message;
+		} finally {
+			deleting = false;
+		}
 	}
 
-	async function handleDuplicate(p: ExecPipelineInfo) {
-		try { await duplicateExecPipeline(p.id, p.id + '_copy_' + Date.now().toString(36));
-			toastSuccess('Duplicated'); await loadPipelines();
-		} catch (e) { toastError(e instanceof Error ? e.message : 'Failed'); }
+	function choose(one: ExecPipelineInfo, what: string) {
+		if (what === 'copy') void copy(one);
+		else if (what === 'delete') leaving = one;
+		else if (what === 'edit') {
+			shownId = one.id;
+			write(one);
+		}
 	}
 
-	function selectForChat(p: ExecPipelineInfo) {
-		selectedExecPipeline.set($selectedExecPipeline === p.id ? null : p.id);
-	}
-
-	function handleStepsChange(e: CustomEvent<{ steps: ExecStepInfo[] }>) { formSteps = e.detail.steps; }
+	const menuOf = (one: ExecPipelineInfo) => [
+		{ id: 'copy', label: 'Copy to change it' },
+		...(one.is_builtin ? [] : [{ id: 'edit', label: 'Edit' }, { id: 'delete', label: 'Delete', danger: true }])
+	];
 </script>
 
-<div class="h-full flex flex-col">
-	<div class="px-4 py-3 flex items-center gap-2" style="border-bottom: 1px solid var(--oo-bd-subtle);">
-		{#if view !== 'list'}
-			<button on:click={showList} class="p-1 rounded-md" style="color: var(--oo-fg-tertiary);" title="Back" aria-label="Back to pipeline list">
-				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7" /></svg>
-			</button>
-		{/if}
-		<h2 class="text-sm font-medium flex-1" style="color: var(--oo-fg-secondary);">
-			{#if view === 'list'}Execution Pipelines{:else if view === 'create'}New Pipeline{:else if editMode}Edit Pipeline{:else}{selectedPipeline?.name || 'Pipeline'}{/if}
-		</h2>
-		{#if view === 'list'}
-			<button on:click={showCreate} class="p-1.5 rounded-md" style="color: var(--oo-acc-400); background-color: var(--oo-warning-bg);" title="New" aria-label="Create new pipeline execution">
-				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 4v16m8-8H4" /></svg>
-			</button>
-		{/if}
-	</div>
-
-	<div class="flex-1 overflow-y-auto">
-		{#if loading}
-			<div class="flex items-center justify-center h-32">
-				<div class="animate-spin rounded-full h-6 w-6" style="border: 2px solid var(--oo-acc-400); border-top-color: transparent;" />
+<div class="oo-pipes">
+	{#if form}
+		<PanelHeader title={form.id ? 'Edit the pipeline' : 'New pipeline'} level={3}>
+			<IconButton slot="actions" icon="x" label="Leave without saving" on:click={back} />
+		</PanelHeader>
+		<form class="oo-pipes-form" on:submit|preventDefault={save}>
+			<Input label="Name" bind:value={form.name} placeholder="Careful letter" />
+			<Input label="What it is for" bind:value={form.description} placeholder="Drafts a letter, then rereads it" />
+			<div>
+				<p class="oo-pipes-label">Steps, from the first to the last</p>
+				<PipelineEditor steps={form.steps} on:change={(event) => form && (form.steps = event.detail.steps)} />
 			</div>
-		{:else if error}
-			<div class="p-4">
-				<p class="text-xs" style="color: var(--oo-error);">{error}</p>
-				<button on:click={loadPipelines} class="text-xs mt-2" style="color: var(--oo-acc-400);">Retry</button>
+			<InlineError message={problem} />
+			<div class="oo-pipes-acts">
+				<Button type="submit" variant="primary" loading={saving}>Save</Button>
+				<Button on:click={back}>Cancel</Button>
 			</div>
-
-		{:else if view === 'list'}
-			{#if pipelines.length === 0}
-				<div class="p-4 text-center">
-					<p class="text-sm" style="color: var(--oo-fg-muted);">No execution pipelines</p>
-					<button on:click={showCreate} class="text-xs mt-2" style="color: var(--oo-acc-400);">Create your first pipeline</button>
-				</div>
-			{:else}
-				{#if $selectedExecPipeline}
-					<div class="mx-2 mt-2 px-3 py-2 rounded-lg text-xs flex items-center gap-2" style="background-color: var(--oo-warning-bg); border: 1px solid var(--oo-warning-bd);">
-						<svg class="w-3.5 h-3.5 shrink-0" style="color: var(--oo-acc-400);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-						<span style="color: var(--oo-acc-300);">Active: {pipelines.find(p => p.id === $selectedExecPipeline)?.name || $selectedExecPipeline}</span>
-						<button on:click={() => selectedExecPipeline.set(null)} class="ml-auto p-0.5 rounded" style="color: var(--oo-fg-muted);"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12" /></svg></button>
-					</div>
-				{/if}
-				<div class="p-2 space-y-1">
-					{#each pipelines as pipeline}
-						<div class="group flex items-center rounded-lg transition-colors" style="background-color: {$selectedExecPipeline === pipeline.id ? 'var(--oo-warning-bg)' : 'transparent'};">
-							<button on:click={() => selectForChat(pipeline)} class="p-1.5 ml-1 rounded shrink-0" style="color: {$selectedExecPipeline === pipeline.id ? 'var(--oo-acc-ink)' : 'var(--oo-fg-faint)'};" title={$selectedExecPipeline === pipeline.id ? 'Deselect' : 'Use'}>
-								<svg class="w-3.5 h-3.5" fill={$selectedExecPipeline === pipeline.id ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-							</button>
-							<button on:click={() => showDetail(pipeline)} class="flex-1 flex items-center gap-2 px-2 py-2.5 text-left min-w-0">
-								<div class="flex-1 min-w-0">
-									<div class="text-xs font-medium truncate" style="color: var(--oo-fg-primary);">{pipeline.name}</div>
-									<div class="text-xs truncate" style="color: var(--oo-fg-muted);">{pipeline.step_types_summary}{#if pipeline.is_builtin}<span style="color: var(--oo-acc-500); opacity: 0.6;"> builtin</span>{/if}</div>
-								</div>
-							</button>
-							<div class="shrink-0 pr-2 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-								<button on:click|stopPropagation={() => handleDuplicate(pipeline)} class="p-1 rounded" style="color: var(--oo-fg-muted);" title="Duplicate">
-									<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg>
-								</button>
-								{#if !pipeline.is_builtin}
-									{#if deleteConfirm === pipeline.id}
-										<button on:click|stopPropagation={() => handleDelete(pipeline.id)} class="p-1 rounded" style="color: var(--oo-error);"><svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 13l4 4L19 7" /></svg></button>
-									{:else}
-										<button on:click|stopPropagation={() => { deleteConfirm = pipeline.id; }} class="p-1 rounded" style="color: var(--oo-fg-muted);"><svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>
-									{/if}
-								{/if}
-							</div>
-						</div>
-					{/each}
-				</div>
-			{/if}
-
-		{:else if view === 'detail' && selectedPipeline}
-			<div class="p-4 space-y-4">
-				{#if !editMode}
-					<div><div class="text-xs" style="color: var(--oo-fg-muted);">ID</div><div class="text-sm font-mono" style="color: var(--oo-fg-tertiary);">{selectedPipeline.id}</div></div>
-					{#if selectedPipeline.description}<div><div class="text-xs" style="color: var(--oo-fg-muted);">Description</div><div class="text-sm" style="color: var(--oo-fg-secondary);">{selectedPipeline.description}</div></div>{/if}
-					<div class="flex gap-4">
-						<div><div class="text-xs" style="color: var(--oo-fg-muted);">Steps</div><div class="text-sm" style="color: var(--oo-fg-secondary);">{selectedPipeline.step_count}</div></div>
-						{#if selectedPipeline.is_builtin}<div><div class="text-xs" style="color: var(--oo-fg-muted);">Type</div><div class="text-xs" style="color: var(--oo-acc-400);">Built-in</div></div>{/if}
-					</div>
-					<div><div class="text-xs mb-2" style="color: var(--oo-fg-muted);">Pipeline Flow</div><PipelineEditor steps={selectedPipeline.steps} {stepTypes} readOnly={true} /></div>
-					<div class="flex gap-2 pt-2">
-						<button on:click={() => { if (selectedPipeline) selectForChat(selectedPipeline); }} class="flex-1 px-3 py-1.5 text-xs font-medium rounded-md" style="{$selectedExecPipeline === selectedPipeline?.id ? 'background-color: var(--oo-warning-bg); color: var(--oo-acc-300); border: 1px solid var(--oo-warning-bd);' : 'background-color: var(--oo-bg-elevated); color: var(--oo-fg-secondary); border: 1px solid var(--oo-bd-default);'}">{$selectedExecPipeline === selectedPipeline?.id ? 'Active' : 'Use for Chat'}</button>
-						{#if !selectedPipeline.is_builtin}<button on:click={startEdit} class="flex-1 px-3 py-1.5 text-xs font-medium rounded-md" style="background-color: var(--oo-warning-bg); color: var(--oo-acc-400);">Edit</button>{/if}
-						<button on:click={() => { if (selectedPipeline) handleDuplicate(selectedPipeline); }} class="px-3 py-1.5 text-xs font-medium rounded-md" style="background-color: var(--oo-bg-elevated); color: var(--oo-fg-secondary);">Duplicate</button>
-					</div>
+		</form>
+	{:else if shown}
+		<PanelHeader title={shown.name} level={3} description={shown.description || undefined}>
+			<IconButton slot="actions" icon="x" label="Back to the pipelines" on:click={back} />
+		</PanelHeader>
+		<div class="oo-pipes-form">
+			<div class="oo-pipes-acts">
+				<Button variant={used === shown.id ? 'secondary' : 'primary'} pressed={used === shown.id} on:click={() => shown && use(shown)}
+					>{used === shown.id ? 'In use' : 'Use for the next messages'}</Button
+				>
+				{#if shown.is_builtin}
+					<Button on:click={() => shown && copy(shown)}>Copy to change it</Button>
 				{:else}
-					<div class="space-y-3">
-						<div><label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">Name</label><input type="text" bind:value={formName} class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none" style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary); border: 1px solid var(--oo-input-bd);" /></div>
-						<div><label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">Description</label><textarea bind:value={formDescription} rows="2" class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none resize-y" style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary); border: 1px solid var(--oo-input-bd);" /></div>
-						<div><div class="text-xs mb-2" style="color: var(--oo-fg-tertiary);">Steps ({formSteps.length})</div><PipelineEditor steps={formSteps} {stepTypes} on:change={handleStepsChange} /></div>
-						<div class="flex gap-2 pt-2">
-							<button on:click={handleUpdate} disabled={saving} class="flex-1 px-3 py-1.5 text-xs font-medium rounded-md disabled:opacity-50" style="background-color: var(--oo-acc-fill); color: var(--oo-fg-on-accent);">{saving ? 'Saving...' : 'Save'}</button>
-							<button on:click={() => { editMode = false; }} class="px-3 py-1.5 text-xs font-medium rounded-md" style="background-color: var(--oo-bg-elevated); color: var(--oo-fg-secondary);">Cancel</button>
-						</div>
-					</div>
+					<Button on:click={() => write(shown)}>Edit</Button>
 				{/if}
 			</div>
-
-		{:else if view === 'create'}
-			<div class="p-4 space-y-3">
-				<div><label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">Pipeline ID</label><input type="text" bind:value={formId} class="w-full rounded-md px-2.5 py-1.5 text-xs font-mono outline-none" style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary); border: 1px solid var(--oo-input-bd);" placeholder="my_pipeline" /></div>
-				<div><label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">Name</label><input type="text" bind:value={formName} class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none" style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary); border: 1px solid var(--oo-input-bd);" placeholder="My Pipeline" /></div>
-				<div><label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">Description</label><textarea bind:value={formDescription} rows="2" class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none resize-y" style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary); border: 1px solid var(--oo-input-bd);" placeholder="What does this pipeline do?" /></div>
-				<div><div class="text-xs mb-2" style="color: var(--oo-fg-tertiary);">Steps ({formSteps.length})</div><PipelineEditor steps={formSteps} {stepTypes} on:change={handleStepsChange} /></div>
-				<button on:click={handleCreate} disabled={saving || !formId.trim() || !formName.trim() || formSteps.length === 0} class="w-full px-3 py-2 text-xs font-medium rounded-md disabled:opacity-50" style="background-color: var(--oo-acc-fill); color: var(--oo-fg-on-accent);">{saving ? 'Creating...' : 'Create Pipeline'}</button>
-			</div>
+			<PipelineEditor steps={shown.steps} readOnly />
+		</div>
+	{:else}
+		<PanelHeader title="Pipelines" level={3} description="Your message goes through each step, and the last one writes the reply.">
+			<Button slot="actions" size="sm" iconLeft="plus" on:click={() => write(null)}>New</Button>
+		</PanelHeader>
+		{#if loading}
+			<p class="oo-pipes-note" role="status">Reading the pipelines</p>
+		{:else if error}
+			<div class="oo-pipes-note"><InlineError message={error} onRetry={load} /></div>
+		{:else if pipelines.length === 0}
+			<EmptyState title="No pipeline yet" description="New writes the first one." size="sm" />
 		{/if}
-	</div>
+		<ul class="oo-pipes-rows">
+			{#each pipelines as one, at (one.id)}
+				<li class="oo-pipes-row" data-used={used === one.id ? 'true' : undefined}>
+					<button type="button" class="oo-pipes-open" on:click={() => (shownId = one.id)}>
+						<RowSquare half number={at + 1} id={one.id} />
+						<span class="oo-pipes-said">
+						<span class="oo-pipes-name">{one.name}</span>
+						{#if one.description}<span class="oo-pipes-does">{one.description}</span>{/if}
+						<span class="oo-pipes-steps">{one.steps.map((step) => step.label).join(', then ')}</span>
+						</span>
+					</button>
+					<span class="oo-pipes-side">
+						<Button size="sm" pressed={used === one.id} ariaLabel="{used === one.id ? 'In use' : 'Use'}: {one.name}" on:click={() => use(one)}
+							>{used === one.id ? 'In use' : 'Use'}</Button
+						>
+						<Menu icon="more" label="More for {one.name}" items={menuOf(one)} on:select={(event) => choose(one, event.detail)} />
+					</span>
+				</li>
+			{/each}
+		</ul>
+	{/if}
 </div>
+
+<ConfirmDialog
+	open={leaving !== null}
+	title="Delete {leaving?.name ?? 'the pipeline'}?"
+	message="The chats it wrote keep their replies and their steps."
+	confirmLabel="Delete"
+	danger
+	busy={deleting}
+	onConfirm={remove}
+	onCancel={() => (leaving = null)}
+>
+	<svelte:fragment slot="actions">
+		<StopAllButton placement="dialog-head" large={$isPhone} />
+	</svelte:fragment>
+</ConfirmDialog>
+
+<style>
+	.oo-pipes-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-4);
+		padding: var(--oo-space-4) var(--oo-space-5) var(--oo-space-6);
+	}
+	.oo-pipes-label {
+		margin: 0 0 var(--oo-space-2);
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-pipes-note {
+		margin: 0;
+		padding: var(--oo-space-4) var(--oo-space-5);
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-pipes-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--oo-space-2);
+	}
+	.oo-pipes-rows {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.oo-pipes-row {
+		display: flex;
+		align-items: stretch;
+		border-bottom: 1px solid var(--oo-bd-subtle);
+	}
+	.oo-pipes-row[data-used] {
+		background-color: var(--oo-bg-tint-1);
+	}
+	.oo-pipes-open {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--oo-fg-secondary);
+		font: inherit;
+		font-size: var(--oo-text-sm);
+		line-height: 1.45;
+		text-align: left;
+		cursor: pointer;
+	}
+	.oo-pipes-said {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--oo-space-1);
+		min-width: 0;
+		padding: var(--oo-space-4) var(--oo-space-3) var(--oo-space-4) var(--oo-space-4);
+	}
+	.oo-pipes-open:hover .oo-pipes-name {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+	.oo-pipes-name {
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-md);
+		font-weight: 600;
+	}
+	.oo-pipes-steps {
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-xs);
+	}
+	.oo-pipes-row[data-used] .oo-pipes-steps {
+		color: var(--oo-fg-secondary);
+	}
+	.oo-pipes-side {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: var(--oo-space-1);
+		padding-right: var(--oo-space-3);
+	}
+</style>

@@ -276,7 +276,7 @@ _ROLES = f"{_LIB}/stores/modelRoles.ts"
 _OVERLAY = f"{_LIB}/components/ui/OnboardingOverlay.svelte"
 _REFRESH = f"{_LIB}/stores/configRefresh.ts"
 _CONVERSATION_DEFAULTS = f"{_SETTINGS}/sections/ConversationDefaults.svelte"
-_CONTROL_BAR = f"{_LIB}/components/chat/ChatControlBar.svelte"
+_CONTROL_BAR = f"{_LIB}/components/workshop/ServerSwitches.svelte"
 _STOP_ALL = f"{_LIB}/components/layout/StopAllButton.svelte"
 _BENCHMARK_PAGE = f"{_PANELS}/BenchmarkPage.svelte"
 _BENCHMARK_ROUTE = f"{_ROUTES}/(app)/(workshop)/workshop/benchmarks/+page.svelte"
@@ -1718,14 +1718,8 @@ def test_pf29_every_workshop_dialog_holds_stop_all_and_never_opens_on_it(half):
 # PF30 -- nothing unreachable stays in the source
 # ===========================================================================
 # The modules under lib that no route reaches, each with the reason it stays.
-UNREACHABLE = {
-    "frontend/src/lib/api/modelLifecycle.ts": 1,
-}
-UNREACHABLE_REASONS = {
-    "frontend/src/lib/api/modelLifecycle.ts": (
-        "the typed client for pulling, deleting and updating models, kept until a page manages them"
-    ),
-}
+UNREACHABLE = {}
+UNREACHABLE_REASONS = {}
 
 _MINI_TREE = {
     f"{_ROUTES}/probe/+page.svelte": (
@@ -2012,7 +2006,7 @@ def test_pf33_the_first_run_refreshes_what_a_preset_changes_instead_of_reloading
         bar = _script(_CONTROL_BAR)
         assert _imports_name(_CONTROL_BAR, "configEpoch", _REFRESH) and re.search(
             r"\$:\s*[^;\n]*\$configEpoch", bar
-        ), "the chat's control bar reads its switches again when the epoch moves"
+        ), "the Workshop's switches are read again when the epoch moves"
         seen = re.search(r"\blet\s+(\w+)\s*=\s*\$configEpoch\s*;", bar)
         moved = re.search(
             rf"\$:\s*if\s*\(\s*\$configEpoch\s*!==\s*{seen.group(1)}\s*\)\s*\{{\s*{seen.group(1)}\s*=\s*\$configEpoch\s*;",

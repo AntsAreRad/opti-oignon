@@ -1183,6 +1183,8 @@ def test_q45_constraint_census_matches_the_snapshot_with_the_adoption_and_the_wi
             ("MemoryAdoptItem", "id"): ("min_length=1", "max_length=128"),
             ("MemoryAdoptItem", "digest"): ("min_length=64", "max_length=64"),
             ("MemoryAdoptRequest", "items"): ("min_length=1", "max_length=500"),
+            # A name of the engine's library, put in no path and no command as anything else (IM4).
+            ("ModelPullRequest", "model_name"): ("max_length=255", "pattern='^[A-Za-z0-9][A-Za-z0-9._:/-]*$'"),
             ("SourceWithdrawRequest", "source"): ("max_length=200",),
             ("SourceWithdrawRequest", "kind"): ("max_length=24",),
             ("SourceWithdrawRequest", "value"): ("max_length=200000",),

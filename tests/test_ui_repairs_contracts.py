@@ -158,6 +158,7 @@ BUDGET_S = {
     "test_ux5_a_server_switch_shows_the_servers_confirmed_state[node]": 2.0,
     "test_ux5_a_server_switch_shows_the_servers_confirmed_state[wiring]": 1.0,
     "test_ux5_a_server_switch_shows_the_servers_confirmed_state[ssr]": 6.0,
+    "test_ux5_a_server_switch_shows_the_servers_confirmed_state[panels]": 6.0,
     "test_ux6_no_raw_fetch_under_the_chat_components": 1.0,
     "test_ux7_a_wipe_runs_only_once_confirmed_and_its_failure_is_shown[wipe]": 1.0,
     "test_ux7_a_wipe_runs_only_once_confirmed_and_its_failure_is_shown[dialog]": 1.0,
@@ -1511,7 +1512,7 @@ def _switch_findings(path, text):
     return findings
 
 
-@pytest.mark.parametrize("half", ("node", "wiring", "ssr"))
+@pytest.mark.parametrize("half", ("node", "wiring", "ssr", "panels"))
 def test_ux5_a_server_switch_shows_the_servers_confirmed_state(half):
     if half == "wiring":
         flipping = (
@@ -1593,7 +1594,7 @@ def test_ux5_a_server_switch_shows_the_servers_confirmed_state(half):
         components = _switch_components(sources)
         assert components, "the census finds the components that toggle a server switch"
         assert {
-            f"{_SRC}/lib/components/chat/ChatControlBar.svelte",
+            f"{_SRC}/lib/components/workshop/ServerSwitches.svelte",
             f"{_SRC}/lib/components/panels/CacheStatsPanel.svelte",
             f"{_SRC}/lib/components/panels/HumanizerPanel.svelte",
         } <= set(components), f"the census finds each known switch component: {components}"
@@ -1604,7 +1605,7 @@ def test_ux5_a_server_switch_shows_the_servers_confirmed_state(half):
         )
         return
 
-    if half == "ssr":
+    if half in ("ssr", "panels"):
         # Before any read (the server renders without running onMount),
         # every switch control announces no state and cannot be pressed.
         controls = {
@@ -1615,6 +1616,8 @@ def test_ux5_a_server_switch_shows_the_servers_confirmed_state(half):
             f"{_SRC}/lib/components/panels/CacheStatsPanel.svelte": ("Toggle cache",),
             f"{_SRC}/lib/components/panels/HumanizerPanel.svelte": ("Toggle humanizer",),
         }
+        if half == "panels":
+            controls = {path: labels for path, labels in controls.items() if "/panels/" in path}
         for path, labels in controls.items():
             shown = _dom(ssr().render(path, {}).html)
             buttons = {button.attrs.get("aria-label"): button for button in shown.iter("button")}
@@ -1918,7 +1921,7 @@ def test_ux7_a_wipe_runs_only_once_confirmed_and_its_failure_is_shown(half):
         wiping = _wipe_files(sources)
         assert wiping, "the census finds the components that wipe"
         assert {
-            f"{_SRC}/lib/components/chat/ChatControlBar.svelte",
+            f"{_SRC}/lib/components/chat/ChatMoreMenu.svelte",
             f"{_SRC}/lib/components/settings/HardeningPanel.svelte",
         } <= set(wiping), f"the census finds each known component that wipes: {wiping}"
         findings = {path: _wipe_findings(path, sources[path]) for path in wiping}

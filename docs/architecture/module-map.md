@@ -35,6 +35,7 @@ opti-oignon/
 | Module | Purpose |
 |--------|---------|
 | `inference_backend.py` | Ollama and llama.cpp integration |
+| `gguf_server.py` | The GGUF files of this machine, run by a llama-server it starts |
 | `model_manager.py` | Model listing, profiles, capability scores |
 | `model_health.py` | Health monitoring, availability tracking |
 | `model_warmup.py` | Pre-loading models on startup |
@@ -117,6 +118,7 @@ opti-oignon/
 | `plugin_subprocess.py` | Worker launch, socket-pair IPC with HMAC |
 | `plugin_isolation.py` | Worker posture, bubblewrap walls, limits |
 | `plugin_hooks.py` | Hook dispatch and chaining |
+| `plugin_answers.py` | What the plugins make of an answer, and the commands they declare |
 | `plugin_allowlist.py` | Marketplace allowlist |
 | `plugin_installer.py` | Install and dependency resolution |
 

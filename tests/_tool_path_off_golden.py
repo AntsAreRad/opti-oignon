@@ -112,7 +112,7 @@ from _onion_off_golden import (  # noqa: E402
 )
 from _registry_bridge import StubRegistry  # noqa: E402
 
-FIXTURE = TESTS / "executor_golden" / "v2" / "tool_path_off.json"
+FIXTURE = TESTS / "executor_golden" / "v4" / "tool_path_off.json"
 SEEDS = ("0", "1")
 FORMAT = 1
 
@@ -353,7 +353,7 @@ class ScriptedClient:
     A reply is a mapping: its ``content``, its ``calls`` (name and arguments,
     in order) and its ``thinking``. A stream answers its thinking first, then
     its content cut in two at a space past the middle, the last chunk marked
-    done. ``show`` answers a model's capabilities. A request past the script
+    done and holding its calls. ``show`` answers a model's capabilities. A request past the script
     is answered with fixed words and counted, so a path that asks once more
     shows by name instead of stopping the capture. Each request is kept whole
     for the facts, and its digest is written on the request the head serves.
@@ -394,6 +394,9 @@ def _chunks(reply):
     pieces = [text] if cut <= 0 else [text[:cut], text[cut:]]
     chunks = [{"message": {"thinking": reply["thinking"], "content": ""}}] if reply.get("thinking") else []
     chunks += [{"message": {"content": piece}} for piece in pieces]
+    calls = [{"function": {"name": name, "arguments": dict(arguments)}} for name, arguments in reply.get("calls", ())]
+    if calls:
+        chunks[-1]["message"]["tool_calls"] = calls
     chunks[-1]["done"] = True
     return chunks
 
@@ -1112,7 +1115,8 @@ def _open(case, explain=False):
         for module in stilled:
             module.time = clock
         loaded["opti_oignon.executor"].uuid = StillUuid()
-        loaded["opti_oignon.pipelines"].datetime = StillDate
+        # The execution pipelines time their steps and date themselves: both stand still.
+        loaded["opti_oignon.pipelines"].time, loaded["opti_oignon.pipelines"].datetime = clock, StillDate
         if governor is not None:
             governed = loaded[_GOVERNOR]
             governed.time, governed.uuid, governed.datetime = clock, StillUuid(), StillDate

@@ -1,16 +1,15 @@
 name: chain-of-thought-enforcer
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Detects complex questions and injects chain-of-thought instructions
-  into the prompt. Post-inference, parses the response to separate
-  reasoning from the final answer and formats them distinctly.
+  Asks the model to reason step by step on complex questions, and sets the reasoning apart from the answer.
 entry_point: entry_point.py
 hooks:
   - pre_inference
   - post_inference
 dependencies: []
-permissions: []
+permissions:
+  - inference_content
 min_opti_version: "1.10.0"
 config_schema:
   complexity_keywords:

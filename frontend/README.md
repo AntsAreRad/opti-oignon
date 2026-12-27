@@ -60,6 +60,11 @@ src/
     theme-day.css       # The day palette: its roles and its colour scheme
     theme-night.css     # The night palette
     theme-high-contrast.css  # The high contrast palette
+    sheet-day.css       # The day palette of the Sheet style; Linen wears theme-day.css
+    sheet-night.css     # Its night palette
+    accents.css         # The accents a user can choose: five roles each, by day and by night
+    style-linen.css     # What the Linen style draws besides its colours: its typefaces
+    style-sheet.css     # What the Sheet style draws besides its colours: paper, squares, type
     theme.css           # The derivation layer: every app token from the roles, once
     tokens.css          # Tokens without colour: fonts, text and space in rem, radii, motion
     density.css         # The text and space scales of each density
@@ -72,11 +77,16 @@ src/
 
     chat/
       requestFields.ts  # The ChatRequest fields a message sends, and their two builders
+      composed.ts       # What the composer hands over, and how it joins the request
+      pending.ts        # The first message, held between Home and the chat it starts
+      webSources.ts     # The pages an answer's web search gave it, as rows
       chatsIndex.ts     # The chats index's requests (the search limit, the pages) and day groups
       stream.ts         # One chat WebSocket read to its end; a Stop keeps reading until `done`
       progress.ts       # The loader's reducer: status line, runs, steps, announcements (pure)
       pacing.ts         # When a step's plant changes its drawing (each look held 400 ms)
       loaderWords.ts    # Every word the loader shows or announces: one closed table
+    home/
+      resume.ts         # Home's resume tiles, from served fields only
     pixel/
       onionFrames.ts    # The waiting line's onion, as pixel data
       plantFrames.ts    # The step plants, as pixel data on one shared baseline
@@ -121,7 +131,9 @@ src/
       chat.ts           # Streaming state, current response, abort controller
       chatOptions.ts    # Model, temperature, system prompt, preset selection
       notifications.ts  # Toast notification queue
-      panels.ts         # Panel visibility (artifacts, code, memory, pipeline)
+      panels.ts         # Which panel is open beside a conversation, on which tab, and its width
+      contextHealth.ts  # How full the conversation's context is: the one place that asks
+      forkPoint.ts      # The message a new branch starts from
       estop.ts          # The emergency stop's state, read by one poller
       backendStatus.ts  # The inference backend's state, read once a minute while visible
       approvals.ts      # Tool calls waiting on an approval, and the drawer's open state
@@ -129,19 +141,27 @@ src/
       lastRoutes.ts     # The page last open in each space
 
     components/
-      chat/             # Chat interface (10 components)
+      chat/             # Chat interface
         ChatMessage       # Message bubble: a reply's markdown, any other message as written, retry button
         markdown/         # Markdown, MarkdownNode, CodeBlock (label, Copy), MarkdownTable, PlainText, Caret
-        ChatInput         # Textarea with send/cancel, file attach, keyboard submit
-        FileUpload        # Drag-and-drop + click file upload
-        ContextBar        # Active model/preset/temperature display
+        ChatHeader        # Title, model and preset chips, Inspector, Automate, More
+        ChatMoreMenu      # Export, and wipe from memory after a confirmation
+        ChatInput         # The composer: text, attachments (choice, paste, drop), options, Send or Stop
+        ComposerOptions   # Thinking, Web search, Sandbox, Code, for the next messages
+        PipelineChip      # The armed pipeline's name, and a button that drops it
+        ContextGauge      # How full the context is; opens the Inspector's Context tab
+        ReplyActions      # Copy, ask again (the last reply), and the thumbs
+        ChatPanels        # Hosts the open panel: a side panel, or a sheet on a phone
+        Inspector         # Tabs: artifacts, code, memory, context, branches
+        Automate          # Tabs: pipelines, runs, agent, sandbox, plugins
+        LiveMetrics       # The machine's figures while a reply is written, in the Context tab
         StreamingStatus   # The reply being written: a waiting line with the onion, or a run's card
         StepRow           # A run's plants on one soil line, numbered (decorative)
         StepList          # A run's steps as lines of words: number, name, state, duration
         RunSummary        # The footer line after a run, read only from the record `done` carries
-        ModelSelector     # Model dropdown (from Ollama)
-        PresetSelector    # Preset dropdown with icons
-        SearchResults     # Web search result cards
+        ModelSelector     # The model chip, automatic first
+        PresetSelector    # The preset chip, automatic first
+        WebSources        # The pages an answer's web search gave it
         ExportDialog      # Modal: format selector, preview, download/copy
         MessageSkeleton   # Pulsing loading placeholder for messages
 
@@ -160,13 +180,15 @@ src/
         PhoneHeader       # On a phone: the drawer opener, the page title, Stop all
         WorkshopBand      # The band over every Workshop page
 
-      panels/           # Feature panels (6 components)
+      panels/           # Feature panels
         ArtifactPanel     # Artifact viewer with version history
         CodePanel         # Code execution with output display
         MemoryPanel       # Cross-conversation memory facts
-        PanelToggle       # Panel open/close toggle buttons
         PipelinePanel     # Pipeline status and step display
         PipelineStepEditor  # Edit individual pipeline steps
+
+      workshop/
+        ServerSwitches    # The switches the server holds for everyone, and how long each change lasts
 
       settings/         # Settings (1 component)
         PresetManager     # Create, edit, delete, reorder presets
@@ -183,9 +205,9 @@ src/
   routes/
     +layout.svelte      # Root layout: theme init, shortcuts, toasts, the route announcer
     +layout.ts          # SvelteKit layout config (SSR disabled)
-    +page.ts            # "/" goes to the chats index, for now
     (app)/+layout.svelte          # The shell, mounted once; approvals drawer; export dialog
     (app)/(use)/                  # The Use space
+      +page.svelte                # Home, "Today": the composer that starts a chat, resume tiles
       chat/+page.svelte           # The chats index: search, pages, rename, export, delete
       chat/+layout.svelte         # The chat frame and its side panels
       chat/[id]/+page.svelte      # A conversation
@@ -214,6 +236,14 @@ The frontend uses Tailwind CSS utility classes over design tokens (the
 the `rgba()` literals some components still hold are a debt a ratchet only
 lets fall.
 
+The interface has two styles, `data-oo-style` on the root: `sheet`, the default,
+and `classic`, shown as Linen, which wears `theme-day.css` and
+`theme-night.css`. Sheet declares a day and a night palette of its
+own in `src/styles/sheet-*.css`, and what it draws besides in
+`src/styles/style-sheet.css`, every rule of which asks for the style. An
+accent, `data-oo-accent`, replaces five of a palette's roles
+(`src/styles/accents.css`); `own` is the style's, and high contrast takes none.
+
 Three palettes -- day, night and high contrast -- each declare the same
 named roles (a ground, a surface, the text, the accent fill and its ink, a
 rule, ...) in `src/styles/theme-*.css`, under `[data-oo-theme="<id>"]`.
@@ -237,7 +267,8 @@ switch. The inline script in `app.html` makes the same decisions before the
 first paint, and when it cannot run the static night palette on `<html>`
 stands. The preferences store stores an explicit choice and nothing else.
 
-CSS animations (all in `app.css`):
+CSS animations (in `app.css`; the pictures' own, stepped, in
+`transitions.css`, their frames in `static/strips/`):
 - `message-in`: fade + slide-up for new messages (250ms)
 - `panel-slide`: slide-from-right for panel open (200ms)
 - `fade-in`: generic fade for modals (200ms)

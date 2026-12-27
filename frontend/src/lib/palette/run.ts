@@ -26,10 +26,11 @@ import { get } from 'svelte/store';
 import { goto } from '$app/navigation';
 import { COMMANDS, reasonFor, type CommandContext } from './commands';
 import { DESTINATIONS, spaceHome } from '$lib/nav/destinations';
+import { newChat } from '$lib/nav/newChat';
 import { spaceOf } from '$lib/nav/space';
 import { palette, openPalette, closePalette } from '$lib/stores/palette';
 import { shortcutsHelp, toggleShortcutsHelp, closeShortcutsHelp } from '$lib/stores/shortcutsHelp';
-import { conversations, createNewConversation } from '$lib/stores/conversations';
+import { conversations } from '$lib/stores/conversations';
 import { isStreaming, cancelCurrentGeneration } from '$lib/stores/chat';
 import { openExportDialog } from '$lib/stores/exportDialog';
 import { toggleDayNight } from '$lib/stores/preferences';
@@ -105,15 +106,6 @@ export function currentContext(): CommandContext {
 		palette: get(palette).open,
 		help: get(shortcutsHelp)
 	});
-}
-
-async function newChat(): Promise<void> {
-	try {
-		const id = await createNewConversation();
-		await goto(`${chatsPage()}/${encodeURIComponent(id)}`);
-	} catch {
-		toastError('Failed to create a conversation');
-	}
 }
 
 function exportChat(id: string | null): void {

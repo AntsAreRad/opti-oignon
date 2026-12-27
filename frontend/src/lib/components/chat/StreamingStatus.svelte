@@ -22,12 +22,19 @@
   while the server is silent (the seconds are not counted then; the next
   frame starts it again, and the seconds shown are measured, not reset). A
   time handed in (`now`) draws that moment and starts no clock.
+
+  The Sheet style draws a run's row in the garden (sheet/RunBed). The
+  waiting line, the words, the clock and the region are the same.
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { slide } from 'svelte/transition';
 	import PixelStrip from '$lib/components/pixel/PixelStrip.svelte';
 	import StepRow from './StepRow.svelte';
 	import StepList from './StepList.svelte';
+	import RunBed from '$lib/components/sheet/RunBed.svelte';
+	import { scrollBehavior } from '$lib/motion';
+	import { drawings, style } from '$lib/stores/preferences';
 	import { ONION_INKS, ONION_STRIP } from '$lib/pixel/onionFrames';
 	import {
 		ANNOUNCE_GAP_MS,
@@ -54,6 +61,8 @@
 	export let reduced: boolean | null = null;
 	/** Another view draws this stream: nothing is drawn here, the region still speaks. */
 	export let quiet = false;
+	/** Whether the garden draws the states, when the caller knows it; null reads the style once mounted. */
+	export let garden: boolean | null = null;
 
 	const OPEN_STATES = ['pending', 'running'];
 
@@ -85,6 +94,9 @@
 	}
 
 	$: t = now ?? clock;
+	$: sheet = garden ?? (mounted && $style === 'sheet' && $drawings === 'all');
+	/** How long a drawing takes to fold away: not at all when motion is reduced. */
+	const folding = () => ({ duration: reduced === true || scrollBehavior() === 'auto' ? 0 : 280 });
 	$: run = topRun(loader);
 	$: runOpen = run !== null && run.steps.some((step) => OPEN_STATES.includes(step.state));
 	$: showCard =
@@ -211,7 +223,7 @@
 
 <div class="oo-stream" bind:clientWidth={width}>
 	{#if showCard && run && loader}
-		<div class="oo-run-card" class:oo-run-open={runOpen}>
+		<div class="oo-run-card" class:oo-run-open={runOpen} out:slide={folding()}>
 			<div class="oo-run-head">
 				<p class="oo-run-name">{runName(run.kind, run.name)}</p>
 				{#if at}
@@ -221,15 +233,26 @@
 				{/if}
 			</div>
 			<div class="oo-run-body">
-				<StepRow
-					{run}
-					now={t}
-					motion={growing}
-					current={current ? current.index : null}
-					column={width}
-					{reduced}
-					bind:next={rowNext}
-				/>
+				{#if sheet}
+					<RunBed
+						{run}
+						now={t}
+						motion={growing && reduced !== true}
+						current={current ? current.index : null}
+						column={width - 34}
+						bind:next={rowNext}
+					/>
+				{:else}
+					<StepRow
+						{run}
+						now={t}
+						motion={growing}
+						current={current ? current.index : null}
+						column={width}
+						{reduced}
+						bind:next={rowNext}
+					/>
+				{/if}
 				<StepList {run} now={t} {counting} {phase} current={current ? current.index : null} />
 			</div>
 			{#if lost}

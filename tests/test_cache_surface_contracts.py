@@ -58,8 +58,8 @@ _CLIENT_FILES = (
     REPO / "frontend" / "src" / "lib" / "types.ts",
     REPO / "frontend" / "src" / "lib" / "components" / "panels"
     / "CacheStatsPanel.svelte",
-    REPO / "frontend" / "src" / "lib" / "components" / "chat"
-    / "ChatControlBar.svelte",
+    REPO / "frontend" / "src" / "lib" / "components" / "workshop"
+    / "ServerSwitches.svelte",
 )
 
 

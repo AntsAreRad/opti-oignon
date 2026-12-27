@@ -245,6 +245,19 @@ HOMES = {
             "rule for its endpoint first"
         ),
     ),
+    "opti_oignon/gguf_server.py": Home(
+        classes=("local",),
+        gates=("_bulbe_gate",),
+        factories=(),
+        callers_in=(),
+        ungated={},
+        sinks=2,
+        contracts=("gg10",),
+        reason=(
+            "the llama-server of this machine's GGUF files: the program is started on an address of this "
+            "machine alone, and both its start and every request ask the local rule for the endpoint first"
+        ),
+    ),
 }
 
 # Debt found when this guard was written: module -> {sink kind: count}.
@@ -276,6 +289,10 @@ EXEMPT = {
     "opti_oignon/network_bind_guard.py": (
         "the bind guard's probe connects to 127.0.0.1 on the API's own port to learn whether the "
         "API is already bound there; it never leaves this machine"
+    ),
+    "opti_oignon/sandbox_vaults.py": (
+        "the encrypted workspaces start gocryptfs and fusermount from the system's own folders, on "
+        "folders of this disk: neither opens a connection"
     ),
 }
 

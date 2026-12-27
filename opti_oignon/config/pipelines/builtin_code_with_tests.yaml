@@ -1,0 +1,26 @@
+# Specifies, writes the code, writes its tests, then reviews both.
+id: code-with-tests
+name: Code and Tests
+description: >
+  Writes a short specification, the code, its unit tests, then reviews
+  both together.
+steps:
+  - step_type: direct
+    label: Specification
+    instructions: >
+      List what the code must do: inputs, outputs, errors, and the cases at the edges. Be short and exact. Write no
+      code.
+  - step_type: code_verify
+    label: Code
+    instructions: >
+      Write the complete code of this specification, ready to run.
+  - step_type: direct
+    label: Tests
+    instructions: >
+      Give the code above again, unchanged, then unit tests for it: the normal case, each edge case of the
+      specification, and each error.
+  - step_type: self_correct
+    label: Review
+    instructions: >
+      Check the code and its tests against the request. Correct what is wrong, then give the final code and the final
+      tests, each in its own block.

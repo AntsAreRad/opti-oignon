@@ -247,6 +247,16 @@ class _Store:
                 return True
         return False
 
+    def is_aside(self, conversation_id):
+        return False
+
+    def set_aside_last_turn(self, conversation_id):
+        self.delete_last_message(conversation_id, "assistant")
+        return self.delete_last_message(conversation_id, "user")
+
+    def settle_aside(self, conversation_id):
+        return True
+
     def get_conversation(self, conversation_id):
         return SimpleNamespace(id=conversation_id, model=self.model,
                                messages=self.get_context_messages(conversation_id), metadata={})

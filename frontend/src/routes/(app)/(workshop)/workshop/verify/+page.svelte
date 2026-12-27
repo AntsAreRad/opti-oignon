@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
+	import { Tabs } from '$lib/ds';
 	import CitationVerifier from '$lib/components/panels/CitationVerifier.svelte';
 	import AnswerVerifier from '$lib/components/panels/AnswerVerifier.svelte';
 
@@ -24,7 +25,12 @@
 	// stable; anything other than "pairs" falls back to the default "cited".
 	$: mode = ($page.url.searchParams.get('mode') === 'pairs' ? 'pairs' : 'cited') as Mode;
 
-	function setMode(next: Mode): void {
+	const MODES = [
+		{ id: 'cited', label: 'An answer with its sources' },
+		{ id: 'pairs', label: 'Claims and their sources' }
+	];
+
+	function setMode(next: string): void {
 		if (next === mode) return;
 		const url = new URL($page.url);
 		url.searchParams.set('mode', next);
@@ -36,41 +42,21 @@
 	<title>Verification</title>
 </svelte:head>
 
-<section class="verify-page">
-	<header class="verify-head">
+<section class="oo-shop-page verify-page">
+	<header class="oo-shop-head verify-head">
 		<h1 class="verify-title">Verification</h1>
 		<p class="verify-sub">
-			Check claim/source pairs and get a fail-secure verdict: an ambiguous or unparseable
-			result is reported as uncertain, never as supported. Choose how to supply the pairs.
+			Does the source say what the answer claims? When the check cannot tell, it says uncertain, never supported.
 		</p>
 	</header>
 
-	<div class="verify-modes" role="group" aria-label="Verification input mode">
-		<button
-			type="button"
-			class="verify-mode-btn"
-			class:active={mode === 'cited'}
-			aria-pressed={mode === 'cited'}
-			on:click={() => setMode('cited')}
-		>
-			From a cited answer
-		</button>
-		<button
-			type="button"
-			class="verify-mode-btn"
-			class:active={mode === 'pairs'}
-			aria-pressed={mode === 'pairs'}
-			on:click={() => setMode('pairs')}
-		>
-			From claim/source pairs
-		</button>
-	</div>
-
-	{#if mode === 'cited'}
-		<CitationVerifier />
-	{:else}
-		<AnswerVerifier />
-	{/if}
+	<Tabs value={mode} tabs={MODES} variant="underline" size="sm" on:change={(e) => setMode(e.detail)}>
+		{#if mode === 'cited'}
+			<CitationVerifier />
+		{:else}
+			<AnswerVerifier />
+		{/if}
+	</Tabs>
 </section>
 
 <style>
@@ -91,8 +77,10 @@
 
 	.verify-title {
 		margin: 0;
-		font-size: var(--oo-text-xl);
-		font-weight: 700;
+		font-family: var(--oo-font-serif);
+		font-size: var(--oo-text-3xl);
+		font-weight: 400;
+		line-height: var(--oo-leading-tight);
 		color: var(--oo-fg-primary);
 	}
 
@@ -100,30 +88,5 @@
 		margin: 0;
 		color: var(--oo-fg-muted);
 		font-size: var(--oo-text-sm);
-	}
-
-	.verify-modes {
-		display: inline-flex;
-		gap: var(--oo-space-1);
-		padding: var(--oo-space-1);
-		border: 1px solid var(--oo-bd-subtle);
-		border-radius: 0.5rem;
-		align-self: flex-start;
-	}
-
-	.verify-mode-btn {
-		padding: var(--oo-space-2) var(--oo-space-3);
-		border: none;
-		background: transparent;
-		color: var(--oo-fg-muted);
-		font-size: var(--oo-text-sm);
-		font-weight: 500;
-		border-radius: 0.375rem;
-		cursor: pointer;
-	}
-
-	.verify-mode-btn.active {
-		background: var(--oo-bg-subtle);
-		color: var(--oo-fg-primary);
 	}
 </style>

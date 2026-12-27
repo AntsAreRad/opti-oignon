@@ -8,6 +8,7 @@ import type {
 	ExecPipelineCreate,
 	ExecPipelineUpdate,
 	ExecStepTypeInfo,
+	PipelineRunInfo,
 } from '$lib/types';
 
 const BASE = '/api/execution-pipelines';
@@ -21,6 +22,11 @@ export async function listExecPipelines(opts?: {
 	if (opts?.custom_only) params.set('custom_only', 'true');
 	const qs = params.toString();
 	return apiGet<ExecPipelineInfo[]>(BASE + (qs ? '?' + qs : ''));
+}
+
+/** The last runs the conversations keep, newest first, without the steps' texts. */
+export async function listRuns(limit = 50): Promise<PipelineRunInfo[]> {
+	return apiGet<PipelineRunInfo[]>(`${BASE}/runs?limit=${limit}`);
 }
 
 export async function getExecPipeline(id: string): Promise<ExecPipelineInfo> {

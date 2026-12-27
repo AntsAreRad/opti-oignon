@@ -28,6 +28,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>Benchmarks</title>
+</svelte:head>
+
 <div class="oo-bench-page">
 	<BenchmarkPage {tab} on:change={(event) => showTab(event.detail)} />
 </div>

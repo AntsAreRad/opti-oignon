@@ -41,7 +41,8 @@ import os
 import threading
 import time
 import weakref
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
+from contextlib import nullcontext
 from typing import Any
 
 # Conditional import of the existing Executor
@@ -60,6 +61,14 @@ except ImportError:
 # tools pipeline it lays is handed. Imported on their own: an executor without
 # them lays no tool turn, and the tools pipeline builds its own context.
 try:
+    from .inference_backend import turn_call as _turn_call
+except Exception:  # a backend that knows no turn: each call goes as it is asked
+    _turn_call = None
+try:
+    from .response_hygiene import StreamMarkerFilter as _StreamMarkerFilter
+except Exception:
+    _StreamMarkerFilter = None
+try:
     from .executor import ToolLoop as _ToolLoop
     from .executor import journal_on as _journal_on
 except ImportError:
@@ -72,6 +81,10 @@ try:
     from .executor import offer_saved_turn as _offer_saved_turn
 except ImportError:
     _offer_saved_turn = None
+try:
+    from .executor import note_stored as _note_stored
+except ImportError:
+    _note_stored = None
 
 # Conditional import of the ToolExecutor
 try:
@@ -288,12 +301,12 @@ logger = logging.getLogger(__name__)
 
 def _answer_metadata(model, turn) -> dict:
     """What an answer a pipeline saves itself keeps beside its text: its
-    model, and the facts of its project's context (closed forms, never a
-    name) when the executor's call on its run wrote them -- as the
-    executor's own saves keep them."""
+    model, and, when the executor's call on its run wrote them, the facts of
+    its project's context (closed forms, never a name) and the pages of its
+    web search -- as the executor's own saves keep them."""
     results = getattr(turn, "results", None)
-    facts = results.get("project_context") if isinstance(results, dict) else None
-    return {"model": model, **({"project_context": facts} if facts else {})}
+    kept = results if isinstance(results, dict) else {}
+    return {"model": model, **{key: kept[key] for key in ("project_context", "web_sources") if kept.get(key)}}
 
 
 # =============================================================================
@@ -749,8 +762,8 @@ class _Turn:
     ever stored on the shared instance.
     """
 
-    __slots__ = ("stop", "results", "steps", "user_turn", "demand", "on_tool_call", "on_reasoning_step",
-                 "on_consensus_model", "on_correction_step")
+    __slots__ = ("stop", "results", "steps", "user_turn", "demand", "draft", "on_tool_call", "on_reasoning_step",
+                 "on_consensus_model", "on_correction_step", "_marks", "rows")
 
     def __init__(
         self,
@@ -770,6 +783,12 @@ class _Turn:
         self.user_turn = claim if callable(getattr(claim, "parts_for", None)) else None
         demand = getattr(run, "demand", None)
         self.demand = demand if callable(demand) else None
+        draft = getattr(run, "draft", None)
+        self.draft = draft if callable(draft) else None
+        # Where the turn's rows go when its caller keeps them (a pipeline's
+        # steps make one exchange); None saves them in the conversation.
+        self.rows = getattr(run, "rows", None)
+        self._marks = None
         self.on_tool_call = on_tool_call
         self.on_reasoning_step = on_reasoning_step
         self.on_consensus_model = on_consensus_model
@@ -786,6 +805,40 @@ class _Turn:
                 self.on_tool_call(tool_call_result)
             except Exception as e:
                 logger.warning(f"tool_call callback error: {e}")
+
+    def emit_draft(self, text: str, first: bool) -> None:
+        """Show words of an answer as they are written, the internal markers left out; ``first`` starts it anew."""
+        if self.draft is None:
+            return
+        try:
+            if first:
+                self._marks = _StreamMarkerFilter() if _StreamMarkerFilter is not None else None
+            self.draft(self._marks.feed(text) if self._marks is not None else text, first)
+        except Exception as e:
+            logger.debug(f"draft callback failed: {e}")
+
+    def calling(self, draft: bool = True):
+        """The model calls a tool phase makes, under this turn: thinking left off, closed at its stop, their words
+        shown as they are written unless ``draft`` is False -- where the engine hears it (``turn_call``)."""
+        if _turn_call is None:
+            return nullcontext()
+        return _turn_call(think=False, stopped=self.stopped, draft=self.emit_draft if draft and self.draft else None)
+
+    def within(self, produced: Iterable) -> Generator:
+        """What an engine produces, the model calls it makes for it closed at this turn's stop (``turn_call``)."""
+        items = iter(produced)
+        try:
+            while True:
+                with _turn_call(stopped=self.stopped) if _turn_call is not None else nullcontext():
+                    try:
+                        item = next(items)
+                    except StopIteration:
+                        return
+                yield item
+        finally:
+            close = getattr(items, "close", None)
+            if callable(close):
+                close()
 
     def emit_reasoning_step(self, step) -> None:
         """Signal a reasoning step to this turn's hook."""
@@ -1746,6 +1799,9 @@ class AgenticExecutor:
 
         except Exception as e:
             logger.error(f"Direct pipeline error: {e}")
+            # A pipeline's step fails on it; a chat keeps the words shown.
+            if turn.rows is not None:
+                turn.results["stream_failed"] = True
             yield f"\n\n[Error: {e}]"
             return
 
@@ -1821,6 +1877,7 @@ class AgenticExecutor:
 
         # Fetch the conversation context when available
         conv_messages = self._get_conversation_context(conversation_id)
+        conv_messages += self._project_messages(message, conversation_id, on_status, model, turn)
 
         # Retrieve prior tool call history for multi-turn context
         prior_tool_history = self.get_tool_history(conversation_id) if conversation_id else []
@@ -1856,7 +1913,8 @@ class AgenticExecutor:
                 result = None
                 try:
                     while True:
-                        chunk = next(stream)
+                        with turn.calling():
+                            chunk = next(stream)
                         if chunk:
                             full_response += chunk
                             yield chunk
@@ -1904,24 +1962,29 @@ class AgenticExecutor:
 
                 if turn.stopped():
                     return
+                # A pipeline's step fails on it; a chat keeps the words shown.
+                if turn.rows is not None and getattr(result, "failed", ""):
+                    turn.results["stream_failed"] = True
+                    return
                 self._save_to_conversation(
                     conversation_id, message, full_response, model, turn=turn, journal=False,
                 )
                 return
 
-            result = self._tool_executor.execute_with_tools(
-                message=message,
-                model=model,
-                conversation_messages=conv_messages,
-                tool_history=prior_tool_history if prior_tool_history else None,
-                approval_fn=approval_fn,
-                # Live progress: each tool call is signalled as it executes,
-                # not batched after the loop finishes.
-                on_tool_call=turn.emit_tool_call,
-                manifest=manifest,
-                should_stop=turn.stopped,
-                provenance=_tool_provenance(turn),
-            )
+            with turn.calling():
+                result = self._tool_executor.execute_with_tools(
+                    message=message,
+                    model=model,
+                    conversation_messages=conv_messages,
+                    tool_history=prior_tool_history if prior_tool_history else None,
+                    approval_fn=approval_fn,
+                    # Live progress: each tool call is signalled as it executes,
+                    # not batched after the loop finishes.
+                    on_tool_call=turn.emit_tool_call,
+                    manifest=manifest,
+                    should_stop=turn.stopped,
+                    provenance=_tool_provenance(turn),
+                )
 
             # Store the tool calls
             calls = list(result.tool_calls)
@@ -1939,6 +2002,11 @@ class AgenticExecutor:
             # Yield the final response
             if result.response:
                 yield result.response
+            # No answer was written, and its words say why: a pipeline's step
+            # fails on it, and a chat keeps the words shown.
+            if turn.rows is not None and getattr(result, "failed", ""):
+                turn.results["stream_failed"] = True
+                return
 
             # Save to the conversation when needed
             self._save_to_conversation(
@@ -2017,7 +2085,8 @@ class AgenticExecutor:
             turn.emit_tool_call(call)
 
         loop = _ToolLoop(executor=self._tool_executor, manifest=manifest, approval_fn=approval_fn,
-                         provenance=_tool_provenance(turn), on_tool_call=_on_call, prior=prior)
+                         provenance=_tool_provenance(turn), on_tool_call=_on_call, prior=prior,
+                         draft=turn.emit_draft if persist and turn.draft else None)
         gen = self._executor.execute(
             question=message,
             routing=self._routed_to(routing, model),
@@ -2142,6 +2211,9 @@ class AgenticExecutor:
 
         except Exception as e:
             logger.error(f"Think phase error in think+tools pipeline: {e}")
+            # A pipeline's step fails on it; a chat keeps the words shown.
+            if turn.rows is not None:
+                turn.results["stream_failed"] = True
             yield f"\n\n[Error during thinking: {e}]"
             return
 
@@ -2199,24 +2271,27 @@ class AgenticExecutor:
                 flagged = True
         elif armed:
             conv_messages = self._get_conversation_context(conversation_id)
+            read: dict = {}
+            conv_messages += self._project_messages(message, conversation_id, None, model, turn, facts=read)
 
             # Prior tool call history for multi-turn context
             prior_tool_history = self.get_tool_history(conversation_id) if conversation_id else []
 
             try:
-                result = self._tool_executor.execute_with_tools(
-                    message=message,
-                    model=model,
-                    conversation_messages=conv_messages,
-                    tool_history=prior_tool_history if prior_tool_history else None,
-                    approval_fn=approval_fn,
-                    # Live progress: each tool call is signalled as it
-                    # executes, not batched after the loop finishes.
-                    on_tool_call=turn.emit_tool_call,
-                    manifest=manifest,
-                    should_stop=turn.stopped,
-                    provenance=_tool_provenance(turn),
-                )
+                with turn.calling(draft=False):
+                    result = self._tool_executor.execute_with_tools(
+                        message=message,
+                        model=model,
+                        conversation_messages=conv_messages,
+                        tool_history=prior_tool_history if prior_tool_history else None,
+                        approval_fn=approval_fn,
+                        # Live progress: each tool call is signalled as it
+                        # executes, not batched after the loop finishes.
+                        on_tool_call=turn.emit_tool_call,
+                        manifest=manifest,
+                        should_stop=turn.stopped,
+                        provenance=_tool_provenance(turn),
+                    )
                 calls = list(result.tool_calls)
                 hints = getattr(result, "verification_hints", 0)
                 self._last_tool_calls = calls
@@ -2229,10 +2304,13 @@ class AgenticExecutor:
 
                 # When the tools produced results, append them (and fold them
                 # into full_response so the final save persists the tool output)
-                if not turn.stopped() and result.tool_calls and result.response:
+                if not turn.stopped() and result.tool_calls and result.response and not getattr(result, "failed", ""):
                     yield "\n\n"
                     yield result.response
                     full_response += "\n\n" + result.response
+                    # The answer keeps what its first pass read, unless only the tools' pass read passages.
+                    if not (turn.results.get("project_context") or {}).get("passages"):
+                        turn.results.update(read)
 
             except Exception as e:
                 logger.warning(f"Tools phase failed (think+tools): {e}")
@@ -2290,6 +2368,9 @@ class AgenticExecutor:
         journal = self._journal_switch(conversation_id)
 
         try:
+            # The result is this call's to give: a run a pipeline runner hands
+            # on may carry an earlier step's.
+            turn.results.pop("reasoning_result", None)
             progress = _reasoning_progress(turn.steps)
             gen = self._reasoning_engine.execute_reasoning(
                 question=message,
@@ -2305,7 +2386,7 @@ class AgenticExecutor:
             )
 
             full_response = ""
-            for chunk in gen:
+            for chunk in turn.within(gen):
                 if isinstance(chunk, tuple):
                     chunk_type, chunk_data = chunk
                     if chunk_type == "reasoning_step":
@@ -2325,11 +2406,18 @@ class AgenticExecutor:
             # Save to the conversation (a stopped turn is not saved)
             if turn.stopped():
                 return
+            # The engine's model gave no answer, and its words say why: a
+            # pipeline's step fails on it, and a chat keeps the words shown.
+            if turn.rows is not None and getattr(turn.results.get("reasoning_result"), "failed", ""):
+                turn.results["stream_failed"] = True
+                return
             self._save_to_conversation(
                 conversation_id, message, full_response, model, turn=turn, journal=journal,
             )
 
         except Exception as e:
+            if turn.stopped():
+                return
             logger.error(f"Reasoning pipeline error: {e}")
             # Fall back to the direct pipeline with think
             yield from self._execute_direct_pipeline(
@@ -2389,7 +2477,7 @@ class AgenticExecutor:
             )
 
             full_response = ""
-            for chunk in gen:
+            for chunk in turn.within(gen):
                 if isinstance(chunk, tuple):
                     chunk_type, chunk_data = chunk
                     if chunk_type == "consensus_model_done":
@@ -2414,6 +2502,8 @@ class AgenticExecutor:
             )
 
         except Exception as e:
+            if turn.stopped():
+                return
             logger.error(f"Consensus pipeline error: {e}")
             # Fall back to the direct pipeline
             yield from self._execute_direct_pipeline(
@@ -2521,6 +2611,9 @@ class AgenticExecutor:
                         initial_response += chunk
         except Exception as e:
             logger.error(f"Initial generation error: {e}")
+            # A pipeline's step fails on it; a chat keeps the words shown.
+            if turn.rows is not None:
+                turn.results["stream_failed"] = True
             step("end", 0, "failed", reason=str(e))
             step("end", 1, "not_run", reason="No first answer to check")
             yield f"\n\n[Error: {e}]"
@@ -2574,7 +2667,7 @@ class AgenticExecutor:
             )
 
             full_response = ""
-            for chunk in gen:
+            for chunk in turn.within(gen):
                 if isinstance(chunk, tuple):
                     chunk_type, chunk_data = chunk
                     if chunk_type == "correction_step":
@@ -2661,6 +2754,31 @@ class AgenticExecutor:
             on_consensus_model=self._on_consensus_model,
             on_correction_step=self._on_correction_step,
         )
+
+    def _project_messages(
+        self, message: str, conversation_id: str | None, on_status: Callable | None, model: str, turn: _Turn,
+        facts: dict | None = None,
+    ) -> list[dict]:
+        """What the conversation's project brings to a tool turn this executor lays itself: its instructions and the
+        passages of its files, one message before the question, asked for on every turn as the optimizer asks for them;
+        none for a conversation of no project. What was read is told to the run, or to ``facts`` when it is handed,
+        and the answer's label carries it.
+        """
+        compose = getattr(self._executor, "_project_part", None)
+        if not conversation_id or not callable(compose):
+            return []
+        try:
+            part = compose(message, conversation_id, on_status or (lambda _said: None),
+                           turn.results if facts is None else facts, answer_model=model, always=True)
+        except Exception as exc:
+            logger.warning(f"The project's context could not be read for the tools: {exc}")
+            return []
+        if not isinstance(part, tuple):
+            return []
+        text, label = part
+        held = turn.results.get("context_label")
+        turn.results["context_label"] = _join_labels([held, label] if held else [label])
+        return [{"role": "user", "content": text.strip()}]
 
     def _get_conversation_context(
         self, conversation_id: str | None,
@@ -2772,7 +2890,8 @@ class AgenticExecutor:
             context, lineage = (self._answer_label(conversation_manager, conversation_id, user_message,
                                                    origin, segments, turn)
                                 if context_label is None else (list(context_label[0]), list(context_label[1])))
-            conversation_manager.add_message(
+            turn_store = getattr(turn, "rows", None) or conversation_manager
+            asked = turn_store.add_message(
                 conv_id=conversation_id,
                 role="user",
                 content=user_message,
@@ -2781,7 +2900,7 @@ class AgenticExecutor:
             )
             # Save the response, flagged: a pipeline that may have called
             # tools stands behind it.
-            conversation_manager.add_message(
+            said = turn_store.add_message(
                 conv_id=conversation_id,
                 role="assistant",
                 content=assistant_response,
@@ -2791,8 +2910,13 @@ class AgenticExecutor:
                 context=context,
                 lineage=lineage,
             )
+            if turn is not None and _note_stored is not None:
+                _note_stored(turn.results, asked, said)
             if _offer_saved_turn is not None and journal is not False:
-                _offer_saved_turn(conversation_manager, conversation_id, journal=journal)
+                if turn_store is conversation_manager:
+                    _offer_saved_turn(conversation_manager, conversation_id, journal=journal)
+                else:
+                    turn_store.once_saved(lambda: _offer_saved_turn(conversation_manager, conversation_id, journal=journal))
 
         except Exception as e:
             # WARNING + traceback, not DEBUG: a swallowed DEBUG here is exactly

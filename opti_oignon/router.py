@@ -171,8 +171,18 @@ class ModelRouter:
             return self._available_models
 
     def is_model_available(self, model: str) -> bool:
-        """Check if a model is available."""
-        return model in self.get_available_models()
+        """Whether a model can answer when it is chosen: the active engine has it, or it is a GGUF file here. The
+        automatic choice reads ``get_available_models``, which names no file."""
+        if model in self.get_available_models():
+            return True
+        try:
+            from .gguf_server import gguf_backend
+
+            files = gguf_backend()
+            return files is not None and files.model_info(model) is not None
+        except Exception as exc:  # noqa: BLE001 - what cannot be read is not available
+            logger.debug("GGUF files unreadable: %s", exc)
+            return False
 
     def find_best_available(self, preferred: str, alternatives: list[str]) -> tuple[str, str]:
         """
@@ -195,11 +205,16 @@ class ModelRouter:
                 logger.info(f"Model {preferred} not available, using {alt}")
                 return alt, "fallback"
 
-        if available:
-            logger.warning(f"No preferred model available, using {available[0]}")
-            return available[0], "emergency"
+        # Nothing the settings name is installed: the first model that can write an answer. An embedding model
+        # cannot, and sending it the question fails.
+        from .registry_clients import writes_text
 
-        logger.error("No Ollama models available!")
+        for model in available:
+            if writes_text(model) is not False:
+                logger.warning(f"No preferred model available, using {model}")
+                return model, "emergency"
+
+        logger.error("No installed model can write an answer!")
         return preferred, "unavailable"
 
     # -------------------------------------------------------------------------

@@ -41,6 +41,7 @@ import os
 import sqlite3
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -126,6 +127,51 @@ if SQLCIPHER_AVAILABLE:
         except Exception:
             continue
         _UNALIGNED.extend(_align_errors(_dbapi))
+
+
+# ---------------------------------------------------------------------------
+# One opening or closing at a time
+# ---------------------------------------------------------------------------
+# The SQLite inside the driver (3.51.1 in sqlcipher3-binary 0.6.0, its latest)
+# takes two of its own mutexes in opposite orders: opening a file it already
+# holds open takes the list of files, then the file; closing the last
+# connection to a WAL store takes the file, then the list. An opening and a
+# closing of one store in two threads can each wait for the other for ever,
+# and the opening holds the interpreter's lock, so the whole process stops:
+# no page, no stop button. Openings and closings therefore take turns, in
+# this process; reads and writes do not. One closing escapes: a connection
+# dropped unclosed in a thread that did not open it, which the driver ends. The lock is re-entrant because the
+# collector can close a forgotten connection in the middle of either.
+_OPEN_CLOSE_LOCK = threading.RLock()
+
+
+def _in_turn(base: type) -> type:
+    """``base``, a driver's Connection, closing in turn; one dropped without a close is closed in turn as well."""
+
+    class Connection(base):
+        def close(self) -> None:
+            with _OPEN_CLOSE_LOCK:
+                super().close()
+
+        def __del__(self) -> None:
+            try:
+                self.close()
+            except Exception:  # noqa: BLE001 - never opened, or another thread's: the driver's own end handles it
+                pass
+
+    return Connection
+
+
+# A binding that shows no Connection class opens its own, in turn, and closes them out of turn.
+_CIPHER_FACTORY: dict[str, Any] = (
+    {"factory": _in_turn(_sqlcipher_module.Connection)} if hasattr(_sqlcipher_module, "Connection") else {}
+)
+
+
+def _cipher_connect(target: str, **options: Any) -> Any:
+    """Open ``target`` with the SQLCipher driver, in turn. Every connection to the driver is made here."""
+    with _OPEN_CLOSE_LOCK:
+        return _sqlcipher_module.connect(target, **_CIPHER_FACTORY, **options)
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +365,7 @@ def get_encrypted_connection(
 
     if SQLCIPHER_AVAILABLE and key:
         # Use SQLCipher encrypted connection
-        conn = _sqlcipher_module.connect(target, **options)
+        conn = _cipher_connect(target, **options)
         hex_key = _key_to_hex_pragma(key)
         conn.execute(f"PRAGMA key = {hex_key}")
         conn.execute(f"PRAGMA cipher_page_size = {_CIPHER_PAGE_SIZE}")
@@ -888,7 +934,7 @@ def _runs_the_platform(entry: Path) -> str:
 
 def _keyed(path: Any, key: bytes) -> Any:
     """A SQLCipher connection to ``path`` under ``key``, with the PRAGMAs every store is opened with."""
-    conn = _sqlcipher_module.connect(str(path))
+    conn = _cipher_connect(str(path))
     conn.execute(f"PRAGMA key = {_key_to_hex_pragma(key)}")
     conn.execute(f"PRAGMA cipher_page_size = {_CIPHER_PAGE_SIZE}")
     conn.execute(f"PRAGMA cipher_hmac_algorithm = {_CIPHER_HMAC_ALGORITHM}")

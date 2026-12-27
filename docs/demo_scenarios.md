@@ -9,7 +9,7 @@ This scenario demonstrates a simple chat interaction with smart model routing.
 
 ### Steps
 
-1. **Open the app** — Navigate to `http://localhost:5173`. The app opens on the chats index; the sidebar lists the six most recent chats, and an open conversation's bar holds the model selector.
+1. **Open the app** — Navigate to `http://localhost:5173`. The app opens on Home, "Today": the composer starts a chat with its first message, with the model selector under it. The sidebar lists the six most recent chats.
 
 2. **Check available models** — Click the model selector dropdown. It shows all Ollama models currently pulled on your system, with capability badges (code, creative, analysis, etc.) from the model profiles.
 
@@ -152,36 +152,31 @@ This scenario demonstrates creating and running custom pipelines.
 
 ### Steps
 
-1. **Navigate to Pipeline Editor** — Open a conversation, then the Pipelines side panel from the conversation's panel toggle. The editor shows builtin pipelines (Code Expert, Creative Writer, Research Assistant, Thorough Analyst) as read-only cards.
+1. **Open the pipelines** -- In a conversation, open Automate, then its Pipelines tab. The built-in pipelines (Creative Writer, Research Assistant, Code Expert and five others) are listed there; Copy to change it makes one your own.
 
-2. **Create a custom pipeline** — Click "New Pipeline" and configure:
+2. **Create a pipeline** -- Click New and fill in:
    - **Name**: "Thorough Code Review"
-   - **Description**: "Multi-step code analysis with reasoning and self-correction"
-   - Add steps:
-     1. **Step 1** — Type: `think`, prompt: "Analyze the code structure, identify potential bugs, and consider edge cases."
-     2. **Step 2** — Type: `self_correct`, prompt: "Review your analysis for accuracy. Check if you missed any security vulnerabilities or performance issues."
-     3. **Step 3** — Type: `direct`, prompt: "Provide a final structured code review with sections: Summary, Bugs Found, Suggestions, Security Notes."
+   - **What it is for**: "Reads the code, checks the reading, then writes the review"
+   - Add three steps, each with its instructions:
+     1. A step that thinks: "Analyze the structure of the code, its likely bugs and its edge cases."
+     2. A step that corrects itself: "Reread the analysis. Look for a security or a performance problem it missed."
+     3. A direct step: "Write the review: Summary, Bugs found, Suggestions, Security notes."
 
-3. **Preview model assignments** — Each step shows which model will be used based on the current smart routing configuration. The per-step preview updates when you change step types.
+3. **Choose a model for a step** -- A step takes the model picked in the chat, or one of its own when you name one.
 
-4. **Save the pipeline** — Click "Save". The pipeline appears in the custom pipelines section.
+4. **Save and use it** -- Click Save, then use the pipeline: its name shows in the message field. Paste a code snippet and send.
 
-5. **Run the pipeline** — Go to chat. In the Chat Controls bar, select your "Thorough Code Review" pipeline from the pipeline dropdown. Paste a code snippet and send.
+5. **Follow the run** -- Each step has its plant, which grows as the server says the step advances. The text of the step in progress shows as a draft, and the last step's text is the answer.
 
-6. **Observe multi-step execution** — The execution panel shows progress through each step:
-   - Step 1 thinking output (collapsible)
-   - Step 2 self-correction iterations
-   - Step 3 final formatted response
-
-7. **Duplicate and modify** — Back in the editor, click "Duplicate" on your pipeline. Modify the duplicate to add a consensus step (type: `consensus`) that queries multiple models for the code review, then merges their findings.
+6. **Read the steps again** -- Under the answer, open the line with the pipeline's name and choose a step to read what it wrote. The Runs tab lists every reply a pipeline wrote, in this chat and the others.
 
 ### What to verify
 
-- Pipeline CRUD operations work (create, read, update, delete, duplicate)
-- Step configuration supports all 9 pipeline types
-- Per-step model preview reflects smart routing
-- Pipeline execution shows progress through each step
-- Custom pipelines appear in the chat pipeline selector
+- A pipeline can be created, changed, copied and deleted
+- A step can be of any of the 9 kinds
+- The conversation holds one message and one answer for the whole run
+- The steps can still be read after the page is loaded again
+- A web search refused at one step is not made by a later one
 
 
 ## Scenario 6: Coding Agent — Create a Utility Script

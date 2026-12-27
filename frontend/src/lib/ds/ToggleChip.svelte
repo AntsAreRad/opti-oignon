@@ -5,8 +5,7 @@
   draws a check in place of its icon, so the state is a shape as well as a
   colour, and under the pointer it keeps the tint with the hover wash over
   it; not pressed, it has no ground and shows its icon, if it has one, in
-  the quieter text. Its one size is the desktop's 36 px; the phone's 44 px
-  target is given with the phone's layout. A note is a visible word beside the label (such as
+  the quieter text. It is 36 px high under a pointer, 44 px on a phone. A note is a visible word beside the label (such as
   "auto", for an option the app decides on its own), part of the chip's
   name. Clicking it flips `pressed` and dispatches `change` with the new
   state; bind `pressed` to follow it.
@@ -25,6 +24,8 @@
 	/** The icon shown while the option is off. */
 	export let icon: IconName | undefined = undefined;
 	export let disabled = false;
+	/** The rest of the label, said to assistive technology alone, where a phone's row draws a shorter one. */
+	export let rest = '';
 
 	const dispatch = createEventDispatcher<{ change: boolean }>();
 
@@ -41,7 +42,7 @@
 	{:else if icon}
 		<span class="oo-chip-icon" aria-hidden="true"><Icon name={icon} size="sm" /></span>
 	{/if}
-	<span class="oo-chip-label">{label}</span>
+	<span class="oo-chip-label">{label}{#if rest}<span class="oo-sr-only">{rest}</span>{/if}</span>
 	{#if note}
 		<span class="oo-chip-note">{note}</span>
 	{/if}
@@ -53,8 +54,7 @@
 		align-items: center;
 		gap: var(--oo-space-2);
 		flex-shrink: 0;
-		height: 36px;
-		min-height: 36px;
+		min-height: var(--oo-control-md);
 		padding: 0 var(--oo-space-5) 0 var(--oo-space-4);
 		border: 1px solid transparent;
 		border-radius: var(--oo-radius-full);

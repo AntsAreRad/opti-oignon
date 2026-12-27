@@ -1,10 +1,9 @@
 """
 Session-summarizer plugin for Opti-Oignon.
 
-Generates a running summary of the conversation session. Every N
-messages, a background thread produces a summary using extractive
-summarization (sentence scoring). If a model is available via the
-context, generative summarization is attempted first.
+Sums each conversation up with its own sentences, the most telling ones
+(sentence scoring); no model is asked. Every N answers, a background
+thread does it; /summary brings it up to date.
 
 Commands:
     /summary    View the current session summary
@@ -18,10 +17,11 @@ import logging
 import math
 import re
 import threading
+from dataclasses import dataclass, field
 from typing import Any
 
 __plugin_name__: str = "session-summarizer"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +38,32 @@ _DEFAULT_MAX_SUMMARY_LENGTH = 300
 
 _state_lock = threading.Lock()
 
-# Current session state
-_message_count: int = 0
-_current_summary: str = ""
-_summary_in_progress: bool = False
-_conversation_buffer: list[dict[str, str]] = []
-_last_summary_at: int = 0
+@dataclass
+class _Session:
+    """What one conversation said, and its summary."""
+
+    count: int = 0
+    summary: str = ""
+    in_progress: bool = False
+    said: list[dict[str, str]] = field(default_factory=list)
+    summed_at: int = 0
+
+
+# By conversation: one is never summed up in another. The oldest goes first.
+_sessions: dict[str, _Session] = {}
+_MAX_SESSIONS = 50
+_MAX_SAID = 200
+
+
+def _session_of(ctx: Any) -> _Session:
+    """The conversation's session, made when it is new. The caller holds ``_state_lock``."""
+    key = getattr(ctx, "conversation_id", None) or ""
+    session = _sessions.pop(key, None) or _Session()
+    _sessions[key] = session
+    while len(_sessions) > _MAX_SESSIONS:
+        del _sessions[next(iter(_sessions))]
+    return session
+
 
 # =========================================================================
 # Extractive summarization (self-contained, no external deps)
@@ -197,109 +217,37 @@ def _build_conversation_text(buffer: list[dict[str, str]]) -> str:
     return "\n\n".join(parts)
 
 
-def _generate_summary_background(
-    buffer: list[dict[str, str]],
-    max_words: int,
-    model_override: str,
-    use_extractive: bool,
-    ctx_metadata: dict,
-) -> None:
-    """Generate summary in background thread.
-
-    Attempts generative summarization via model if available,
-    falls back to extractive summarization.
-
-    Parameters
-    ----------
-    buffer : list[dict]
-        Conversation messages to summarize.
-    max_words : int
-        Maximum summary word count.
-    model_override : str
-        Model name override (empty = auto-select).
-    use_extractive : bool
-        Whether to use extractive fallback.
-    ctx_metadata : dict
-        Context metadata for model access.
-    """
-    global _current_summary, _summary_in_progress
-
+def _summarize(session: _Session, said: list[dict[str, str]], max_words: int) -> None:
+    """Sum ``said`` up into the session, in a thread of its own: its own sentences, the most telling ones."""
     try:
-        text = _build_conversation_text(buffer)
+        text = _build_conversation_text(said)
         if not text.strip():
             return
-
-        # Estimate max sentences from max_words (~15 words per sentence)
-        max_sentences = max(2, max_words // 15)
-
-        # Always use extractive summarization (generative would require
-        # async model access which is out of scope for the plugin sandbox)
-        summary = extractive_summarize(text, max_sentences=max_sentences)
-
-        # Trim to max_words
-        words = summary.split()
-        if len(words) > max_words:
-            summary = " ".join(words[:max_words]) + "..."
-
+        # About 15 words a sentence.
+        words = extractive_summarize(text, max_sentences=max(2, max_words // 15)).split()
+        summary = " ".join(words[:max_words]) + ("..." if len(words) > max_words else "")
         with _state_lock:
-            _current_summary = summary
-
-        logger.debug(
-            "Session summary updated (%d words from %d messages)",
-            _count_words(summary), len(buffer),
-        )
-
+            session.summary = summary
     except Exception as exc:
         logger.warning("Summary generation failed: %s", exc)
     finally:
         with _state_lock:
-            _summary_in_progress = False
+            session.in_progress = False
 
 
-def trigger_summary(
-    ctx: Any,
-    force: bool = False,
-) -> None:
-    """Trigger background summary generation if conditions are met.
-
-    Parameters
-    ----------
-    ctx : Any
-        Hook context.
-    force : bool
-        Force generation regardless of interval.
-    """
-    global _summary_in_progress, _last_summary_at
-
+def trigger_summary(ctx: Any, session: _Session, force: bool = False) -> None:
+    """Sum the session up when its interval is reached, or now when ``force`` says so."""
     config = ctx.config or {}
     interval = config.get("interval", _DEFAULT_INTERVAL)
     max_words = config.get("max_summary_length", _DEFAULT_MAX_SUMMARY_LENGTH)
-    model_override = config.get("model_override", "")
-    use_extractive = config.get("use_extractive_fallback", True)
-
     with _state_lock:
-        if _summary_in_progress:
+        due = force or (session.count % max(1, int(interval)) == 0 and session.count != session.summed_at)
+        if session.in_progress or not due:
             return
-
-        if not force and _message_count % interval != 0:
-            return
-
-        if not force and _message_count == _last_summary_at:
-            return
-
-        buffer_copy = list(_conversation_buffer)
-        _summary_in_progress = True
-        _last_summary_at = _message_count
-
-    ctx_metadata = ctx.metadata if hasattr(ctx, "metadata") else {}
-
-    thread = threading.Thread(
-        target=_generate_summary_background,
-        args=(buffer_copy, max_words, model_override, use_extractive, ctx_metadata),
-        daemon=True,
-        name="session-summarizer",
-    )
-    thread.start()
+        said = list(session.said)
+        session.in_progress = True
+        session.summed_at = session.count
+    threading.Thread(target=_summarize, args=(session, said, max_words), daemon=True, name="session-summarizer").start()
 
 
 # =========================================================================
@@ -316,86 +264,48 @@ _CMD_SUMMARY_RESET = re.compile(r"^/summary\s+reset\s*$")
 
 
 def hook_post_inference(ctx: Any) -> dict[str, Any] | None:
-    """Post-inference hook: track messages and trigger summary.
-
-    Adds each response to the conversation buffer and triggers
-    background summary generation at configured intervals.
-    """
-    global _message_count
-
+    """Post-inference hook: keep the exchange, and sum the conversation up at each interval. Changes no answer."""
+    question = ctx.data.get("message", "") or ctx.data.get("prompt", "")
     response = ctx.data.get("response", "")
-    prompt = ctx.data.get("prompt", "") or ctx.data.get("user_input", "")
-
     with _state_lock:
-        if prompt:
-            _conversation_buffer.append({"role": "user", "content": prompt})
-        if response:
-            _conversation_buffer.append({"role": "assistant", "content": response})
-        _message_count += 1
-
-    # Trigger summary if interval reached
-    trigger_summary(ctx)
-
-    # Do not modify the response
+        session = _session_of(ctx)
+        for role, words in (("user", question), ("assistant", response)):
+            if words:
+                session.said.append({"role": role, "content": words})
+        del session.said[:-_MAX_SAID]
+        session.count += 1
+    trigger_summary(ctx, session)
     return None
 
 
 def hook_tool_call(ctx: Any) -> dict[str, Any] | None:
     """Tool call hook: handle /summary commands.
 
-    /summary       -- display current session summary
-    /summary reset -- reset summary and message counter
+    /summary       -- display this conversation's summary, made at once when there is none yet
+    /summary reset -- forget it and what it was made from
     """
-    global _message_count, _current_summary, _conversation_buffer, _last_summary_at
+    user_input = (ctx.data.get("user_input", "") or ctx.data.get("prompt", "")).strip()
 
-    user_input = ctx.data.get("user_input", "") or ctx.data.get("prompt", "")
-    if not user_input:
-        return None
-
-    user_input = user_input.strip()
-
-    # /summary reset
     if _CMD_SUMMARY_RESET.match(user_input):
         with _state_lock:
-            _message_count = 0
-            _current_summary = ""
-            _conversation_buffer.clear()
-            _last_summary_at = 0
-        return {
-            "response": "Session summary reset.",
-            "handled": True,
-        }
+            _sessions.pop(getattr(ctx, "conversation_id", None) or "", None)
+        return {"response": "The summary of this conversation starts again.", "handled": True}
 
-    # /summary
-    if _CMD_SUMMARY.match(user_input):
+    if not _CMD_SUMMARY.match(user_input):
+        return None
+    with _state_lock:
+        session = _session_of(ctx)
+        count, said = session.count, list(session.said)
+        summary, summed_at = session.summary, session.summed_at
+    if not count:
+        return {"response": "Nothing to sum up yet: this plugin reads the answers given while it is on.", "handled": True}
+    if not summary or summed_at != count:
+        max_words = (ctx.config or {}).get("max_summary_length", _DEFAULT_MAX_SUMMARY_LENGTH)
+        _summarize(session, said, max_words)
         with _state_lock:
-            summary = _current_summary
-            count = _message_count
-            in_progress = _summary_in_progress
-
-        if in_progress:
-            status = " (update in progress...)"
-        else:
-            status = ""
-
-        if not summary:
-            msg = (
-                f"No summary available yet ({count} messages tracked). "
-                f"Summary is generated every "
-                f"{ctx.config.get('interval', _DEFAULT_INTERVAL)} messages."
-            )
-        else:
-            msg = (
-                f"**Session Summary** ({count} messages){status}\n\n"
-                f"{summary}"
-            )
-
-        return {
-            "response": msg,
-            "handled": True,
-        }
-
-    return None
+            session.summed_at, summary = count, session.summary
+    answers = "1 answer" if count == 1 else f"{count} answers"
+    return {"response": f"**Summary of this conversation** ({answers})\n\n{summary}", "handled": True}
 
 
 # =========================================================================
@@ -414,12 +324,6 @@ def init() -> None:
 
 
 def shutdown() -> None:
-    """Plugin shutdown: reset state."""
-    global _message_count, _current_summary, _conversation_buffer
-    global _summary_in_progress, _last_summary_at
+    """Plugin shutdown: forget every conversation."""
     with _state_lock:
-        _message_count = 0
-        _current_summary = ""
-        _conversation_buffer.clear()
-        _summary_in_progress = False
-        _last_summary_at = 0
+        _sessions.clear()

@@ -10,6 +10,30 @@
   --oo-bp-lg: 1024px;  /* Desktop */
 }
 
+/* -- The phone's tab bar ------------------------------------------- */
+/* What a page's sheet keeps clear at its foot: the bar and the space  */
+/* around it, and nothing where the shell draws no bar.                */
+:root {
+  --oo-tabbar-h: 0px;
+}
+.oo-shell[data-tabs='true'] {
+  --oo-tabbar-h: 88px;
+}
+
+/* -- The height of a control --------------------------------------- */
+/* The shared controls (lib/ds) read their box here: compact under a   */
+/* pointer, one 44 px target under a finger, on every page at once.    */
+:root {
+  --oo-control-sm: 28px;
+  --oo-control-md: 36px;
+}
+@media (max-width: 767.98px) {
+  :root {
+    --oo-control-sm: 44px;
+    --oo-control-md: 44px;
+  }
+}
+
 /* -- Touch target utility ------------------------------------------ */
 /* Ensures minimum 44x44px interactive area per WCAG 2.5.5 */
 .touch-target {
@@ -89,36 +113,6 @@
 
 .sidebar-mobile-backdrop {
   transition: opacity 200ms ease;
-}
-
-/* -- Scroll-to-bottom FAB ----------------------------------------- */
-.scroll-fab {
-  position: fixed;
-  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
-  right: 16px;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--oo-acc-fill);
-  color: var(--oo-fg-on-accent);
-  box-shadow: var(--oo-shadow-md);
-  cursor: pointer;
-  border: none;
-  z-index: 30;
-  transition: opacity 200ms ease, transform 200ms ease;
-}
-
-.scroll-fab:hover {
-  transform: scale(1.05);
-}
-
-.scroll-fab.hidden {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(8px);
 }
 
 /* -- Mobile-specific spacing overrides ----------------------------- */

@@ -53,6 +53,8 @@
 	.oo-switch {
 		position: relative;
 		flex-shrink: 0;
+		/* The app gives a phone's buttons 44 px: the track keeps its own height, and the target spreads around it. */
+		min-height: 0;
 		border: 1px solid var(--oo-switch-off);
 		border-radius: var(--oo-radius-full);
 		background-color: var(--oo-switch-off);
@@ -61,6 +63,13 @@
 		transition:
 			background-color var(--oo-motion-fast) var(--oo-ease-default),
 			border-color var(--oo-motion-fast) var(--oo-ease-default);
+	}
+	@media (max-width: 767.98px) {
+		.oo-switch::before {
+			position: absolute;
+			inset: -12px -4px;
+			content: '';
+		}
 	}
 	.oo-switch[data-size='md'] {
 		width: 40px;

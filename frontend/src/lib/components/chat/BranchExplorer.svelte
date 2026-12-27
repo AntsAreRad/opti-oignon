@@ -17,7 +17,10 @@
 		mergeBranches,
 		getBranchTree,
 	} from '$lib/api/branches';
+	import { ConfirmDialog } from '$lib/ds';
+	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
 	import BranchTreeNodeItem from './BranchTreeNodeItem.svelte';
+	import { activeBranch, forkName } from '$lib/stores/forkPoint';
 
 	export let conversationId: string;
 	export let currentMessageId: number | null = null;
@@ -29,7 +32,6 @@
 
 	let branches: Branch[] = [];
 	let tree: BranchTreeNode | null = null;
-	let activeBranchId: string | null = null;
 	let loading = false;
 	let error: string | null = null;
 
@@ -47,7 +49,6 @@
 
 	// Fork state
 	let forking = false;
-	let forkName = '';
 
 	$: hasBranches = branches.length > 0;
 
@@ -81,10 +82,10 @@
 			const branch = await forkBranch({
 				conversation_id: conversationId,
 				fork_message_id: currentMessageId,
-				name: forkName.trim() || undefined,
-				parent_branch_id: activeBranchId ?? undefined,
+				name: $forkName.trim() || undefined,
+				parent_branch_id: $activeBranch ?? undefined,
 			});
-			forkName = '';
+			$forkName = '';
 			await loadBranches();
 			await loadTree();
 			dispatch('fork', { branchId: branch.branch_id });
@@ -96,15 +97,23 @@
 	}
 
 	function handleSwitch(branchId: string | null) {
-		activeBranchId = branchId;
+		$activeBranch = branchId;
 		dispatch('switchBranch', { branchId });
+	}
+
+	/** The branch whose deletion waits for a yes. */
+	let leaving: Branch | null = null;
+	async function deleteAsked() {
+		const branch = leaving;
+		leaving = null;
+		if (branch) await handleDelete(branch.branch_id);
 	}
 
 	async function handleDelete(branchId: string) {
 		try {
 			await deleteBranch(branchId);
-			if (activeBranchId === branchId) {
-				activeBranchId = null;
+			if ($activeBranch === branchId) {
+				$activeBranch = null;
 				dispatch('switchBranch', { branchId: null });
 			}
 			await loadBranches();
@@ -189,8 +198,8 @@
 				/>
 			</svg>
 			<span class="branch-label">
-				{#if activeBranchId}
-					{branches.find((b) => b.branch_id === activeBranchId)?.name ?? 'Branch'}
+				{#if $activeBranch}
+					{branches.find((b) => b.branch_id === $activeBranch)?.name ?? 'Branch'}
 				{:else}
 					Main
 				{/if}
@@ -218,7 +227,7 @@
 						class="fork-input"
 						aria-label="Branch name"
 						placeholder="Branch name (optional)"
-						bind:value={forkName}
+						bind:value={$forkName}
 						on:keydown={(e) => e.key === 'Enter' && handleFork()}
 						disabled={forking || currentMessageId == null}
 					/>
@@ -255,7 +264,7 @@
 							forkMessageId={null}
 							depth={0}
 							children={tree.children || []}
-							{activeBranchId}
+							activeBranchId={$activeBranch}
 							isRoot={true}
 							on:switchBranch={(e) => handleSwitch(e.detail.branchId)}
 						/>
@@ -264,7 +273,7 @@
 					<!-- Fallback: simple list if tree not available -->
 					<button
 						class="branch-item"
-						class:active={activeBranchId === null}
+						class:active={$activeBranch === null}
 						on:click={() => handleSwitch(null)}
 					>
 						<span
@@ -277,7 +286,7 @@
 					{#each branches as branch (branch.branch_id)}
 						<div
 							class="branch-item"
-							class:active={activeBranchId === branch.branch_id}
+							class:active={$activeBranch === branch.branch_id}
 						>
 							{#if renamingId === branch.branch_id}
 								<input
@@ -336,7 +345,7 @@
 								</button>
 								<button
 									class="icon-btn danger"
-									on:click={() => handleDelete(branch.branch_id)}
+									on:click={() => (leaving = branch)}
 									title="Delete branch"
 								>
 									<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
@@ -464,6 +473,20 @@
 			</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={leaving !== null}
+	title={leaving ? `Delete the branch ${leaving.name}?` : 'Delete'}
+	message="Its messages go for good. The chat it left from stays."
+	confirmLabel="Delete"
+	danger
+	onConfirm={deleteAsked}
+	onCancel={() => (leaving = null)}
+>
+	<svelte:fragment slot="actions">
+		<StopAllButton placement="dialog-head" />
+	</svelte:fragment>
+</ConfirmDialog>
 
 <style>
 	.branch-explorer {

@@ -163,7 +163,7 @@ class Engine:
         else:
             self.past += 1
             reply = {"content": tp._PAST_SCRIPT}
-        if kwargs.get("stream"):
+        if kwargs.get("stream") and self._world.requests[-1][-1]["call"] == "stream":
             self._world.stop_at("final")
             return self._stream(reply)
         self._world.stop_at("decision")
@@ -173,6 +173,9 @@ class Engine:
         calls = _client_calls(reply)
         if calls:
             message["tool_calls"] = calls
+        if kwargs.get("stream"):
+            # A whole answer read from its stream: its request is a decision's still.
+            return self._stream(reply)
         return {"message": message, "done": True, **dict(reply.get("extra") or {})}
 
     @staticmethod
@@ -524,6 +527,7 @@ def run_turns(world, turns, *, close_after=None):
         rows_before = len(world.rows)
         run = SimpleNamespace(conversation_id=conversation_id, stop=threading.Event(), results={},
                               steps=steps.StepRecorder(world.step), demand=world.demand,
+                              draft=getattr(world, "draft", None),
                               user_turn=executor_module.user_turn(question, question, ()))
         world.run, world.turn = run, index
         kwargs = dict(kwargs)

@@ -57,6 +57,8 @@ export interface NoteUpdate {
 	 * flips it through the dedicated setter only, never the generic path.
 	 */
 	mobile_allowed?: boolean;
+	/** The `updated_at` the change was made over: a note changed since is refused (409) and left as it is. */
+	base_updated_at?: string;
 }
 
 /**

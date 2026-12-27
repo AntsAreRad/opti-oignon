@@ -2,8 +2,10 @@
 
 ## Overview
 
-Opti-Oignon's RAG system lets you ingest documents into project-specific
-collections and query them during conversations. Documents are chunked,
+Opti-Oignon's RAG system reads your documents in two places. A **project**
+holds files its chats answer from. The **knowledge base** holds collections you search
+yourself, in the Workshop or from the command line; a chat does not read
+them. In both, documents are chunked,
 embedded locally (via Ollama), and stored, texts and vectors alike, in the
 knowledge base's vector store (`opti_oignon/data/rag/vectors.db`), encrypted
 at rest like every database of the platform. A ChromaDB store left by an
@@ -20,23 +22,36 @@ All processing stays local -- no data leaves your machine. The one
 exception is ingesting a web page by URL, which fetches that page.
 
 
-## Creating a project
+## Asking a chat about your files
+
+1. Open **Projects**, create one and open its **Files** tab
+2. Add the files, and wait until each one is said searchable
+3. Click **New chat** in the project, and ask
+
+The answer names the project's passages it was given.
+
+
+## Creating a collection
 
 1. Open **Workshop > Knowledge > Knowledge base**
 2. Under **Create Collection**, name the collection
 3. Click **Create**
 
-Each project maintains isolated collections. In multi-user mode,
-projects are scoped to individual users with RBAC enforcement.
+In multi-user mode, collections are scoped to individual users with RBAC
+enforcement.
 
 
 ## Ingesting documents
 
 ### From the UI
 
-1. Open a project in the RAG settings panel
-2. Click **Ingest** and select files (PDF, text, markdown, code files)
-3. Progress is shown per-chunk with error isolation
+1. Under **Batch Upload**, choose the collection
+2. Add files (PDF, text, markdown, code files) and click **Upload**
+3. Each file is said added, or left out with the reason
+
+Files are added in the background, which loads a model only into memory
+known to be free: while a graphics card is present but cannot be read, no
+file is added, and the page says so.
 
 ### From the CLI
 
@@ -86,9 +101,9 @@ auto-flush and progress callbacks.
 
 ### From the UI
 
-When a RAG project is active, your chat messages are automatically
-augmented with relevant document context. The RAG augmenter retrieves
-the top-k chunks by similarity and injects them into the prompt.
+In a chat of a project, the passages of its files nearest to a message are
+put before it. With the onion on, they are looked for only when the message
+names the files or shares their words. A collection is searched under **Query Test**.
 
 ### From the CLI
 

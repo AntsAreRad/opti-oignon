@@ -90,6 +90,15 @@ class MessageItem(BaseModel):
     # What an answer kept of its project's context (``project_facts``):
     # closed forms, never a name; None for a turn without a project.
     project_context: dict | None = None
+    # The pages an answer's web search gave it (``web_sources``): number,
+    # title and address; None for an answer without one.
+    web_sources: list[dict] | None = None
+    # The answer as the enabled plugins changed it, and their names
+    # (``plugin_answers``); ``content`` stays the model's words.
+    plugin_text: dict | None = None
+    # The pipeline that wrote the answer (``pipeline_record``): its name and
+    # its steps, each with its state, its model and the words it wrote.
+    pipeline_run: dict | None = None
 
 
 # -- Models --
@@ -103,6 +112,10 @@ class ModelInfo(BaseModel):
     parameter_size: str | None = None
     quantization_level: str | None = None
     mtp_capable: bool = False
+    # False for a model its engine says cannot write an answer (an embedding model); None when unknown.
+    writes_text: bool | None = None
+    # The engine that runs it: "ollama", or "llama_server" for a GGUF file; None when unknown.
+    engine: str | None = None
 
 
 class ModelListResponse(BaseModel):
@@ -242,7 +255,7 @@ class CodeExecuteRequest(BaseModel):
     conv_id: str | None = None
 
 class CodeExecuteResponse(BaseModel):
-    """Result d'execution de code."""
+    """What one run of code gave; ``images`` holds the pictures it made, each as ``{name, src}``."""
     success: bool
     stdout: str = ""
     stderr: str = ""
@@ -252,6 +265,7 @@ class CodeExecuteResponse(BaseModel):
     truncated: bool = False
     error_message: str = ""
     output_files: list[str] = Field(default_factory=list)
+    images: list[dict] = Field(default_factory=list)
 
 class CodeBlocksRequest(BaseModel):
     """Request d'extraction de blocs de code."""
@@ -507,6 +521,9 @@ class NoteUpdateRequest(BaseModel):
     # omitted records nothing (fail-secure). It never decreases: the store
     # setter rejects a regression.
     checkpoint_watermark: int | None = None
+    # The updated_at the change was made over: a note changed since is
+    # refused (409) and left as it is. Omitted, the change is unconditional.
+    base_updated_at: str | None = None
 
 
 class NoteUpdateAppendRequest(BaseModel):
@@ -1471,6 +1488,13 @@ class SandboxStatusResponse(BaseModel):
     nproc_room: int | None = None
     limit_cpu_seconds: int | None = None
     disk_soft_limit_bytes: int | None = None
+    # The workspaces that last (sandbox_vaults): why none can be made here,
+    # what all of them take and may take, and whether a passphrase guards
+    # the key they are sealed under.
+    vault_refusal: str | None = None
+    vault_used_bytes: int = 0
+    vault_limit_bytes: int = 0
+    vault_passphrase: bool = False
 
 
 class SandboxSessionInfo(BaseModel):
@@ -1501,6 +1525,8 @@ class SandboxSessionInfo(BaseModel):
     running: bool = False
     disk_use_bytes: int = 0
     has_cloned_baseline: bool = False
+    # Whether it lasts: put away when it is idle, its files kept.
+    kept: bool = False
 
 
 class SandboxAuditEntry(BaseModel):
@@ -3136,8 +3162,8 @@ class LiveMetricsHistoryResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class ModelPullRequest(BaseModel):
-    """Request to pull a model."""
-    model_name: str
+    """Request to pull a model, by the name its library gives it."""
+    model_name: str = Field(max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
     insecure: bool = False
 
 class ModelPullJobSchema(BaseModel):

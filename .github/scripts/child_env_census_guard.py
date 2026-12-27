@@ -164,10 +164,11 @@ _NO_NAMES = Names(frozenset(), frozenset(), "\0")
 # ---------------------------------------------------------------------------
 # The tables.
 # ---------------------------------------------------------------------------
-# The untrusted tiers' environments, each an allowlist defined in its own module: name -> that module.
+# The untrusted tiers' environments and the encrypted workspaces' programs', each an allowlist defined in its own module: name -> that module.
 BUILDERS = {
     "_build_plugin_env": "opti_oignon/plugin_subprocess.py",
     "_tempdir_env": "opti_oignon/sandbox_manager.py",
+    "_vault_env": "opti_oignon/sandbox_vaults.py",
 }
 
 # Starts no environment can be handed: module -> {function: the spellings it holds}, why they hold no secret, and

@@ -16,6 +16,7 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Emblem from '$lib/components/sheet/Emblem.svelte';
 	import { doLogin, doLoginSecondStep, authStatus } from '$lib/stores/auth';
 	import { requestOptions, serializeAssertion } from '$lib/webauthn';
 	import { httpRefusal } from '$lib/switches/serverSwitch';
@@ -61,7 +62,7 @@
 				password = '';
 				return;
 			}
-			goto('/chat');
+			goto('/');
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : 'Login failed';
 			const status = httpRefusal(err)?.status;
@@ -100,7 +101,7 @@
 		errorMsg = '';
 		try {
 			await send();
-			goto('/chat');
+			goto('/');
 		} catch (err: unknown) {
 			const message = reason(err, 'The second step failed.');
 			if (endsChallenge(message)) {
@@ -158,11 +159,15 @@
 	}
 </script>
 
+<svelte:head>
+	<title>Sign in</title>
+</svelte:head>
+
 <main id="main-content" class="oo-auth-page">
 	<div class="oo-auth-card">
 		<Card variant="raised" padding="lg">
 			<div class="oo-auth-logo">
-				<img src="/bousier-oignon.png" alt="Opti-Oignon" class="oo-auth-icon oo-logo-adaptive" />
+				<Emblem />
 				<h1 class="oo-auth-title">Opti-Oignon</h1>
 			</div>
 
@@ -179,7 +184,7 @@
 			{/if}
 
 			{#if enrolment}
-			<EnrolSecondFactor {enrolment} on:done={() => goto('/chat')} on:restart={restartEnrolment} />
+			<EnrolSecondFactor {enrolment} on:done={() => goto('/')} on:restart={restartEnrolment} />
 			{:else if challenge}
 			<div class="oo-auth-form">
 				{#if offersCode}
@@ -262,14 +267,6 @@
 		flex-direction: column;
 		align-items: center;
 		margin-bottom: var(--oo-space-2);
-	}
-
-	.oo-auth-icon {
-		width: 80px;
-		height: 80px;
-		margin-bottom: var(--oo-space-3);
-		object-fit: contain;
-		border-radius: var(--oo-radius-md);
 	}
 
 	.oo-auth-title {

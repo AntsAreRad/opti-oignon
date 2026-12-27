@@ -7,8 +7,9 @@
   Displays code verification badges.
   Displays inline tool calls.
   Displays feedback widget (thumbs up/down) on assistant messages.
-  Retry button on last assistant message.
-  Mobile responsive -- reduced padding.
+  A finished reply carries its actions in sight (ReplyActions): copy, ask
+  again on the last one, and the thumbs. Its model is written out only when
+  it is not the one the header's chip shows; its heading always says it.
   An assistant reply renders its markdown through
   markdown/Markdown.svelte (a long finished reply collapses by whole blocks,
   each code block carries its own Copy, and the streaming caret follows the
@@ -21,9 +22,10 @@
   steps' record the reply carries, never from its text.
 -->
 <script lang="ts">
-	import { createEventDispatcher, onMount, onDestroy } from 'svelte';
+	import { createEventDispatcher } from 'svelte';
 	import type { MessageItem, VerificationInfo, ToolCallInfo, ReasoningStepInfo, ReasoningMetaInfo, SandboxFileEntry } from '$lib/types';
-	import SearchResults from './SearchResults.svelte';
+	import WebSources from './WebSources.svelte';
+	import PluginTextLine from './PluginTextLine.svelte';
 	import ToolCallDisplay from './ToolCallDisplay.svelte';
 	import ReasoningDisplay from './ReasoningDisplay.svelte';
 	import CorrectionIndicator from './CorrectionIndicator.svelte';
@@ -31,22 +33,18 @@
 	import FeedbackWidget from './FeedbackWidget.svelte';
 	import SandboxFileManager from '$lib/components/panels/SandboxFileManager.svelte';
 	import CodingAgentInline from './CodingAgentInline.svelte';
-	import Icon from '$lib/ds/Icon.svelte';
+	import ReplyActions from './ReplyActions.svelte';
 	import Markdown from './markdown/Markdown.svelte';
 	import PlainText from './markdown/PlainText.svelte';
 	import RunSummary from './RunSummary.svelte';
 	import ProjectContextLine from './ProjectContextLine.svelte';
+	import { whenOf } from '$lib/chat/chatsIndex';
+	import { style } from '$lib/stores/preferences';
 
 	export let message: MessageItem;
 	export let isStreaming: boolean = false;
 	export let streamContent: string = '';
 	export let streamThinking: string = '';
-	export let searchMetadata: {
-		results?: { title: string; url: string; snippet: string; source: string; relevance_score: number }[];
-		query?: string;
-		engine?: string;
-		citations?: string[];
-	} | null = null;
 	export let isLast: boolean = false;
 	export let isRetrying: boolean = false;
 	// Verification results received during streaming
@@ -82,20 +80,29 @@
 	// Another moving thing stands beside the reply (the loader's): the
 	// thinking summary draws no caret of its own.
 	export let quietThinking: boolean = false;
+	// The model the header's chip shows: a reply from it does not repeat it.
+	export let chipModel: string | null = null;
+
+	// What the reader asked, short and on one line: the Sheet style sets it as a question on the page.
+	const SHORT = 240;
+	$: short = isUser && (message.content ?? '').length <= SHORT && !message.content?.includes('\n');
+	const now = new Date();
 
 	const dispatch = createEventDispatcher<{
 		retry: void;
 	}>();
 
-	let copied = false;
-	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let thinkingOpen = false;
 
 	$: isUser = message.role === 'user';
 	// Only the assistant's messages are replies, rendered from their markdown.
 	$: isReply = message.role === 'assistant';
-	$: displayContent = isStreaming ? streamContent : message.content;
-	$: showRetry = !isUser && isLast && !isStreaming && !isRetrying;
+	// What the plugins made of an answer is shown in its place, the model's own words a click away.
+	let original = false;
+	$: changed = isReply && !isStreaming ? (message.plugin_text ?? null) : null;
+	$: displayContent = isStreaming ? streamContent : changed && !original ? changed.text : message.content;
+	// A question left with no answer, its engine away, is asked again from here too.
+	$: showRetry = isLast && !isStreaming && !isRetrying;
 	// Thinking content (streaming or history)
 	$: thinkingContent = isStreaming ? streamThinking : (message.thinking || '');
 	$: hasThinking = thinkingContent.length > 0;
@@ -119,7 +126,8 @@
 	$: hasRouting = !isUser && !!effectiveRouting;
 	// Sandbox metadata (present when quick sandbox was used)
 	$: sandboxMeta = (message as Record<string, unknown>).sandbox_meta as { sandbox_session_id: string; sandbox_files: unknown[]; sandbox_files_created: string[] } | undefined;
-	$: hasSandbox = !isStreaming && !!sandboxMeta?.sandbox_session_id;
+	// The sandbox stands ready on every turn; its card is for a turn that has files to show.
+	$: hasSandbox = !isStreaming && !!sandboxMeta?.sandbox_session_id && (sandboxMeta.sandbox_files?.length ?? 0) > 0;
 	// Snapshot from the done metadata: the file manager shows it at once
 	// and before any fetch of its own.
 	$: sandboxInitialFiles = (sandboxMeta?.sandbox_files ?? []) as SandboxFileEntry[];
@@ -138,30 +146,27 @@
 	// a reply).
 	$: collapseKeep = Math.min(20, Math.floor(collapseThreshold / 10));
 
-	function copyContent() {
-		navigator.clipboard.writeText(displayContent).then(() => {
-			copied = true;
-			if (copyTimeout) clearTimeout(copyTimeout);
-			copyTimeout = setTimeout(() => { copied = false; }, 1500);
-		});
+	/** The whole message, as it is shown. */
+	async function copyReply() {
+		await navigator.clipboard.writeText(displayContent);
 	}
 
 	function handleRetry() {
 		dispatch('retry');
 	}
 
-	onDestroy(() => {
-		if (copyTimeout) clearTimeout(copyTimeout);
-	});
 </script>
 
-<div class="group flex {isUser ? 'justify-end' : 'justify-start'} animate-message-in">
-	<div
-		class="relative max-w-[85%] sm:max-w-[85%] rounded-xl px-2.5 sm:px-4 py-2.5 text-sm leading-relaxed"
-		style="{isUser
-			? 'background-color: var(--oo-msg-user-bg); border: 1px solid var(--oo-msg-user-bd); color: var(--oo-msg-user-fg);'
-			: 'background-color: var(--oo-msg-bot-bg); border: 1px solid var(--oo-msg-bot-bd); color: var(--oo-msg-bot-fg);'}"
-	>
+<!-- A finished reply takes the place of the one that was being written: it does not come in again. -->
+<div class="oo-message" class:animate-message-in={isUser || isStreaming} data-role={isUser ? 'user' : 'reply'} data-short={short ? 'true' : undefined}>
+	{#if $style === 'sheet'}
+		<!-- The gutter: who wrote it and when. A reply's own heading says who to a screen reader. -->
+		<p class="oo-message-who">
+			<span aria-hidden={isUser ? undefined : 'true'}>{isUser ? 'You' : message.model || 'Reply'}</span>
+			{#if !isStreaming}<span>{whenOf({ updated_at: message.timestamp }, now)}</span>{/if}
+		</p>
+	{/if}
+	<div class="oo-message-body">
 		<!-- The reply's own heading, for screen readers: its markdown headings
 		     start one level below it. -->
 		{#if isReply}
@@ -169,8 +174,8 @@
 		{/if}
 
 		<!-- Model (assistant only, hidden during streaming) -->
-		{#if !isUser && message.model && !isStreaming}
-			<div class="text-xs font-mono mb-1" style="color: var(--oo-fg-muted);">{message.model}</div>
+		{#if !isUser && message.model && message.model !== chipModel && !isStreaming && $style !== 'sheet'}
+			<div class="text-xs mb-1" style="color: var(--oo-fg-muted);">{message.model}</div>
 		{/if}
 
 		<!-- Vision delegation badge (assistant only, after completion) -->
@@ -198,7 +203,7 @@
 						fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 						<path d="M9 5l7 7-7 7" />
 					</svg>
-					Thinking{#if isStreaming && !quietThinking}<span class="inline-block w-1 h-3 ml-1 animate-cursor-blink" style="background-color: var(--oo-acc-mark);" />{/if}
+					Reasoning{#if isStreaming && !quietThinking}<span class="inline-block w-1 h-3 ml-1 animate-cursor-blink" style="background-color: var(--oo-acc-mark);" />{/if}
 				</summary>
 				<div class="px-2.5 pb-2 text-xs leading-relaxed whitespace-pre-wrap pt-1.5 max-h-60 overflow-y-auto"
 					style="color: var(--oo-fg-tertiary); border-top: 1px solid var(--oo-bd-subtle);">
@@ -273,38 +278,10 @@
 
 		<!-- The run's summary line, after done, from the steps' record -->
 		{#if !isUser && !isStreaming}
-			<RunSummary steps={message.steps} durationMs={message.duration_ms} stopped={message.stopped === true} />
+			<RunSummary steps={message.steps} record={message.pipeline_run} durationMs={message.duration_ms} stopped={message.stopped === true} />
 			<ProjectContextLine facts={message.project_context} />
-		{/if}
-
-		<!-- Feedback widget (always visible on assistant messages, not streaming) -- BUG-05 -->
-		{#if !isUser && !isStreaming}
-			<div class="flex items-center justify-between mt-1">
-				<div class="text-xs" style="color: var(--oo-fg-faint);">
-					<FeedbackWidget
-						conversationId={conversationId}
-						messageId={String(message.id ?? '')}
-						modelUsed={message.model ?? ''}
-						taskType={effectiveRouting?.task_type ?? ''}
-						pipelineUsed={effectiveRouting?.pipeline ?? ''}
-					/>
-				</div>
-				{#if message.token_estimate > 0}
-					<div class="text-xs" style="color: var(--oo-fg-faint);">
-						{message.token_estimate} tokens
-					</div>
-				{/if}
-			</div>
-		{/if}
-
-		<!-- Resultats de recherche inline (assistant uniquement) -->
-		{#if !isUser && !isStreaming && searchMetadata?.results && searchMetadata.results.length > 0}
-			<SearchResults
-				results={searchMetadata.results}
-				query={searchMetadata.query || ''}
-				engine={searchMetadata.engine || ''}
-				citations={searchMetadata.citations || []}
-			/>
+			<WebSources sources={message.web_sources} />
+			{#if changed}<PluginTextLine by={changed.by} bind:original />{/if}
 		{/if}
 
 		<!-- Inline chat coding agent display (when coding agent was used) -->
@@ -327,37 +304,57 @@
 			</div>
 		{/if}
 
-		<!-- Hover actions: retry and copy (branches live in the branch explorer) -->
-		{#if displayContent && !isStreaming}
-			<div class="absolute -top-2 -right-2 flex items-center gap-0.5
-				opacity-0 group-hover:opacity-100 transition-opacity">
-				<!-- Retry (last assistant message only) -->
-				{#if showRetry}
-					<button
-						on:click={handleRetry}
-						class="p-1 rounded-md transition-colors"
-						style="color: var(--oo-fg-muted); background-color: var(--oo-bg-elevated); border: 1px solid var(--oo-bd-default);"
-						title="Regenerate response"
-						aria-label="Regenerate response"
-					>
-						<Icon name="refresh-cw" size="sm" />
-					</button>
-				{/if}
-				<!-- Copy -->
-				<button
-					on:click={copyContent}
-					class="p-1 rounded-md transition-colors"
-					style="color: var(--oo-fg-muted); background-color: var(--oo-bg-elevated); border: 1px solid var(--oo-bd-default);"
-					title="Copy"
-					aria-label="Copy message"
-				>
-					{#if copied}
-						<Icon name="check" size="sm" />
-					{:else}
-						<Icon name="copy" size="sm" />
-					{/if}
-				</button>
-			</div>
+		{#if !isUser && !isStreaming && (displayContent || showRetry)}
+			<ReplyActions write={displayContent ? copyReply : null} retry={showRetry ? handleRetry : null}>
+				<FeedbackWidget
+					conversationId={conversationId}
+					messageId={String(message.id ?? '')}
+					modelUsed={message.model ?? ''}
+					taskType={effectiveRouting?.task_type ?? ''}
+					pipelineUsed={effectiveRouting?.pipeline ?? ''}
+				/>
+			</ReplyActions>
 		{/if}
 	</div>
+	{#if isUser && displayContent}
+		<ReplyActions write={copyReply} retry={showRetry ? handleRetry : null} what="message" />
+	{/if}
 </div>
+
+<style>
+	.oo-message {
+		display: flex;
+		flex-direction: column;
+	}
+	.oo-message[data-role='user'] {
+		align-items: flex-end;
+	}
+	.oo-message-who {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		margin: 0;
+		color: var(--oo-fg-muted);
+		overflow-wrap: anywhere;
+	}
+	.oo-message-who > span:first-child {
+		color: var(--oo-fg-primary);
+	}
+	.oo-message-body {
+		min-width: 0;
+		color: var(--oo-fg-primary);
+	}
+	.oo-message[data-role='user'] .oo-message-body {
+		max-width: min(540px, 88%);
+		padding: var(--oo-space-4) var(--oo-space-6);
+		border: 1px solid var(--oo-edge);
+		border-radius: var(--oo-radius-2xl);
+		background-color: var(--oo-msg-user-bg);
+		color: var(--oo-msg-user-fg);
+		font-size: 16px;
+		line-height: 26px;
+	}
+	.oo-message[data-role='reply'] .oo-message-body {
+		width: 100%;
+	}
+</style>

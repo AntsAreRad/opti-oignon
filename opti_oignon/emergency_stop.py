@@ -312,17 +312,24 @@ def _step_destroy_sandboxes() -> dict[str, Any]:
     if manager is None:
         return {"skipped": "sandbox manager unavailable"}
     destroyed: list[str] = []
+    kept: list[str] = []
     failed: list[str] = []
     for session in manager.list_sessions():
         session_id = session.get("session_id") if isinstance(session, dict) else None
         if not session_id:
             continue
         try:
+            if session.get("kept"):
+                # Everything in it is ended and it is closed; its files stay, encrypted.
+                (kept if manager.close_workspace(session_id, force=True) else failed).append(session_id)
+                continue
             ok = manager.destroy_sandbox(session_id)
             (destroyed if ok else failed).append(session_id)
         except Exception:  # one session failing must not skip the next
             failed.append(session_id)
     out: dict[str, Any] = {"destroyed": destroyed}
+    if kept:
+        out["kept"] = kept
     if failed:
         out["failed"] = failed
     return out

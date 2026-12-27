@@ -6,7 +6,9 @@ Endpoints to execute code, extract the code blocks of a text, and
 reset the persistent working directory.
 """
 
+import base64
 import logging
+import os
 
 from fastapi import APIRouter, HTTPException
 
@@ -50,6 +52,40 @@ def _held(conv_id: str | None) -> str | None:
         return None
 
 
+# The pictures a run hands back whole: what a browser draws from its bytes alone, so no SVG.
+_PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+_PICTURE_BYTES = 8 * 1024 * 1024
+_PICTURES_AT_ONCE = 12
+
+
+def _images(paths: list[str]) -> list[dict]:
+    """The pictures among a run's files, each as ``{name, src}``, ``src`` holding its bytes. One too heavy, or that
+    cannot be read, is left to ``output_files``, which names it."""
+    kept, room = [], _PICTURE_BYTES
+    for path in paths or []:
+        kind = _PICTURES.get(os.path.splitext(path)[1].lower())
+        if kind is None or len(kept) == _PICTURES_AT_ONCE:
+            continue
+        try:
+            with open(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as held:
+                data = held.read(room + 1)
+        except OSError as exc:
+            logger.debug("a run's picture could not be read: %s", exc)
+            continue
+        if len(data) > room:
+            continue
+        room -= len(data)
+        kept.append({"name": os.path.basename(path), "src": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"})
+    return kept
+
+
+@router.get("/languages")
+def list_languages() -> dict:
+    """The languages this machine can run, and whether the user lets code run at all."""
+    _check_available()
+    return {"languages": code_executor.get_available_languages(), "enabled": code_executor.enabled}
+
+
 def _check_available():
     """Check that the code_executor module is available."""
     if not CODE_EXECUTOR_AVAILABLE or code_executor is None:
@@ -86,6 +122,7 @@ def execute_code(request: CodeExecuteRequest) -> dict:
             truncated=result.truncated,
             error_message=result.error_message,
             output_files=result.output_files,
+            images=_images(result.output_files),
         )
     except Exception as e:
         logger.error(f"Code execution error: {e}")

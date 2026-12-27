@@ -46,10 +46,10 @@ export interface ChatSelections {
 	think: boolean;
 	/** Web search forced on; off leaves the choice to the server. */
 	webSearch: boolean;
-	/** The quick sandbox forced on; off leaves the server's default. */
-	quickSandbox: boolean;
-	/** The coding agent forced on; off leaves the server's default. */
-	chatCoding: boolean;
+	/** The quick sandbox, on or off; null leaves the server's default. */
+	quickSandbox: boolean | null;
+	/** The coding agent, on or off; null leaves the server's default. */
+	chatCoding: boolean | null;
 	/** An execution pipeline to run; null is a plain chat. */
 	execPipeline: string | null;
 }
@@ -81,8 +81,8 @@ export function chatOptions(selections: ChatSelections): ChatOptions {
 	if (selections.usePresets === false) options.use_presets = false;
 	if (selections.think) options.think = true;
 	if (selections.webSearch) options.web_search = true;
-	if (selections.quickSandbox) options.quick_sandbox = true;
-	if (selections.chatCoding) options.chat_coding = true;
+	if (typeof selections.quickSandbox === 'boolean') options.quick_sandbox = selections.quickSandbox;
+	if (typeof selections.chatCoding === 'boolean') options.chat_coding = selections.chatCoding;
 	if (selections.execPipeline) options.exec_pipeline = selections.execPipeline;
 	return options;
 }

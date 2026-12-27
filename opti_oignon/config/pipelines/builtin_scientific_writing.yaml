@@ -1,0 +1,27 @@
+# Structures a scientific text, writes it, checks it, then polishes it.
+id: scientific-writing
+name: Scientific Writing
+description: >
+  Builds the structure, writes the sections, checks that they hold
+  together, then improves the style.
+steps:
+  - step_type: think
+    label: Structure
+    instructions: >
+      Give the structure of the text: its sections, the points of each, and the message a reader should keep. Write no
+      full sentences yet.
+  - step_type: direct
+    label: Writing
+    instructions: >
+      Write the complete text on this structure, precise and sober. Invent no figure and no reference: where one is
+      missing, write [to complete].
+  - step_type: self_correct
+    label: Coherence
+    instructions: >
+      Check that the claims follow from what is given, that the sections agree and that the terms do not change. Give
+      the whole corrected text.
+  - step_type: direct
+    label: Style
+    instructions: >
+      Improve the clarity and the rhythm without changing what is said. Keep every [to complete]. Give the final text
+      alone.

@@ -22,6 +22,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from pydantic import BaseModel
@@ -53,6 +54,67 @@ except ImportError:
     ToolRegistry = None
 
 
+# The room an answer is kept beyond what a request of the loop sends, and the characters counted for one token: few,
+# so a dense text (code, JSON) is not taken for less than it is.
+_ANSWER_ROOM = 4096
+_CHARS_PER_TOKEN = 3
+
+
+def _tokens_sent(messages: list, options: dict) -> int:
+    """What a request sends, in tokens, taken high: its messages and its tools or schema."""
+    return len(json.dumps([messages, options], ensure_ascii=False, default=str)) // _CHARS_PER_TOKEN + 1
+
+
+def _context_asked(messages: list, options: dict, ladder: list) -> int:
+    """The context a request needs, in tokens: what it sends (its messages, its tools or schema) and the answer's
+    room, rounded up to a step of the governor's ladder so a growing conversation keeps one context across turns;
+    past the last step, to a multiple of it."""
+    need = _tokens_sent(messages, options) + _ANSWER_ROOM
+    steps = sorted(int(step) for step in ladder if int(step) > 0)
+    for step in steps:
+        if need <= step:
+            return step
+    return -(-need // steps[-1]) * steps[-1] if steps else need
+
+
+@contextmanager
+def _with_context(model: str, messages: list, options: dict):
+    """``options`` with the context the governor admits for this request, its ticket held around the call.
+
+    An engine told no context takes its own default (4096 tokens for Ollama on a small card or none) and drops the
+    start of a longer conversation without a word. Asked as the chat asks: stepped down to what the machine holds,
+    or kept at what the loaded model has. A ticket already held for the model is the turn's, and is used as it is.
+    No governor, a governor off or a refusal leaves the request as it was: the engine's own gate answers it.
+    """
+    decision = None
+    try:
+        from opti_oignon.resource_governor import (
+            get_active_ticket,
+            get_resource_governor,
+            ticket_scope,
+        )
+
+        held = get_active_ticket()
+        if held is not None and held.model == model:
+            decision = held
+        else:
+            governor = get_resource_governor()
+            if governor.config.enabled:
+                asked = _context_asked(messages, options, governor.config.ctx_ladder)
+                decision = governor.admit(model, requested_ctx=asked, caller="chat")
+    except Exception as exc:  # noqa: BLE001 - no admission is the engine's own default, as before
+        logger.debug("No context admitted for the tool loop: %s", exc)
+        decision = None
+    if decision is None or not decision.admitted:
+        yield options
+        return
+    if decision.num_ctx and decision.num_ctx < _tokens_sent(messages, options):
+        logger.warning("%s was admitted %d tokens of context, less than this conversation holds: the engine drops "
+                       "its start", model, decision.num_ctx)
+    with ticket_scope(decision):
+        yield {**options, "num_ctx": int(decision.num_ctx)} if decision.num_ctx else options
+
+
 def _resolve_backend(model: str):
     """The registry's backend for ``model``, or None when there is none.
 
@@ -71,6 +133,15 @@ def _resolve_backend(model: str):
     except Exception as exc:  # noqa: BLE001 - a broken registry is absence
         logger.debug("Inference registry could not resolve %s: %s", model, exc)
         return None
+
+
+def _tool_alone():
+    """The scope a tool runs in: a model it asks is not the turn's, and its words are no draft of the answer."""
+    try:
+        from opti_oignon.inference_backend import no_turn_call
+    except Exception:  # noqa: BLE001 - a backend that knows no turn has none to leave
+        return nullcontext()
+    return no_turn_call()
 
 
 def _payload(response):
@@ -412,6 +483,12 @@ class ToolExecutionResult(BaseModel):
     # (one extra iteration after a failed artifact call). Additive with
     # a zero default: every construction site stays valid.
     verification_hints: int = 0
+    # Why no answer was written, in the words shown; empty when one was.
+    failed: str = ""
+
+
+class FailedAnswer(str):
+    """The words said in place of a final answer the engine could not write: shown, and never taken for an answer."""
 
 
 class CutAnswerError(RuntimeError):
@@ -702,6 +779,7 @@ class ToolExecutor:
                 manifest_block=_manifest_block,
             )
 
+        failed = str(final_response) if isinstance(final_response, FailedAnswer) else ""
         # A model sometimes echoes the internal scaffolding into its answer;
         # those lines are runtime plumbing, never user-facing content.
         final_response, stripped = strip_internal_markers(final_response)
@@ -717,6 +795,7 @@ class ToolExecutor:
             model=_model,
             total_time=time.time() - start_time,
             verification_hints=verification_hints,
+            failed=failed,
         )
 
     def stream_with_tools(
@@ -813,6 +892,7 @@ class ToolExecutor:
             )
 
         emitted: list[str] = []
+        failed = ""
         if pre_final is not None:
             # Nothing was salvaged: the candidate IS the final answer.
             text, dropped = strip_internal_markers(pre_final)
@@ -834,6 +914,8 @@ class ToolExecutor:
                 StreamMarkerFilter() if RESPONSE_HYGIENE_AVAILABLE else None
             )
             for piece in self._stream_final_response(final_messages, _model):
+                if isinstance(piece, FailedAnswer):
+                    failed = str(piece)
                 out = marker_filter.feed(piece) if marker_filter else piece
                 if out:
                     emitted.append(out)
@@ -854,6 +936,7 @@ class ToolExecutor:
             model=_model,
             total_time=time.time() - start_time,
             verification_hints=verification_hints,
+            failed=failed,
         )
 
     def _run_tool_loop(
@@ -1398,8 +1481,13 @@ class ToolExecutor:
         called, heard = 0, None
         if candidate is None:
             options = rounds.options({"temperature": 0.3, **offer}, line)
-            response = backend.generate(model=model, messages=rounds.messages(line), options=options,
-                                        keep_alive=rounds.keep_alive)
+            try:
+                response = backend.generate(model=model, messages=rounds.messages(line), options=options,
+                                            keep_alive=rounds.keep_alive)
+            except Exception:
+                if stop():
+                    return None  # the caller reads the same stop, and answers nothing
+                raise
             heard = (dict(getattr(response, "extra", None) or {}), options)
             rounds.heard(*heard)
             called = len(getattr(response, "tool_calls", None) or [])
@@ -1628,6 +1716,7 @@ class ToolExecutor:
             extra_system_prompt=tools_prompt,
             temperature=0.0,
             max_retries=2,
+            around=_with_context,
         )
 
         if result.success and result.data:
@@ -1813,11 +1902,8 @@ class ToolExecutor:
             )
             return []
         try:
-            response = backend.generate(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.0, "tools": tools},
-            )
+            with _with_context(model, messages, {"temperature": 0.0, "tools": tools}) as options:
+                response = backend.generate(model=model, messages=messages, options=options)
         except Exception as e:
             logger.warning(
                 "Native tool call failed (%s); falling back to format=", e,
@@ -1851,11 +1937,8 @@ class ToolExecutor:
             )
             return None
         try:
-            response = backend.generate(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.0, "schema": schema},
-            )
+            with _with_context(model, messages, {"temperature": 0.0, "schema": schema}) as options:
+                response = backend.generate(model=model, messages=messages, options=options)
             raw = response.content
             data = json.loads(raw)
             name = data.get("tool_name")
@@ -2037,7 +2120,8 @@ class ToolExecutor:
 
         # Execute the handler
         try:
-            result_str = tool.handler(**resolved_args)
+            with _tool_alone():
+                result_str = tool.handler(**resolved_args)
             execution_time = time.time() - start_time
 
             return ToolCallResult(
@@ -2131,19 +2215,16 @@ class ToolExecutor:
         """
         backend = _resolve_backend(model)
         if backend is None:
-            yield "Cannot generate response: no inference backend is registered."
+            yield FailedAnswer("Cannot generate response: no inference backend is registered.")
             return
         try:
             produced = False
-            for chunk in backend.stream(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.3},
-            ):
-                content = getattr(chunk, "content", "")
-                if content:
-                    produced = True
-                    yield content
+            with _with_context(model, messages, {"temperature": 0.3}) as options:
+                for chunk in backend.stream(model=model, messages=messages, options=options):
+                    content = getattr(chunk, "content", "")
+                    if content:
+                        produced = True
+                        yield content
             if produced:
                 return
         except Exception as exc:
@@ -2154,15 +2235,12 @@ class ToolExecutor:
                 "single-shot generation", exc,
             )
         try:
-            response = backend.generate(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.3},
-            )
+            with _with_context(model, messages, {"temperature": 0.3}) as options:
+                response = backend.generate(model=model, messages=messages, options=options)
             yield response.content
         except Exception as exc:
             logger.error(f"Final response generation error: {exc}")
-            yield f"Error generating response: {exc}"
+            yield FailedAnswer(f"Error generating response: {exc}")
 
     def _generate_final_response(
         self,
@@ -2183,7 +2261,7 @@ class ToolExecutor:
             # Degrade by name: assemble raw results, never call the client.
             if tool_results_context:
                 return "\n\n".join(tool_results_context)
-            return "Cannot generate response: no inference backend is registered."
+            return FailedAnswer("Cannot generate response: no inference backend is registered.")
 
         messages = self._final_messages(
             message, tool_results_context, context_messages,
@@ -2192,11 +2270,8 @@ class ToolExecutor:
         )
 
         try:
-            response = backend.generate(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.3},
-            )
+            with _with_context(model, messages, {"temperature": 0.3}) as options:
+                response = backend.generate(model=model, messages=messages, options=options)
             return response.content
         except Exception as e:
             logger.error(f"Final response generation error: {e}")
@@ -2207,7 +2282,7 @@ class ToolExecutor:
                     "but here are the tool results:\n\n"
                     + "\n\n".join(tool_results_context)
                 )
-            return f"Error generating response: {e}"
+            return FailedAnswer(f"Error generating response: {e}")
 
 
 # =============================================================================

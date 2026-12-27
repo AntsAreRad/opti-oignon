@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from opti_oignon.db_utils import safe_connect
 
@@ -84,6 +84,39 @@ def _refuse_while_encryption_refuses() -> None:
             f"the field encryption cannot be built ({type(exc).__name__}): nothing is written in clear") from exc
     if reason:
         raise EncryptionUnavailable(reason)
+
+
+# What a message's metadata holds in the store encrypted, as its words are:
+# the addresses of the pages a web search gave say what was looked for, and
+# the plugins' text is the answer's own words, changed; a pipeline's record
+# holds what each of its steps wrote.
+_SEALED_METADATA = ("web_sources", "plugin_text", "pipeline_run")
+
+
+def _sealed_metadata(metadata: dict[str, Any] | None) -> str:
+    """A message's metadata as the store writes it, its sealed part encrypted."""
+    metadata = dict(metadata) if isinstance(metadata, dict) else {}
+    for key in _SEALED_METADATA:
+        if metadata.get(key):
+            metadata[key] = _encrypt(json.dumps(metadata[key]))
+    return json.dumps(metadata)
+
+
+def _opened_metadata(metadata: Any) -> dict[str, Any]:
+    """A row's metadata with its sealed part read back; a part that cannot be
+    read is left out, and the message reads without it."""
+    if not isinstance(metadata, dict) or not any(key in metadata for key in _SEALED_METADATA):
+        return metadata
+    metadata = dict(metadata)
+    for key in _SEALED_METADATA:
+        if key not in metadata:
+            continue
+        sealed = metadata.pop(key)
+        try:
+            metadata[key] = json.loads(_decrypt(sealed))
+        except Exception as exc:
+            logger.warning("a message's %s cannot be read (%s)", key.replace("_", " "), type(exc).__name__)
+    return metadata
 
 
 def _encryption_refusal(exc: BaseException) -> str | None:
@@ -943,6 +976,13 @@ def _forget_sandbox_audit(conv_id: str) -> int:
     return held.forget_conversation(conv_id) if held is not None else 0
 
 
+def _forget_saved_workspaces(conv_id: str) -> int:
+    # Encrypted folders on the disk, kept beyond this process: asked whether this process runs the sandbox or not.
+    from opti_oignon.sandbox_vaults import forget_conversation
+
+    return forget_conversation(conv_id)
+
+
 def _forget_code_outputs(conv_id: str) -> int:
     # Files on disk, kept beyond this process: the module is loaded to ask, whether this process ran code or not.
     from opti_oignon.code_executor import forget_outputs
@@ -982,6 +1022,8 @@ _FORGETTERS = (
     ("sandbox audit", "opti_oignon.sandbox_manager", _forget_sandbox_audit, True),
     ("code outputs", "opti_oignon.code_executor", _forget_code_outputs, True),
     ("sync change feed", "opti_oignon.veilid.change_feed", _forget_sync_feed, True),
+    # The last that can refuse: files deleted for a deletion that is then refused would be lost for nothing.
+    ("saved workspaces", "opti_oignon.sandbox_vaults", _forget_saved_workspaces, True),
     ("project links", "opti_oignon.projects", _forget_project_links, False),
     ("artifact cache", "opti_oignon.artifacts", _forget_artifacts, False),
     ("tool history", "opti_oignon.agentic_executor", _forget_tool_history, False),
@@ -1148,6 +1190,9 @@ class ConversationManager:
         self._db_path = db_path or (DATA_DIR / "conversations.db")
         self._publish_to_sync = publish_to_sync
         self._lock = threading.Lock()
+        # The last exchange of a conversation while it is asked again: its rows stay stored, and no read of the
+        # conversation's messages shows them.
+        self._aside: dict[str, frozenset[int]] = {}
         # The schema is built at the first connection, not here. This manager
         # is constructed at module scope and the package imports this module,
         # so building it here opened a database on every import of the
@@ -1460,7 +1505,7 @@ class ConversationManager:
             timestamp=row["timestamp"],
             token_estimate=row["token_estimate"],
             model=row["model"],
-            metadata=metadata,
+            metadata=_opened_metadata(metadata),
         )
 
     def _sync_snapshot(
@@ -1640,7 +1685,7 @@ class ConversationManager:
                     (conv_id,),
                 ).fetchall()
 
-                conv.messages = [self._row_to_message(r) for r in msg_rows]
+                conv.messages = [self._row_to_message(r) for r in self._shown(conv_id, msg_rows)]
                 return conv
             except Exception as e:
                 logger.error(f"Error reading conversation {conv_id}: {e}")
@@ -1689,6 +1734,39 @@ class ConversationManager:
             except Exception as e:
                 logger.error(f"Error listing conversations: {e}")
                 return []
+            finally:
+                conn.close()
+
+    def answers_keeping(self, key: str, limit: int = 50) -> list[dict[str, Any]]:
+        """The newest answers whose metadata keeps ``key``, across the conversations: the id of each, its
+        conversation's id and title, its time, and what it keeps under ``key``.
+
+        Reads the rows without their words: an answer set aside while it is asked again is not one of them, nor one
+        whose ``key`` cannot be read.
+        """
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """SELECT m.id, m.conversation_id, m.timestamp, m.metadata, c.title
+                       FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                       WHERE m.role = 'assistant' AND instr(m.metadata, ?) > 0
+                       ORDER BY m.timestamp DESC, m.id DESC
+                       LIMIT ?""",
+                    (json.dumps(key) + ":", limit),
+                ).fetchall()
+                read, kept = _title_reader(), []
+                for row in rows:
+                    if not self._shown(row["conversation_id"], [row]):
+                        continue
+                    try:
+                        value = _opened_metadata(json.loads(row["metadata"])).get(key)
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                    if value is not None:
+                        kept.append({"message_id": row["id"], "conversation_id": row["conversation_id"],
+                                     "title": read(row["title"]), "at": row["timestamp"], key: value})
+                return kept
             finally:
                 conn.close()
 
@@ -2263,7 +2341,7 @@ class ConversationManager:
                                     m.get("timestamp") or "",
                                     token_estimate,
                                     m.get("model"),
-                                    json.dumps(m.get("metadata") or {}),
+                                    _sealed_metadata(m.get("metadata")),
                                     json.dumps(context),
                                     json.dumps(lineage),
                                 ),
@@ -2286,6 +2364,27 @@ class ConversationManager:
                 exc_info=True,
             )
             return False
+
+    def keep_with_answer(self, conv_id: str, message_id: int, key: str, value: Any) -> bool:
+        """Keep ``value`` beside a saved answer, under ``key`` of its metadata; its words, their origin and the
+        conversation's date do not move. False when the conversation holds no such answer."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT metadata FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+                    (message_id, conv_id),
+                ).fetchone()
+                if row is None:
+                    return False
+                held = json.loads(row[0] or "{}")
+                kept = _sealed_metadata({key: value})
+                merged = {**(held if isinstance(held, dict) else {}), **json.loads(kept)}
+                conn.execute("UPDATE messages SET metadata = ? WHERE id = ?", (json.dumps(merged), message_id))
+                conn.commit()
+                return True
+            finally:
+                conn.close()
 
     def add_message(
         self,
@@ -2337,7 +2436,7 @@ class ConversationManager:
         segments_json = json.dumps([list(s) for s in segments])
         now = datetime.now().isoformat()
         token_estimate = _estimate_tokens(content, model)
-        meta_json = json.dumps(metadata or {})
+        meta_json = _sealed_metadata(metadata)
 
         with self._lock:
             conn = self._get_connection()
@@ -2441,7 +2540,7 @@ class ConversationManager:
                        ORDER BY timestamp ASC, id ASC""",
                     (conv_id,),
                 ).fetchall()
-                return [self._row_to_message(r) for r in rows]
+                return [self._row_to_message(r) for r in self._shown(conv_id, rows)]
             except Exception as e:
                 logger.error(f"Error reading messages {conv_id}: {e}")
                 return []
@@ -2492,7 +2591,7 @@ class ConversationManager:
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """SELECT role, content, origin, segments, context, lineage, timestamp FROM messages
+                    """SELECT id, role, content, origin, segments, context, lineage, timestamp FROM messages
                        WHERE conversation_id = ?
                        ORDER BY timestamp ASC, id ASC""",
                     (conv_id,),
@@ -2503,7 +2602,7 @@ class ConversationManager:
             finally:
                 conn.close()
         turns = []
-        for row in rows:
+        for row in self._shown(conv_id, rows):
             if row["role"] not in ("user", "assistant"):
                 continue
             try:
@@ -2541,7 +2640,7 @@ class ConversationManager:
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """SELECT role, content, origin, context, lineage FROM messages
+                    """SELECT id, role, content, origin, context, lineage FROM messages
                        WHERE conversation_id = ?
                        ORDER BY timestamp ASC, id ASC""",
                     (conv_id,),
@@ -2552,7 +2651,7 @@ class ConversationManager:
             finally:
                 conn.close()
         turns = []
-        for row in rows:
+        for row in self._shown(conv_id, rows):
             if row["role"] not in ("user", "assistant"):
                 continue
             content = _decrypt(row["content"])
@@ -2629,7 +2728,7 @@ class ConversationManager:
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """SELECT role, origin, segments, context, lineage FROM messages
+                    """SELECT id, role, origin, segments, context, lineage FROM messages
                        WHERE conversation_id = ?
                        ORDER BY timestamp ASC, id ASC""",
                     (conv_id,),
@@ -2640,7 +2739,7 @@ class ConversationManager:
             finally:
                 conn.close()
         found = []
-        for row in rows:
+        for row in self._shown(conv_id, rows):
             try:
                 segments = json.loads(row["segments"])
             except (TypeError, ValueError):
@@ -2676,12 +2775,10 @@ class ConversationManager:
         with self._lock:
             conn = self._get_connection()
             try:
-                row = conn.execute(
-                    """SELECT COALESCE(SUM(token_estimate), 0) as total
-                       FROM messages WHERE conversation_id = ?""",
-                    (conv_id,),
-                ).fetchone()
-                return row["total"] if row else 0
+                rows = conn.execute(
+                    "SELECT id, token_estimate FROM messages WHERE conversation_id = ?", (conv_id,)
+                ).fetchall()
+                return sum(row["token_estimate"] or 0 for row in self._shown(conv_id, rows))
             except Exception as e:
                 logger.error(f"Error counting tokens {conv_id}: {e}")
                 return 0
@@ -3097,7 +3194,91 @@ class ConversationManager:
         return html
 
     # -----------------------------------------------------------------------
-    # Delete the last message (for retry)
+    # Ask the last exchange again
+    # -----------------------------------------------------------------------
+
+    def _shown(self, conv_id: str, rows: list) -> list:
+        """``rows`` without the exchange set aside in this conversation."""
+        aside = self._aside.get(conv_id)
+        return [row for row in rows if row["id"] not in aside] if aside else rows
+
+    def is_aside(self, conv_id: str) -> bool:
+        """Whether an exchange of this conversation is set aside now."""
+        return conv_id in self._aside
+
+    def set_aside_last_turn(self, conv_id: str) -> bool:
+        """Hide the last exchange while it is asked again: the last answer, when the conversation ends on one, and the
+        question before it.
+
+        Nothing is deleted: the reads leave the rows out, so the new answer is written as if they were gone, and
+        :meth:`settle_aside` deletes them once a new answer is stored. A model that fails, a Stop or a stopped
+        process loses nothing.
+
+        Returns:
+            False when an exchange of this conversation is set aside already, or there is none to set aside
+        """
+        with self._lock:
+            if conv_id in self._aside:
+                return False
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """SELECT id, role FROM messages
+                       WHERE conversation_id = ?
+                       ORDER BY timestamp DESC, id DESC
+                       LIMIT 2""",
+                    (conv_id,),
+                ).fetchall()
+            finally:
+                conn.close()
+            if rows and rows[0]["role"] == "user":
+                rows = rows[:1]
+            elif [row["role"] for row in rows] != ["assistant", "user"]:
+                return False
+            self._aside[conv_id] = frozenset(row["id"] for row in rows)
+            return True
+
+    def settle_aside(self, conv_id: str, stored: Iterable[int] = ()) -> bool:
+        """End what :meth:`set_aside_last_turn` began: the exchange set aside is deleted when the rows the turn
+        that asks it again ``stored`` hold a question and an answer, and shown again when they do not: another turn
+        answered meanwhile, from another tab, replaces nothing. Harmless when nothing is set aside.
+
+        Returns:
+            True when the exchange was replaced
+        """
+        with self._lock:
+            aside = self._aside.pop(conv_id, None)
+            new = set(stored) - (aside or frozenset())
+            if not aside or not new:
+                return False
+            conn = self._get_connection()
+            try:
+                there = conn.execute(
+                    f"SELECT role FROM messages WHERE conversation_id = ? AND id IN ({', '.join('?' for _ in new)})",
+                    (conv_id, *new),
+                ).fetchall()
+                if {row["role"] for row in there} != {"user", "assistant"}:
+                    return False
+                marks = ", ".join("?" for _ in aside)
+                gone = conn.execute(
+                    f"DELETE FROM messages WHERE conversation_id = ? AND id IN ({marks})", (conv_id, *aside)
+                ).rowcount
+                self._retitle(conn, conv_id, removed=set(aside))
+                conn.commit()
+                self._publish(
+                    conv_id,
+                    lambda: self._sync_snapshot(conn, conv_id),
+                    updated_at=datetime.now().isoformat(),
+                )
+                return gone > 0
+            except Exception as e:
+                logger.error(f"Error replacing the last exchange of {conv_id}: {e}")
+                return False
+            finally:
+                conn.close()
+
+    # -----------------------------------------------------------------------
+    # Delete the last message
     # -----------------------------------------------------------------------
 
     def delete_last_message(self, conv_id: str, role: str | None = None) -> bool:

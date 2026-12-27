@@ -145,3 +145,14 @@ export function messagesOf(count: number | null | undefined): string {
 	if (n === 0) return 'No messages yet';
 	return n === 1 ? '1 message' : `${n} messages`;
 }
+
+/** When a thing was last changed, as a phrase: today by its time, yesterday, then by its date. */
+export function editedOf(item: Dated, now: Date): string {
+	const time = timeOf(item);
+	if (time === null) return '';
+	const day = dayOf(time, now);
+	const clock = new Date(time).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+	if (day === 'today') return `Edited at ${clock}`;
+	if (day === 'yesterday') return 'Edited yesterday';
+	return `Edited ${day === 'week' ? 'on ' : ''}${whenOf(item, now)}`;
+}

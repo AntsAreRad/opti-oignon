@@ -152,6 +152,16 @@ class FakeConversationManager:
         self.deleted.append((last.role, last.content))
         return True
 
+    def is_aside(self, conv_id):
+        return False
+
+    def set_aside_last_turn(self, conv_id):
+        self.delete_last_message(conv_id, "assistant")
+        return self.delete_last_message(conv_id, "user")
+
+    def settle_aside(self, conv_id):
+        return True
+
 
 class FakeWebSocket:
     def __init__(self, payload: dict):
@@ -257,7 +267,7 @@ def _run_retry(rc, manager, payload):
     """Drive the real retry endpoint end to end; capture the rebuilt request."""
     captured: dict = {}
 
-    async def _spy_stream(websocket, conversation_id, message, request):
+    async def _spy_stream(websocket, conversation_id, message, request, again=False):
         captured["conversation_id"] = conversation_id
         captured["message"] = message
         captured["request"] = request

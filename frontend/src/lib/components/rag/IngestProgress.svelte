@@ -10,7 +10,8 @@
 	import { onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { getIngestJob, deleteIngestJob } from '$lib/api/rag';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
-	import type { RAGIngestJob, RAGIngestFileStatus } from '$lib/types';
+	import { jobSaid, leftOut } from '$lib/rag/words';
+	import type { RAGIngestJob } from '$lib/types';
 
 	/** The job ID to track. */
 	export let jobId: string;
@@ -34,29 +35,14 @@
 	// Computed
 	$: isTerminal = job ? TERMINAL_STATUSES.has(job.status) : false;
 	$: progressPct = job ? Math.round(job.progress * 100) : 0;
-	$: statusLabel = job ? formatStatus(job.status) : 'Loading...';
+	$: state = job ? jobSaid(job) : null;
 
-	function formatStatus(status: string): string {
-		switch (status) {
-			case 'pending': return 'Pending';
-			case 'running': return 'Processing';
-			case 'completed': return 'Completed';
-			case 'failed': return 'Failed';
-			case 'cancelled': return 'Cancelled';
-			default: return status;
-		}
-	}
-
-	function statusColor(status: string): string {
-		switch (status) {
-			case 'pending': return 'var(--oo-fg-muted)';
-			case 'running': return 'var(--oo-warning)';
-			case 'completed': return 'var(--oo-success)';
-			case 'failed': return 'var(--oo-error)';
-			case 'cancelled': return 'var(--oo-fg-muted)';
-			default: return 'var(--oo-fg-muted)';
-		}
-	}
+	const TONES = {
+		quiet: 'var(--oo-fg-muted)',
+		busy: 'var(--oo-warning)',
+		good: 'var(--oo-success)',
+		bad: 'var(--oo-error)'
+	};
 
 	function fileStatusColor(status: string): string {
 		switch (status) {
@@ -156,9 +142,9 @@
 	<div class="flex items-center justify-between px-4 py-3"
 		style="background-color: var(--oo-bg-overlay);">
 		<div class="flex items-center gap-3">
-			<span class="text-sm font-medium" style="color: {job ? statusColor(job.status) : 'var(--oo-fg-muted)'};"
+			<span class="text-sm font-medium" style="color: {TONES[state?.tone ?? 'quiet']};"
 				data-testid="ingest-progress-status">
-				{statusLabel}
+				{state?.said ?? 'Loading...'}
 			</span>
 			{#if job}
 				<span class="text-xs" style="color: var(--oo-fg-muted);">
@@ -174,7 +160,7 @@
 		<div class="flex items-center gap-2">
 			{#if job && job.total_chunks > 0}
 				<span class="text-xs" style="color: var(--oo-fg-muted);">
-					{job.total_chunks} chunks
+					{job.total_chunks === 1 ? '1 passage' : `${job.total_chunks} passages`}
 				</span>
 			{/if}
 			{#if job && !isTerminal}
@@ -199,7 +185,7 @@
 				<div
 					class="h-full rounded-full transition-all duration-500"
 					style="width: {progressPct}%;
-						background-color: {job.status === 'failed' ? 'var(--oo-error)' : job.status === 'completed' ? 'var(--oo-success)' : 'var(--oo-acc-600)'};"
+						background-color: {state?.tone === 'bad' || state?.tone === 'good' ? TONES[state.tone] : 'var(--oo-acc-600)'};"
 					data-testid="ingest-progress-bar"
 				></div>
 			</div>
@@ -237,7 +223,7 @@
 	{#if job && job.files.length > 0}
 		<div class="divide-y" style="border-color: var(--oo-bd-subtle);" data-testid="ingest-file-list">
 			{#each job.files as file}
-				<div class="flex items-center gap-3 px-4 py-2"
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2"
 					style="background-color: var(--oo-bg-elevated);">
 					<!-- Status icon -->
 					<span class="text-sm font-mono w-5 text-center shrink-0"
@@ -262,16 +248,13 @@
 					<!-- Chunks (if done) -->
 					{#if file.status === 'done' && file.chunk_count > 0}
 						<span class="text-xs shrink-0" style="color: var(--oo-success);">
-							{file.chunk_count} chunks
+							{file.chunk_count === 1 ? '1 passage' : `${file.chunk_count} passages`}
 						</span>
 					{/if}
 
 					<!-- Error (if error) -->
-					{#if file.status === 'error' && file.error_message}
-						<span class="text-xs shrink-0 truncate max-w-48" style="color: var(--oo-error);"
-							title={file.error_message}>
-							{file.error_message}
-						</span>
+					{#if (file.status === 'error' || file.status === 'skipped') && file.error_message}
+						<p class="m-0 pl-8 w-full text-xs" style="color: var(--oo-error);">{leftOut(file.error_message)}</p>
 					{/if}
 
 					<!-- Processing spinner -->

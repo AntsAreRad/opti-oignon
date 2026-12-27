@@ -13,6 +13,7 @@ registration time.
 
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -96,10 +97,9 @@ class ToolRegistry:
         self._tools: dict[str, ToolDefinition] = {}
         self._sandbox_mode = False
         self._disabled_by_sandbox: set[str] = set()
-        # Quick sandbox mode -- transparent handler replacement
-        self._quick_sandbox_mode = False
-        self._original_handlers: dict[str, Callable | None] = {}
-        self._quick_sandbox_session = None
+        # The sandbox of the turn that runs here: each turn generates in a
+        # thread of its own, and two turns at once never share one.
+        self._turn_sandbox: ContextVar[Any] = ContextVar("quick_sandbox_session", default=None)
 
     def register(self, tool: ToolDefinition) -> None:
         """Register a tool in the registry.
@@ -236,87 +236,40 @@ class ToolRegistry:
 
     @property
     def quick_sandbox_mode(self) -> bool:
-        """Whether quick sandbox mode is active (handlers replaced)."""
-        return self._quick_sandbox_mode
+        """Whether the turn that runs here has a sandbox."""
+        return self.quick_sandbox_session is not None
 
     @property
     def quick_sandbox_session(self):
         """The active QuickSandboxSession, or None."""
-        return self._quick_sandbox_session
+        return self._turn_sandbox.get()
 
     def set_quick_sandbox_mode(
         self, enabled: bool, session=None,
     ) -> list[str]:
-        """Enable or disable quick sandbox mode.
+        """Give the turn that runs in this thread its sandbox, or take it back.
 
-        Unlike sandbox_mode (which DISABLES unsafe tools entirely),
-        quick_sandbox_mode REPLACES the handlers of unsafe tools with
-        sandboxed equivalents. The LLM sees the same tool names and
-        parameters, but execution is redirected to the sandbox.
+        Unlike sandbox_mode (which DISABLES unsafe tools entirely), the four
+        unsafe tools keep their names and parameters and work in
+        ``session``. It is seen from the calling thread alone: call it from
+        the thread that generates. Another turn's tools neither see it nor
+        lose their own when it ends.
 
         Args:
-            enabled: True to activate quick sandbox routing.
+            enabled: True to give the sandbox, False to take it back.
             session: A QuickSandboxSession instance (required when
                 enabling, ignored when disabling).
 
         Returns:
-            List of tool names whose handlers were replaced or restored.
+            The tools concerned; none when nothing changed.
         """
-        affected = []
-
-        if enabled and not self._quick_sandbox_mode:
-            if session is None:
-                raise ValueError(
-                    "QuickSandboxSession required when enabling "
-                    "quick_sandbox_mode"
-                )
-            self._quick_sandbox_session = session
-
-            # Replace handlers for each unsafe tool with sandbox wrappers
-            handler_map = {
-                "execute_code": lambda code, language="python", timeout=30: (
-                    session.handle_execute_code(code, language, timeout)
-                ),
-                "write_file": lambda path, content: (
-                    session.handle_write_file(path, content)
-                ),
-                "read_file": lambda path: (
-                    session.handle_read_file(path)
-                ),
-                "list_files": lambda path=".": (
-                    session.handle_list_files(path)
-                ),
-            }
-
-            for tool_name, new_handler in handler_map.items():
-                tool = self._tools.get(tool_name)
-                if tool is not None and tool.enabled:
-                    self._original_handlers[tool_name] = tool.handler
-                    tool.handler = new_handler
-                    affected.append(tool_name)
-                    logger.info(
-                        "Quick sandbox: replaced handler for '%s'",
-                        tool_name,
-                    )
-
-            self._quick_sandbox_mode = True
-
-        elif not enabled and self._quick_sandbox_mode:
-            # Restore original handlers
-            for tool_name, orig_handler in self._original_handlers.items():
-                tool = self._tools.get(tool_name)
-                if tool is not None:
-                    tool.handler = orig_handler
-                    affected.append(tool_name)
-                    logger.info(
-                        "Quick sandbox off: restored handler for '%s'",
-                        tool_name,
-                    )
-            self._original_handlers.clear()
-            self._quick_sandbox_session = None
-            self._quick_sandbox_mode = False
-
-        return affected
+        if enabled and session is None:
+            raise ValueError("QuickSandboxSession required when enabling quick_sandbox_mode")
+        if not enabled and not self.quick_sandbox_mode:
+            return []
+        self._turn_sandbox.set(session if enabled else None)
+        return [name for name in ("execute_code", "write_file", "read_file", "list_files")
+                if name in self._tools and self._tools[name].enabled]
 
     def get_tools_prompt(self, tools: list[ToolDefinition] | None = None) -> str:
         """Generate a prompt describing the available tools for the LLM.
@@ -357,8 +310,8 @@ class ToolRegistry:
         # When a quick sandbox session is active, list the files already in
         # the workspace so the model edits them in place (read_file +
         # write_file) instead of regenerating their content as text.
-        if getattr(self, "_quick_sandbox_mode", False):
-            _qs_session = getattr(self, "_quick_sandbox_session", None)
+        if self.quick_sandbox_mode:
+            _qs_session = self.quick_sandbox_session
             _existing: list[str] = []
             if _qs_session is not None:
                 try:
@@ -471,15 +424,17 @@ def _handle_web_search(query: str, max_results: int = 5) -> str:
         return f"Web search error: {e}"
 
 
-def _needs_sandbox(tool_name: str) -> Callable[..., str]:
-    """The handler of an unsafe tool while no sandbox session is attached.
+def _needs_sandbox(tool_name: str, registry: "ToolRegistry | None" = None) -> Callable[..., str]:
+    """The handler of an unsafe tool: the sandbox of the turn that runs here, else a refusal.
 
     The four UNSAFE_TOOLS have no host-side handler: outside a sandbox
     session each one refuses and names the remedy, and nothing is read,
-    written, listed or run on this machine. The quick sandbox swaps in its
-    session's handlers for the turn and puts these back when it ends.
+    written, listed or run on this machine.
     """
-    def refuse(**_args: Any) -> str:
+    def refuse(**args: Any) -> str:
+        session = registry.quick_sandbox_session if registry is not None else None
+        if session is not None:
+            return getattr(session, f"handle_{tool_name}")(**args)
         return (
             f"Refused: {tool_name} runs only inside a sandbox session, and none "
             "is attached to this conversation (the sandbox is off, unavailable, "
@@ -551,7 +506,7 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 default=30,
             ),
         },
-        handler=_needs_sandbox("execute_code"),
+        handler=_needs_sandbox("execute_code", registry),
         requires=["code_executor"],
     ))
 
@@ -567,7 +522,7 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 required=True,
             ),
         },
-        handler=_needs_sandbox("read_file"),
+        handler=_needs_sandbox("read_file", registry),
         requires=["filesystem"],
     ))
 
@@ -589,7 +544,7 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 required=True,
             ),
         },
-        handler=_needs_sandbox("write_file"),
+        handler=_needs_sandbox("write_file", registry),
         requires=["filesystem"],
     ))
 
@@ -606,7 +561,7 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 default=".",
             ),
         },
-        handler=_needs_sandbox("list_files"),
+        handler=_needs_sandbox("list_files", registry),
         requires=["filesystem"],
     ))
 

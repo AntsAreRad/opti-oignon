@@ -26,7 +26,8 @@ The chat interface supports:
 
 In Daily mode, a call that would send words you did not type out of the
 machine waits for your yes: a search the model words its own way, or words
-it read in a page, a file or a tool result. The approval drawer shows the
+it read in a page, a file or a tool result. The question stands in the
+conversation, under your message, and in the approval drawer; both show the
 call as it would run, each value whole with where it came from. A call
 whose every value is one you typed, whole, or the tool's own default goes
 without a question. A no, or no answer
@@ -42,10 +43,13 @@ Stop ends this conversation's reply and nothing else. Replies in other
 conversations, and requests from a paired phone, go on.
 
 - The reply on screen stops at once. The reasoning, consensus,
-  self-correction and tool stages stop before their next model call: a
-  call already in flight in one of those stages is not cut short, and the
-  stop takes effect when it returns. Whether the model server itself stops
-  working on a stopped call is not yet measured.
+  self-correction and tool stages stop before their next model call. With
+  Ollama, the call in flight is closed at the next words the model
+  writes, and Ollama stops working on it; while the model loads or reads,
+  nothing is written and the stop waits. On another engine a call in
+  flight is not cut short: the stop takes effect when it returns.
+- What was written stays on the page, marked stopped, and is not saved:
+  a reload loses it. "Ask again" sends the same question again.
 - The coding agent stops between phases and never writes files from a
   stopped reply. A test command already running finishes. The turn is
   recorded as stopped, with the files it wrote. A new `/code` message in

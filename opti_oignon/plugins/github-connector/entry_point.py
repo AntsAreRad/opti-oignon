@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 __plugin_name__: str = "github-connector"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ def _github_api(
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
 
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=8) as resp:
             resp_body = resp.read().decode("utf-8")
             parsed = json.loads(resp_body) if resp_body else {}
 

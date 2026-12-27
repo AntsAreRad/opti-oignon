@@ -8,7 +8,7 @@ APA, MLA, and Chicago citation styles.
 from typing import Any
 
 __plugin_name__: str = "citation-gen"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 # Configuration defaults
 _DEFAULT_STYLE = "apa"

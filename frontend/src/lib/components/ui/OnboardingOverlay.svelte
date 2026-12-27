@@ -10,7 +10,7 @@
   the dialog opens on the chosen card. Once a preset is applied, the dialog
   closes on "Get started", Escape or its close button alike, and reads
   again what the preset changed (the chat's models and default model, the
-  feature map, the backends, the control bar's switches:
+  feature map, the backends, the server-wide switches:
   lib/stores/configRefresh.ts) instead of reloading the page. While the
   preset is being applied, the dialog cannot be closed.
 
@@ -25,6 +25,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import Emblem from '$lib/components/sheet/Emblem.svelte';
 	import { Button, Icon, InlineError, Modal } from '$lib/ds';
 	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
 	import { isPhone } from '$lib/stores/ui';
@@ -38,6 +39,7 @@
 		listSystemPresets,
 		detectAndRecommend,
 		applySystemPreset,
+		skipOnboarding,
 	} from '$lib/api/systemPresets';
 
 	/** Whether the dialog is shown. */
@@ -164,10 +166,16 @@
 		focusStep();
 	}
 
-	/** Skip, Escape and the close button: once a preset was applied, what it changed is read again. */
+	/**
+	 * Skip, Escape and the close button. The presets were offered and set aside: the server remembers it, and
+	 * the dialog stays away until "Reset onboarding". Closed before they could be offered (still scanning, or a
+	 * failure), it comes back at the next start. Once a preset was applied, what it changed is read again.
+	 */
 	function handleSkip() {
 		visible = false;
 		if (applyResult) refreshAfterConfigChange();
+		// Not remembered: the dialog comes back at the next start, nothing else is lost.
+		else if (step === 'ready') skipOnboarding().catch(() => {});
 	}
 
 	/** Closes the dialog, then reads again what the preset changed. */
@@ -205,7 +213,7 @@
 	</svelte:fragment>
 
 	<div class="ob-intro">
-		<img src="/bousier-oignon.png" alt="Opti-Oignon" class="ob-logo oo-logo-adaptive" />
+		<Emblem />
 		<p class="ob-tagline">Let's configure your setup in one click.</p>
 	</div>
 
@@ -234,7 +242,7 @@
 						</ul>
 					{:else}
 						<p class="ob-note">
-							No models found. Install models with <code>ollama pull</code> first, or pick Minimal.
+							No models found. Pick Minimal, then add one in Workshop, under Models and inference.
 						</p>
 					{/if}
 				</div>
@@ -327,11 +335,6 @@
 		gap: var(--oo-space-3);
 		margin-bottom: var(--oo-space-5);
 		text-align: center;
-	}
-	.ob-logo {
-		width: 4rem;
-		height: 4rem;
-		object-fit: contain;
 	}
 	.ob-tagline {
 		margin: 0;

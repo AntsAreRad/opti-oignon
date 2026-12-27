@@ -10,32 +10,32 @@
 
 [data-oo-theme="night"] {
 	color-scheme: dark;
-	--oo-role-bg: #1F1A17;                      /* the page ground */
-	--oo-role-surface: #27221F;                 /* cards, the composer, menus */
-	--oo-role-surface-2: #2D2825;               /* a raised or secondary surface */
-	--oo-role-sunken: #191513;                  /* a recessed ground (the user's message) */
-	--oo-role-tint-1: #473A25;                  /* the accent tint */
-	--oo-role-tint-2: #483336;                  /* the warm tint (the componion's ground) */
-	--oo-role-tint-3: #31382F;                  /* the cool tint */
-	--oo-role-text: #ECE5DB;                    /* body text */
-	--oo-role-text-muted: #B5AEA7;              /* secondary text */
-	--oo-role-primary: #A88C76;                 /* the accent fill */
-	--oo-role-on-primary: #27201B;              /* text on the accent fill */
-	--oo-role-primary-ink: #D9C1B0;             /* the accent as an ink (links, focus, the switch track) */
-	--oo-role-secondary-ink: #C4ADD1;           /* the second ink */
-	--oo-role-rule: #7A716B;                    /* a boundary that must be seen (fields, the switch track when off) */
-	--oo-role-rule-soft: #36302D;               /* a quiet boundary */
-	--oo-role-code-bg: #312B28;                 /* the ground of code */
-	--oo-role-syn-keyword: #9EBCD2;             /* code keywords; the info ink */
+	--oo-role-bg: #302F2D;                      /* the page ground */
+	--oo-role-surface: #3B3A37;                 /* cards, the composer, menus */
+	--oo-role-surface-2: #454340;               /* a raised or secondary surface */
+	--oo-role-sunken: #292826;                  /* a recessed ground (the user's message) */
+	--oo-role-tint-1: #454A3D;                  /* the accent tint */
+	--oo-role-tint-2: #4B3D36;                  /* the warm tint (the componion's ground) */
+	--oo-role-tint-3: #464132;                  /* the cool tint */
+	--oo-role-text: #EDE8DE;                    /* body text */
+	--oo-role-text-muted: #C6C0B6;              /* secondary text */
+	--oo-role-primary: #B5C9A2;                 /* the accent fill */
+	--oo-role-on-primary: #2A2927;              /* text on the accent fill */
+	--oo-role-primary-ink: #C3D4B0;             /* the accent as an ink (links, focus, the switch track) */
+	--oo-role-secondary-ink: #E9B493;           /* the second ink */
+	--oo-role-rule: #9B958B;                    /* a boundary that must be seen (fields, the switch track when off) */
+	--oo-role-rule-soft: #4A4844;               /* a quiet boundary */
+	--oo-role-code-bg: #292826;                 /* the ground of code */
+	--oo-role-syn-keyword: #E9B493;             /* code keywords; the info ink */
 	--oo-role-syn-name: #BBCAAF;                /* code names */
-	--oo-role-stop-ink: #E1A096;                /* stop and error */
-	--oo-role-status-ok: #95AE8B;               /* a healthy status mark */
-	--oo-role-shadow-1: rgba(12, 8, 6, 0.30);   /* the near shadow */
-	--oo-role-shadow-2: rgba(12, 8, 6, 0.44);   /* the far shadow */
-	--oo-role-warn-ink: #DCBF86;                /* warning text */
+	--oo-role-stop-ink: #F0AC9E;                /* stop and error */
+	--oo-role-status-ok: #A3BE8C;               /* a healthy status mark */
+	--oo-role-shadow-1: rgba(12,11,10,.18);   /* the near shadow */
+	--oo-role-shadow-2: rgba(12,11,10,.28);   /* the far shadow */
+	--oo-role-warn-ink: #E3C78E;                /* warning text */
 	--oo-role-warn-tone: #C9A566;               /* the warning wash (washes only, never text) */
-	--oo-role-success-ink: #C0CAB3;             /* success text */
+	--oo-role-success-ink: #BDD0A8;             /* success text */
 	--oo-role-edge: transparent;                /* the border of tone-only containers */
-	--oo-role-machine: #9AA3AB;                 /* the machine's tin (a failed step's tag) */
+	--oo-role-machine: #A4ABB2;                 /* the machine's tin (a failed step's tag) */
 	--oo-role-dried: #CCBA8C;                   /* the straw of a failed step's plant, a drawing only */
 }

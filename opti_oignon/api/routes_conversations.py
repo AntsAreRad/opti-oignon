@@ -333,6 +333,9 @@ def get_messages(conv_id: str) -> list:
             model=m.model,
             token_estimate=m.token_estimate,
             project_context=_project_context_of(m),
+            web_sources=_web_sources_of(m),
+            plugin_text=_plugin_text_of(m),
+            pipeline_run=_pipeline_run_of(m),
         ).model_dump()
         for m in messages
     ]
@@ -347,6 +350,40 @@ def _project_context_of(message) -> dict | None:
     from opti_oignon import project_facts
 
     return project_facts.clean(metadata.get("project_context"))
+
+
+def _web_sources_of(message) -> list[dict] | None:
+    """The pages an answer kept of its web search, in their closed shape only."""
+    metadata = getattr(message, "metadata", None)
+    if not isinstance(metadata, dict):
+        return None
+    from opti_oignon import web_sources
+
+    return web_sources.clean(metadata.get(web_sources.KEY))
+
+
+def _plugin_text_of(message) -> dict | None:
+    """The answer as the plugins changed it, in its closed shape only."""
+    metadata = getattr(message, "metadata", None)
+    if not isinstance(metadata, dict):
+        return None
+    try:
+        from opti_oignon import plugin_answers
+    except ImportError:
+        return None
+    return plugin_answers.clean(metadata.get(plugin_answers.KEY))
+
+
+def _pipeline_run_of(message) -> dict | None:
+    """The pipeline that wrote the answer and what its steps wrote, in their closed shape only."""
+    metadata = getattr(message, "metadata", None)
+    if not isinstance(metadata, dict):
+        return None
+    try:
+        from opti_oignon import pipeline_record
+    except ImportError:
+        return None
+    return pipeline_record.clean(metadata.get(pipeline_record.KEY))
 
 
 # =============================================================================

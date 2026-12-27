@@ -1,6 +1,8 @@
 /* Opti-Oignon -- global styles: base, motion, focus, selection, forced colours */
 
 @import './styles/theme.css';
+@import './styles/style-linen.css';
+@import './styles/style-sheet.css';
 @import './styles/responsive.css';
 @import './styles/transitions.css';
 
@@ -295,9 +297,18 @@ html.oo-reduce-motion *::after {
 /*  RESPONSIVE                                                         */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 639px) {
+@media (max-width: 767.98px) {
 	button, [role="button"] {
-		min-height: 40px;
+		min-height: 44px;
+	}
+	/* A track drawn by hand keeps its height; its target spreads around it, as the shared switch's does. */
+	button.h-5.rounded-full {
+		min-height: 0;
+	}
+	button.h-5.rounded-full::before {
+		position: absolute;
+		inset: -12px -4px;
+		content: '';
 	}
 }
 
@@ -342,4 +353,47 @@ html.oo-reduce-motion *::after {
 }
 .oo-skip-link:focus {
 	top: var(--oo-space-3);
+}
+
+/* The rows of the Projects pages: a project, a chat, a file or an output, its details under it, its actions beside. */
+.oo-project-rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.oo-project-rows > li {
+	display: flex;
+	align-items: center;
+	gap: var(--oo-space-1);
+}
+.oo-project-row {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: center;
+	min-width: 0;
+	min-height: 44px;
+	padding: var(--oo-space-3) var(--oo-space-2);
+	border-radius: var(--oo-radius-md);
+	color: var(--oo-fg-primary);
+	text-decoration: none;
+}
+a.oo-project-row:hover {
+	background-color: var(--oo-bg-hover);
+}
+.oo-project-name,
+.oo-project-meta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.oo-project-name {
+	font-weight: 500;
+}
+.oo-project-name[data-gone],
+.oo-project-meta {
+	color: var(--oo-fg-secondary);
+}
+.oo-project-meta {
+	font-size: var(--oo-text-sm);
 }

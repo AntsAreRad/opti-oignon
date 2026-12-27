@@ -15,6 +15,7 @@ Author: Leon
 import json
 import logging
 import time
+from contextlib import nullcontext
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -120,6 +121,7 @@ class StructuredOutputEngine:
         temperature: float | None = None,
         think: bool = False,
         extra_system_prompt: str = "",
+        around=None,
     ) -> StructuredResult:
         """Generate a structured response conforming to the Pydantic schema.
 
@@ -131,6 +133,8 @@ class StructuredOutputEngine:
             temperature: Temperature (defaut: self.default_temperature)
             think: Activer le mode reflexion (chain-of-thought)
             extra_system_prompt: Instructions supplementaires pour le prompt
+            around: a context manager ``(model, messages, options)`` entered around each request, which yields the
+                options it is sent with (the tool loop's admission); none, and they are sent as they are
 
         Returns:
             StructuredResult with the validated Pydantic model or errors
@@ -162,12 +166,9 @@ class StructuredOutputEngine:
         for attempt in range(1, _max_retries + 1):
             try:
                 # Through the registry, with the schema as an engine option.
-                response = backend.generate(
-                    model=_model,
-                    messages=enhanced_messages,
-                    options={"temperature": _temperature, "schema": json_schema},
-                    think=think,
-                )
+                options = {"temperature": _temperature, "schema": json_schema}
+                with around(_model, enhanced_messages, options) if around else nullcontext(options) as options:
+                    response = backend.generate(model=_model, messages=enhanced_messages, options=options, think=think)
 
                 raw_content = response.content or ""
                 thinking_value = response.thinking or ""

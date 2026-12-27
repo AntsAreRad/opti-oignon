@@ -1,490 +1,227 @@
 <!--
-  ProjectDetail.svelte
-  Full project detail on the ds primitives, promoted into the /projects/[id]
-  route. Editable name/description/system_instructions, a settings group
-  (default model, context budget, auto-index), a stats bar, and a tabbed
-  interface (Files | Outputs | Conversations | Context). All behaviour and the
-  project APIs are preserved; only the presentation moves to primitives.
+  ProjectDetail.svelte -- one project: its chats, its files, what its chats kept, and its settings.
+
+  New chat goes to Home with the project named in the address: the chat is created by its first message, and linked
+  before that message is sent. A project that is not there is told apart from one that could not be read.
 -->
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
-	import { Button, Card, Input, Switch, Tabs, Icon } from '$lib/ds';
-	import type { TabItem } from '$lib/ds';
-	import {
-		activeProjectDetail,
-		detailLoading,
-		updateProject,
-		reindexAll,
-		getContextPreview,
-		formatFileSize,
-	} from '$lib/stores/projects';
-	import { downloadProjectOutput } from '$lib/api/projects';
-	import { toastSuccess, toastError, toastWarning } from '$lib/stores/notifications';
-	import type { ProjectContextPreview } from '$lib/types';
+	import Button from '$lib/ds/Button.svelte';
+	import EmptyState from '$lib/ds/EmptyState.svelte';
+	import InlineError from '$lib/ds/InlineError.svelte';
+	import Modal from '$lib/ds/Modal.svelte';
+	import Tabs from '$lib/ds/Tabs.svelte';
+	import type { TabItem } from '$lib/ds/types';
+	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
+	import ProjectChats from '$lib/components/projects/ProjectChats.svelte';
+	import ProjectComposer from '$lib/components/projects/ProjectComposer.svelte';
+	import ProjectOutputs from '$lib/components/projects/ProjectOutputs.svelte';
+	import ProjectQuestion from '$lib/components/projects/ProjectQuestion.svelte';
+	import ProjectSettings, { draftOf, type ProjectDraft } from '$lib/components/projects/ProjectSettings.svelte';
 	import FileManager from './FileManager.svelte';
+	import Margin from '$lib/components/sheet/Margin.svelte';
+	import { titleParts } from '$lib/chat/titleParts';
+	import { BESIDE } from '$lib/garden/margin';
+	import { seasonOf } from '$lib/garden/specimens';
+	import { indexesFiles } from '$lib/projects/words';
+	import { activeProjectDetail, detailFailure, detailLoading, selectProject } from '$lib/stores/projects';
+	import { style } from '$lib/stores/preferences';
+	import { isPhone } from '$lib/stores/ui';
+	import type { ProjectContextPreview, ProjectDetailInfo } from '$lib/types';
 
-	const dispatch = createEventDispatcher<{ back: void }>();
+	/** The project the address names. */
+	export let id: string;
 
-	let activeTab = 'files';
+	let tab = 'chats';
+	/** On the sheet the page shows its parts one under the other, and its settings in a drawer. */
+	$: sheet = $style === 'sheet' && !$isPhone;
+	let setting = false;
+	const beside = BESIDE[seasonOf(new Date())];
+	$: [named, aside] = titleParts(detail?.name ?? '');
 
-	// Editing state
-	let editing = false;
-	let editName = '';
-	let editDescription = '';
-	let editInstructions = '';
-	let saving = false;
+	$: detail = $activeProjectDetail?.id === id ? $activeProjectDetail : null;
 
-	// Settings editing
-	let editingSettings = false;
-	let settingsModel = '';
-	let settingsBudget = 4096;
-	let settingsAutoIndex = true;
-	let savingSettings = false;
-
-	// Reindex state
-	let reindexing = false;
-
-	// Context preview state
-	let contextQuery = '';
-	let contextPreview: ProjectContextPreview | null = null;
-	let contextLoading = false;
-
-	// Sync edit fields when detail changes
-	$: if ($activeProjectDetail && !editing) {
-		editName = $activeProjectDetail.name;
-		editDescription = $activeProjectDetail.description;
-		editInstructions = $activeProjectDetail.system_instructions;
-	}
-
-	$: if ($activeProjectDetail && !editingSettings) {
-		const s = $activeProjectDetail.settings || {};
-		settingsModel = (s.default_model as string) ?? '';
-		settingsBudget = (s.context_budget_tokens as number) ?? 4096;
-		settingsAutoIndex = (s.auto_index as boolean) ?? true;
-	}
-
-	$: detail = $activeProjectDetail;
-	$: stats = detail?.stats ?? null;
-
-	let tabItems: TabItem[] = [];
-	$: tabItems = [
+	let tabs: TabItem[] = [];
+	$: tabs = [
+		{ id: 'chats', label: `Chats (${detail?.conversations.length ?? 0})` },
 		{ id: 'files', label: `Files (${detail?.files.length ?? 0})` },
 		{ id: 'outputs', label: `Outputs (${detail?.outputs.length ?? 0})` },
-		{ id: 'conversations', label: `Conversations (${detail?.conversations.length ?? 0})` },
-		{ id: 'context', label: 'Context' },
+		{ id: 'settings', label: 'Settings' }
 	];
 
-	function startEdit() {
-		if (!detail) return;
-		editName = detail.name;
-		editDescription = detail.description;
-		editInstructions = detail.system_instructions;
-		editing = true;
+	// What is typed in the settings outlives a change of tab, and starts again with another project.
+	let draft: ProjectDraft | null = null;
+	let question = '';
+	let found: ProjectContextPreview | null = null;
+	let draftFor = '';
+	let known: ProjectDetailInfo | null = null;
+	$: if (detail && detail !== known) {
+		if (detail.id !== draftFor) start(detail);
+		// Read again, and nothing typed: the settings are what the server now says.
+		else if (known && JSON.stringify(draft) === JSON.stringify(draftOf(known))) draft = draftOf(detail);
+		known = detail;
 	}
 
-	async function saveEdit() {
-		if (!detail || !editName.trim()) return;
-		saving = true;
-		try {
-			await updateProject(detail.id, {
-				name: editName.trim(),
-				description: editDescription.trim(),
-				system_instructions: editInstructions.trim(),
-			});
-			toastSuccess('Project updated');
-			editing = false;
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Failed to update');
-		} finally {
-			saving = false;
-		}
-	}
-
-	async function saveSettings() {
-		if (!detail) return;
-		savingSettings = true;
-		try {
-			await updateProject(detail.id, {
-				settings: {
-					...detail.settings,
-					default_model: settingsModel.trim() || undefined,
-					context_budget_tokens: settingsBudget,
-					auto_index: settingsAutoIndex,
-				},
-			});
-			toastSuccess('Settings saved');
-			editingSettings = false;
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Failed to save settings');
-		} finally {
-			savingSettings = false;
-		}
-	}
-
-	async function handleReindex() {
-		if (!detail) return;
-		reindexing = true;
-		try {
-			const result = await reindexAll(detail.id);
-			toastSuccess(`Reindexed: ${result.indexed} files (${result.failed} failed)`);
-			if (result.mycelium.length > 0) {
-				toastWarning(
-					`The project's Mycelium store could not be given everything: ${result.mycelium.join('; ')}`,
-					12000
-				);
-			}
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Reindex failed');
-		} finally {
-			reindexing = false;
-		}
-	}
-
-	async function handleContextPreview() {
-		if (!detail || !contextQuery.trim()) return;
-		contextLoading = true;
-		contextPreview = null;
-		try {
-			contextPreview = await getContextPreview(detail.id, contextQuery.trim());
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Context preview failed');
-		} finally {
-			contextLoading = false;
-		}
-	}
-
-	async function downloadOutput(outputId: string, filename: string) {
-		if (!detail) return;
-		try {
-			await downloadProjectOutput(detail.id, outputId, filename);
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Download failed');
-		}
-	}
-
-	function formatDate(dateStr: string): string {
-		if (!dateStr) return 'N/A';
-		try {
-			return new Date(dateStr).toLocaleString();
-		} catch {
-			return dateStr;
-		}
+	function start(detail: ProjectDetailInfo) {
+		draftFor = detail.id;
+		draft = draftOf(detail);
+		tab = 'chats';
+		setting = false;
+		question = '';
+		found = null;
 	}
 </script>
 
-<div class="h-full overflow-y-auto">
-	<div class="max-w-3xl mx-auto px-4 py-6">
-		{#if $detailLoading}
-			<div class="flex items-center gap-2 justify-center py-12 text-sm" style="color: var(--oo-fg-muted);">
-				<span class="oo-spin" aria-hidden="true"></span>
-				Loading project...
-			</div>
-		{:else if !detail}
-			<div class="text-center py-12">
-				<p class="text-sm" style="color: var(--oo-fg-muted);">Project not found</p>
-				<Button variant="link" size="sm" on:click={() => dispatch('back')}>Back to projects</Button>
-			</div>
-		{:else}
-			<!-- Header -->
-			<div class="flex items-center gap-3 mb-4">
-				<Button
-					variant="ghost"
-					size="sm"
-					iconOnly="arrow-left"
-					ariaLabel="Back to projects"
-					on:click={() => dispatch('back')}
-				/>
+<svelte:head>
+	<title>{detail?.name ?? 'Project'}</title>
+</svelte:head>
 
-				{#if editing}
-					<div class="flex-1 min-w-0 flex flex-col gap-2">
-						<Input label="Project name" hideLabel bind:value={editName} placeholder="Project name" />
-						<Input label="Description" hideLabel bind:value={editDescription} placeholder="Description" />
-						<Input
-							type="textarea"
-							label="System instructions"
-							hideLabel
-							rows={3}
-							bind:value={editInstructions}
-							placeholder="System instructions..."
-						/>
-						<div class="flex gap-2">
-							<Button variant="primary" size="sm" loading={saving} disabled={!editName.trim()} on:click={saveEdit}>
-								Save
-							</Button>
-							<Button variant="ghost" size="sm" on:click={() => (editing = false)}>Cancel</Button>
-						</div>
-					</div>
+<div class="oo-project-scroll" data-sheet={sheet ? 'true' : undefined}>
+	<div class="oo-project">
+		<a class="oo-project-back" href="/projects">All projects</a>
+		{#if detail && draft && sheet}
+			<header>
+				<div>
+					<h1>{named}{#if aside}<span class="oo-title-aside">{aside}</span>{/if}</h1>
+					{#if detail.description}<p>{detail.description}</p>{/if}
+				</div>
+				<Button variant="ghost" shape="pill" iconLeft="sliders" on:click={() => (setting = true)}>Settings</Button>
+			</header>
+			<ProjectComposer projectId={detail.id} />
+			<section class="oo-project-part" aria-labelledby="oo-project-instructions">
+				<h2 id="oo-project-instructions">Instructions</h2>
+				{#if detail.system_instructions.trim()}
+					<p class="oo-project-instructions">{detail.system_instructions}</p>
 				{:else}
-					<div class="flex-1 min-w-0">
-						<h1 class="text-lg font-semibold truncate" style="color: var(--oo-fg-primary);">
-							{detail.name}
-						</h1>
-						{#if detail.description}
-							<p class="text-xs mt-0.5" style="color: var(--oo-fg-muted);">{detail.description}</p>
-						{/if}
-					</div>
-					<Button variant="ghost" size="sm" iconOnly="pencil" ariaLabel="Edit project" on:click={startEdit} />
+					<p class="oo-project-note">None yet: what is written here goes to the model in every chat of this project.</p>
+					<Button variant="secondary" shape="pill" on:click={() => (setting = true)}>Write them</Button>
 				{/if}
-			</div>
-
-			<!-- System instructions preview (read mode) -->
-			{#if !editing && detail.system_instructions}
-				<div
-					class="mb-4 px-3 py-2 rounded text-xs font-mono max-h-24 overflow-y-auto"
-					style="background-color: var(--oo-bg-elevated); border: 1px solid var(--oo-bd-subtle); color: var(--oo-fg-muted);"
-				>
-					{detail.system_instructions}
+			</section>
+			<section class="oo-project-chats" aria-label="Chats">
+				{#if detail.conversations.length > 0}<ProjectChats projectId={detail.id} links={detail.conversations} />{/if}
+				<div class="oo-project-new">
+					<Button variant="secondary" shape="pill" iconLeft="plus" href={`/?project=${encodeURIComponent(detail.id)}`}>New chat</Button>
 				</div>
+			</section>
+			<section class="oo-project-part" aria-labelledby="oo-project-files">
+				<h2 id="oo-project-files">Files</h2>
+				<FileManager projectId={detail.id} files={detail.files} autoIndex={indexesFiles(detail.settings)} />
+			</section>
+			{#if detail.files.length > 0}<div class="oo-project-part"><ProjectQuestion {detail} bind:question bind:found /></div>{/if}
+			{#if detail.outputs.length > 0}
+				<section class="oo-project-part" aria-labelledby="oo-project-outputs">
+					<h2 id="oo-project-outputs">Outputs</h2>
+					<ProjectOutputs {detail} />
+				</section>
 			{/if}
-
-			<!-- Stats bar -->
-			<Card variant="flat" padding="sm" class="mb-4">
-				<div class="flex flex-wrap items-center gap-4 text-xs" style="color: var(--oo-fg-muted);">
-					<span class="flex items-center gap-1" title="Files">
-						<Icon name="file" size="sm" />
-						{stats?.file_count ?? detail.files.length} files
-					</span>
-					<span class="flex items-center gap-1" title="Indexed files">
-						<Icon name="search" size="sm" />
-						{stats?.indexed_file_count ?? 0} indexed
-					</span>
-					<span class="flex items-center gap-1" title="Total chunks">
-						<Icon name="layers" size="sm" />
-						{stats?.total_chunk_count ?? 0} chunks
-					</span>
-					<span class="flex items-center gap-1" title="Conversations">
-						<Icon name="message-square" size="sm" />
-						{stats?.conversation_count ?? detail.conversations.length}
-					</span>
-					<span class="flex items-center gap-1" title="Total size">
-						<Icon name="database" size="sm" />
-						{formatFileSize(stats?.total_file_size_bytes ?? 0)}
-					</span>
+		{:else if detail && draft}
+			<header>
+				<div>
+					<h1>{detail.name}</h1>
+					{#if detail.description}<p>{detail.description}</p>{/if}
 				</div>
-			</Card>
+				<Button variant="primary" shape="pill" iconLeft="plus" href={`/?project=${encodeURIComponent(detail.id)}`}>New chat</Button>
+			</header>
 
-			<!-- Settings group -->
-			<details class="mb-4 oo-settings">
-				<summary class="oo-settings-summary">Settings</summary>
-				<Card variant="flat" padding="md" class="mt-2">
-					<div class="flex flex-col gap-3">
-						<Input
-							label="Default model"
-							size="sm"
-							bind:value={settingsModel}
-							on:focus={() => (editingSettings = true)}
-							placeholder="e.g. qwen3-coder:30b"
-						/>
-						<div>
-							<label class="block text-xs mb-1" style="color: var(--oo-fg-muted);" for="set-budget">
-								Context budget (tokens): {settingsBudget}
-							</label>
-							<input
-								id="set-budget"
-								type="range"
-								min="512"
-								max="16384"
-								step="512"
-								bind:value={settingsBudget}
-								on:input={() => (editingSettings = true)}
-								class="w-full oo-range"
-							/>
-							<div class="flex justify-between text-[10px]" style="color: var(--oo-fg-faint);">
-								<span>512</span><span>16384</span>
-							</div>
-						</div>
-						<Switch
-							label="Auto-index new files on upload"
-							size="sm"
-							bind:checked={settingsAutoIndex}
-							on:change={() => (editingSettings = true)}
-						/>
-						{#if editingSettings}
-							<div class="flex gap-2 pt-1">
-								<Button variant="primary" size="sm" loading={savingSettings} on:click={saveSettings}>
-									Save settings
-								</Button>
-								<Button variant="ghost" size="sm" on:click={() => (editingSettings = false)}>Cancel</Button>
-							</div>
+			<Tabs bind:value={tab} {tabs} size={$isPhone ? 'lg' : 'md'}>
+				<div class="oo-project-tab">
+					{#if tab === 'chats'}
+						<ProjectChats projectId={detail.id} links={detail.conversations} />
+					{:else if tab === 'files'}
+						<FileManager projectId={detail.id} files={detail.files} autoIndex={indexesFiles(detail.settings)} />
+						{#if detail.files.length > 0}
+							<ProjectQuestion {detail} bind:question bind:found />
 						{/if}
-					</div>
-				</Card>
-			</details>
-
-			<!-- Tabs -->
-			<Tabs bind:value={activeTab} tabs={tabItems} variant="underline" size="sm">
-				{#if activeTab === 'files'}
-					<FileManager projectId={detail.id} files={detail.files} />
-				{:else if activeTab === 'outputs'}
-					{#if detail.outputs.length === 0}
-						<p class="text-xs py-6 text-center" style="color: var(--oo-fg-faint);">
-							No outputs yet. Outputs are saved from conversations linked to this project.
-						</p>
+					{:else if tab === 'outputs'}
+						<ProjectOutputs {detail} />
 					{:else}
-						<div class="flex flex-col gap-1.5">
-							{#each detail.outputs as output (output.id)}
-								<div
-									class="flex items-center gap-3 px-3 py-2 rounded text-xs"
-									style="background-color: var(--oo-bg-elevated); border: 1px solid var(--oo-bd-subtle);"
-								>
-									<span style="color: var(--oo-acc-400);"><Icon name="file-text" size="sm" /></span>
-									<div class="min-w-0 flex-1">
-										<span class="font-medium" style="color: var(--oo-fg-primary);">{output.filename}</span>
-										{#if output.description}
-											<span class="ml-2" style="color: var(--oo-fg-faint);">{output.description}</span>
-										{/if}
-									</div>
-									<span class="shrink-0 px-1.5 py-0.5 rounded" style="background-color: var(--oo-bg-base); color: var(--oo-fg-faint);">
-										{output.output_type}
-									</span>
-									<span style="color: var(--oo-fg-faint);">{formatDate(output.created_at)}</span>
-									<Button
-										variant="ghost"
-										size="sm"
-										iconOnly="download"
-										ariaLabel="Download output"
-										on:click={() => downloadOutput(output.id, output.filename)}
-									/>
-								</div>
-							{/each}
-						</div>
+						<ProjectSettings project={detail} bind:draft />
 					{/if}
-				{:else if activeTab === 'conversations'}
-					{#if detail.conversations.length === 0}
-						<p class="text-xs py-6 text-center" style="color: var(--oo-fg-faint);">
-							No conversations linked. Link a conversation from the chat header.
-						</p>
-					{:else}
-						<div class="flex flex-col gap-1.5">
-							{#each detail.conversations as conv}
-								<div
-									class="flex items-center gap-3 px-3 py-2 rounded text-xs"
-									style="background-color: var(--oo-bg-elevated); border: 1px solid var(--oo-bd-subtle);"
-								>
-									<span style="color: var(--oo-fg-tertiary);"><Icon name="message-square" size="sm" /></span>
-									<span class="font-mono min-w-0 flex-1 truncate" style="color: var(--oo-fg-primary);">
-										{conv.conversation_id}
-									</span>
-									<span style="color: var(--oo-fg-faint);">{formatDate(conv.linked_at)}</span>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				{:else if activeTab === 'context'}
-					<div class="flex flex-col gap-4">
-						<div class="flex items-center gap-3">
-							<Button variant="secondary" size="sm" iconLeft="refresh-cw" loading={reindexing} on:click={handleReindex}>
-								Reindex all files
-							</Button>
-							<span class="text-[11px]" style="color: var(--oo-fg-faint);">
-								Rebuild the vector index for all project files
-							</span>
-						</div>
-
-						<Card variant="flat" padding="md">
-							<h3 class="text-xs font-medium mb-2" style="color: var(--oo-fg-primary);">Context injection preview</h3>
-							<p class="text-[11px] mb-2" style="color: var(--oo-fg-faint);">
-								Test what context would be injected for a given query.
-							</p>
-							<div class="flex gap-2 items-end">
-								<div class="flex-1">
-									<Input
-										label="Test query"
-										hideLabel
-										size="sm"
-										bind:value={contextQuery}
-										placeholder="Enter a test query..."
-										on:keydown={(e) => {
-											if (e.key === 'Enter') handleContextPreview();
-										}}
-									/>
-								</div>
-								<Button
-									variant="primary"
-									size="sm"
-									loading={contextLoading}
-									disabled={!contextQuery.trim()}
-									on:click={handleContextPreview}
-								>
-									Preview
-								</Button>
-							</div>
-
-							{#if contextPreview}
-								<div class="mt-3 flex flex-col gap-2">
-									<div class="flex items-center gap-2 text-xs">
-										<span class="font-medium" style="color: var(--oo-fg-primary);">Trigger:</span>
-										{#if contextPreview.trigger.relevant}
-											<span class="px-1.5 py-0.5 rounded" style="background-color: var(--oo-success-bg); color: var(--oo-success);">
-												Relevant
-											</span>
-										{:else}
-											<span class="px-1.5 py-0.5 rounded" style="background-color: var(--oo-error-bg); color: var(--oo-error);">
-												Not relevant
-											</span>
-										{/if}
-										<span style="color: var(--oo-fg-faint);">
-											Level {contextPreview.trigger.level} | {(contextPreview.trigger.confidence * 100).toFixed(0)}% | {contextPreview.trigger.duration_ms.toFixed(0)}ms
-										</span>
-									</div>
-									{#if contextPreview.trigger.reason}
-										<p class="text-[11px] pl-2" style="color: var(--oo-fg-muted);">{contextPreview.trigger.reason}</p>
-									{/if}
-
-									{#if contextPreview.context}
-										<div class="text-xs flex flex-col gap-1 pt-1" style="border-top: 1px solid var(--oo-bd-subtle);">
-											<div class="flex items-center gap-3" style="color: var(--oo-fg-muted);">
-												<span>{contextPreview.context.chunks_retrieved} chunks</span>
-												<span>{contextPreview.context.total_tokens} tokens</span>
-												<span>{contextPreview.context.source_files.length} source files</span>
-											</div>
-											{#if contextPreview.context.source_files.length > 0}
-												<div class="flex flex-wrap gap-1">
-													{#each contextPreview.context.source_files as sf}
-														<span class="px-1.5 py-0.5 rounded text-[10px]" style="background-color: var(--oo-bg-base); color: var(--oo-fg-faint);">
-															{sf}
-														</span>
-													{/each}
-												</div>
-											{/if}
-											{#if contextPreview.context.content_preview}
-												<pre class="mt-1 p-2 rounded text-[10px] max-h-32 overflow-y-auto whitespace-pre-wrap" style="background-color: var(--oo-bg-base); color: var(--oo-fg-muted);">{contextPreview.context.content_preview}</pre>
-											{/if}
-										</div>
-									{/if}
-								</div>
-							{/if}
-						</Card>
-					</div>
-				{/if}
+				</div>
 			</Tabs>
+		{:else if $detailFailure}
+			{#if $detailFailure.missing}
+				<EmptyState icon="folder" title="This project is not here" description="It was deleted." />
+			{:else}
+				<InlineError
+					message={`The project could not be read: ${$detailFailure.reason}`}
+					onRetry={() => selectProject(id)}
+					retrying={$detailLoading}
+				/>
+			{/if}
+		{:else}
+			<p class="oo-project-note" role="status">Reading the project...</p>
 		{/if}
 	</div>
+	{#if sheet}<Margin cols={3} across={8} skip={1} extras={beside} />{/if}
 </div>
 
+<Modal open={setting && detail !== null} variant="drawer-right" size="lg" title="Project settings" onClose={() => (setting = false)}>
+	<svelte:fragment slot="actions">
+		<StopAllButton placement="dialog-head" large={$isPhone} />
+	</svelte:fragment>
+	{#if setting && detail && draft}<ProjectSettings project={detail} bind:draft />{/if}
+</Modal>
+
 <style>
-	.oo-spin {
-		width: 1.25rem;
-		height: 1.25rem;
-		border: 2px solid var(--oo-bd-default);
-		border-top-color: var(--oo-acc-500);
-		border-radius: var(--oo-radius-full);
-		display: inline-block;
-		animation: oo-spin 0.7s linear infinite;
+	.oo-project-scroll {
+		height: 100%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
-	@keyframes oo-spin {
-		to {
-			transform: rotate(360deg);
-		}
+	.oo-project {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-4);
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 800px;
+		margin: 0 auto;
+		padding: var(--oo-space-5) var(--oo-space-5) var(--oo-space-8);
 	}
-	.oo-settings-summary {
-		cursor: pointer;
-		font-size: var(--oo-text-xs);
+	.oo-project-back {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		min-height: 44px;
+		color: var(--oo-acc-ink);
 		font-weight: 500;
-		color: var(--oo-fg-tertiary);
-		padding: var(--oo-space-1) var(--oo-space-1);
+		text-decoration: none;
 	}
-	.oo-range {
-		accent-color: var(--oo-acc-500);
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--oo-space-3);
+	}
+	header > div {
+		flex: 1 1 260px;
+		min-width: 0;
+	}
+	h1 {
+		margin: 0;
+		overflow-wrap: anywhere;
+		color: var(--oo-fg-primary);
+		font-family: var(--oo-font-serif);
+		font-size: var(--oo-text-2xl);
+		font-weight: 400;
+		line-height: var(--oo-leading-tight);
+	}
+	header p {
+		margin: var(--oo-space-1) 0 0;
+		color: var(--oo-fg-secondary);
+	}
+	.oo-project-tab {
+		padding-top: var(--oo-space-4);
+	}
+	.oo-project-note {
+		margin: 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	@media (max-width: 767.98px) {
+		.oo-project {
+			padding: var(--oo-space-2) var(--oo-space-4) var(--oo-space-6);
+		}
 	}
 </style>

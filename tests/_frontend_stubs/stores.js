@@ -3,6 +3,9 @@
 // (subscribe calls back at once and returns an unsubscribe), so the stub has
 // no dependency to resolve.
 
+// The page's path is "/", or the one the component under test wrote in
+// globalThis.__ooPath: whoever writes it takes it back.
+
 function readable(value) {
 	return {
 		subscribe(run) {
@@ -12,16 +15,21 @@ function readable(value) {
 	};
 }
 
-export const page = readable({
-	url: new URL('http://localhost/'),
-	params: {},
-	route: { id: null },
-	status: 200,
-	error: null,
-	data: {},
-	form: null,
-	state: {}
-});
+export const page = {
+	subscribe(run) {
+		run({
+			url: new URL(`http://localhost${globalThis.__ooPath ?? '/'}`),
+			params: {},
+			route: { id: null },
+			status: 200,
+			error: null,
+			data: {},
+			form: null,
+			state: {}
+		});
+		return () => {};
+	}
+};
 
 export const navigating = readable(null);
 

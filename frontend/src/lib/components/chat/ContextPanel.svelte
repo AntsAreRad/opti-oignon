@@ -2,62 +2,18 @@
   ContextPanel.svelte
   Side panel showing context pipeline health:
   token usage bar, counters, trimming, budget allocation.
-  Refreshes after each message exchange.
+  It reads the one context store, which the chat frame refreshes.
 -->
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { activeConversationId } from '$lib/stores/conversations';
+	import { activeConversationId, messages } from '$lib/stores/conversations';
 	import { selectedModel } from '$lib/stores/chatOptions';
-	import { isStreaming } from '$lib/stores/chat';
-	import { getContextHealth } from '$lib/api/context';
-	import type { ContextHealthResponse } from '$lib/types';
+	import { contextHealth, refreshContextHealth } from '$lib/stores/contextHealth';
 
-	let data: ContextHealthResponse | null = null;
-	let loading = false;
-	let error: string | null = null;
-	let refreshTimer: ReturnType<typeof setInterval> | null = null;
+	const loadData = () => refreshContextHealth($activeConversationId, $selectedModel);
 
-	// Load context data
-	async function loadData() {
-		loading = true;
-		error = null;
-		try {
-			data = await getContextHealth(
-				$activeConversationId || undefined,
-				$selectedModel || undefined
-			);
-		} catch (e: any) {
-			error = e?.detail || e?.message || 'Failed to load context health';
-			data = null;
-		} finally {
-			loading = false;
-		}
-	}
-
-	// Refresh after streaming ends
-	$: if (!$isStreaming && $activeConversationId) {
-		loadData();
-	}
-
-	// Refresh when the conversation changes
-	$: if ($activeConversationId) {
-		loadData();
-	}
-
-	// Refresh when the model changes
-	$: if ($selectedModel) {
-		loadData();
-	}
-
-	// Periodic refresh (every 30s)
-	onMount(() => {
-		loadData();
-		refreshTimer = setInterval(loadData, 30000);
-	});
-
-	onDestroy(() => {
-		if (refreshTimer) clearInterval(refreshTimer);
-	});
+	$: ({ data, loading, error } = $contextHealth);
+	// The last reply's size, as the server estimated it when it was saved.
+	$: lastReply = [...$messages].reverse().find((message) => message.role === 'assistant' && message.token_estimate > 0);
 
 	// Data access shortcuts
 	$: conv = data?.current_conversation;
@@ -94,12 +50,12 @@
 
 <div class="h-full flex flex-col text-sm">
 	<!-- Panel header -->
-	<div class="px-4 py-3 border-b border-surface-800 flex items-center justify-between">
+	<div class="oo-panel-bar px-4 py-3 border-b border-surface-800 flex items-center justify-between">
 		<div class="flex items-center gap-2">
 			<svg class="w-4 h-4 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 				<path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
 			</svg>
-			<span class="font-medium text-surface-300">Context Health</span>
+			<span class="oo-panel-title font-medium text-surface-300">Context Health</span>
 		</div>
 		<button
 			on:click={loadData}
@@ -160,19 +116,23 @@
 
 				<!-- Compteurs -->
 				<div class="grid grid-cols-2 gap-2">
-					<div class="bg-surface-800/50 rounded-lg px-3 py-2">
+					<div class="oo-panel-box bg-surface-800/50 rounded-lg px-3 py-2">
 						<div class="text-xs text-surface-500">Messages</div>
 						<div class="text-base font-medium text-surface-200 tabular-nums">{conv.messages_count}</div>
 					</div>
-					<div class="bg-surface-800/50 rounded-lg px-3 py-2">
+					<div class="oo-panel-box bg-surface-800/50 rounded-lg px-3 py-2">
 						<div class="text-xs text-surface-500">Est. Tokens</div>
 						<div class="text-base font-medium text-surface-200 tabular-nums">{formatTokens(conv.estimated_tokens)}</div>
 					</div>
 				</div>
 
+				{#if lastReply}
+					<p class="text-xs">Last reply: about {lastReply.token_estimate} tokens</p>
+				{/if}
+
 				<!-- Active model -->
 				{#if conv.model}
-					<div class="bg-surface-800/50 rounded-lg px-3 py-2">
+					<div class="oo-panel-box bg-surface-800/50 rounded-lg px-3 py-2">
 						<div class="text-xs text-surface-500 mb-0.5">Active Model</div>
 						<div class="text-sm text-surface-300 font-mono">{conv.model}</div>
 						<div class="text-xs text-surface-500 mt-0.5">
@@ -182,7 +142,7 @@
 				{/if}
 
 				<!-- Indicateur de trimming -->
-				<div class="flex items-center gap-2 px-3 py-2 rounded-lg {conv.trimming_active ? 'bg-[var(--oo-warning-bg)] border border-[var(--oo-warning-bd)]' : 'bg-surface-800/50'}">
+				<div class="oo-panel-box flex items-center gap-2 px-3 py-2 rounded-lg {conv.trimming_active ? 'bg-[var(--oo-warning-bg)] border border-[var(--oo-warning-bd)]' : 'bg-surface-800/50'}">
 					<span class="inline-block w-2 h-2 rounded-full {conv.trimming_active ? 'bg-[var(--oo-warning)]' : 'bg-[var(--oo-success)]'}" />
 					<span class="text-xs {conv.trimming_active ? 'text-[var(--oo-warning)]' : 'text-surface-400'}">
 						{conv.trimming_active ? 'Trimming active' : 'No trimming needed'}

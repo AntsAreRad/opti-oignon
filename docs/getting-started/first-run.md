@@ -18,6 +18,12 @@ appears automatically. It performs three steps:
 3. **One-click apply** -- selecting a preset configures all YAML files
    at once (routing, pipelines, security, plugins)
 
+**Skip**, Escape and the close button set the dialog aside for good: it comes
+back only after "Reset onboarding" (Workshop > Backup > Configuration). Without
+a preset, the chat works at once: "Automatic" takes the models your settings
+name, and when none of them is installed, the first installed model that can
+write an answer.
+
 You can change your preset later in **Workshop > Models and inference >
 System preset**.
 

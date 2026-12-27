@@ -20,45 +20,54 @@
 	} from '$lib/stores/conversations';
 	import {
 		isStreaming,
+		streamingAsk,
 		streamingContent,
+		streamingDraft,
 		streamingThinking,
 		streamingModel,
 		streamingError,
 		streamingLoader,
 		streamingConversation,
-		lastSearchMetadata,
-		searchMetadataMap,
 		sendMessage,
 		retryLastMessage,
 		cancelCurrentGeneration,
 		isCodingStream
 	} from '$lib/stores/chat';
-	import { getChatOptions } from '$lib/stores/chatOptions';
+	import { availableModels, effectiveModel, getChatOptions, selectedModel, selectedPreset } from '$lib/stores/chatOptions';
+	import { automaticModel } from '$lib/projects/words';
+	import { conversationProject } from '$lib/stores/projects';
+	import { withAttachments, type ComposedMessage } from '$lib/chat/composed';
+	import type { ChatOptions } from '$lib/chat/requestFields';
+	import { below, follows } from '$lib/chat/follow';
+	import { takeMessage } from '$lib/stores/pendingMessage';
+	import { forkPoint } from '$lib/stores/forkPoint';
+	import { panels } from '$lib/stores/panels';
+	import { isPhone } from '$lib/stores/ui';
 	import { scrollBehavior } from '$lib/motion';
 	import { toastError } from '$lib/stores/notifications';
 	import ChatMessage from '$lib/components/chat/ChatMessage.svelte';
+	import Button from '$lib/ds/Button.svelte';
 	import ChatInput from '$lib/components/chat/ChatInput.svelte';
-	import FileUpload from '$lib/components/chat/FileUpload.svelte';
+	import ComposerCompanion from '$lib/components/sheet/ComposerCompanion.svelte';
+	import ToolAsk from '$lib/components/chat/ToolAsk.svelte';
 	import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
-	import LiveMetricsOverlay from '$lib/components/chat/LiveMetricsOverlay.svelte';
-	import ModelSelector from '$lib/components/chat/ModelSelector.svelte';
+	import ReplyBeetle from '$lib/components/sheet/ReplyBeetle.svelte';
 	import MessageSkeleton from '$lib/components/chat/MessageSkeleton.svelte';
 	import ScrollToBottomFab from '$lib/components/chat/ScrollToBottomFab.svelte';
 	import ErrorBoundary from '$lib/components/ui/ErrorBoundary.svelte';
-	import BranchExplorer from '$lib/components/chat/BranchExplorer.svelte';
 	import CodingAgentProgress from '$lib/components/chat/CodingAgentProgress.svelte';
-	import type { AttachedFile } from '$lib/types';
 
 	let messagesContainer: HTMLDivElement;
+	let thread: HTMLDivElement;
 	let bottomSentinel: HTMLDivElement;
+	let lastTop = 0;
 	let shouldAutoScroll = true;
 	let showScrollFab = false;
-	let attachedFiles: AttachedFile[] = [];
-	let selectedMessageId: number | null = null;
 
-	// Is the last message from the assistant (for retry button)?
-	$: lastMessageIsAssistant =
-		$messages.length > 0 && $messages[$messages.length - 1].role === 'assistant';
+	// A message is picked in the thread only while the Branches tab asks for one.
+	// On a phone the sheet covers the thread, so the choice goes on once it is shut.
+	$: picking = $panels.inspector === 'branches' && ($panels.open === 'inspector' || $isPhone);
+	$: if (!picking) forkPoint.set(null);
 
 	// Active conversation ID (from route)
 	$: convId = $page.params?.id ?? null;
@@ -81,6 +90,11 @@
 		token_estimate: 0,
 	};
 
+	// The reply being written is this chat's, or another's: its words, its question and its Stop show in its own chat.
+	$: writing = $isStreaming && $streamingConversation === convId;
+	$: words = $streamingContent || $streamingDraft;
+	$: elsewhere = $isStreaming && !writing;
+
 	// The loader of the stream this conversation started, and no other's.
 	$: loader = convId !== null && $streamingConversation === convId ? $streamingLoader : null;
 
@@ -92,47 +106,40 @@
 
 	function handleScroll() {
 		if (!messagesContainer) return;
-		const { scrollTop, scrollHeight, clientHeight } = messagesContainer;
-		// Auto-scroll if close to bottom (100px tolerance)
-		shouldAutoScroll = scrollHeight - scrollTop - clientHeight < 100;
+		shouldAutoScroll = follows(shouldAutoScroll, lastTop, messagesContainer);
+		lastTop = messagesContainer.scrollTop;
 		// Show scroll-to-bottom FAB when scrolled up beyond 300px
-		showScrollFab = scrollHeight - scrollTop - clientHeight > 300;
+		showScrollFab = !shouldAutoScroll && below(messagesContainer) > 300;
 	}
 
 	// FAB click handler -- scroll to bottom
 	function handleScrollFabClick() {
 		shouldAutoScroll = true;
+		// The button goes away: the focus goes on in the thread.
+		messagesContainer?.focus({ preventScroll: true });
 		showScrollFab = false;
 		scrollToBottom();
 	}
 
-	async function handleSend(event: CustomEvent<{ text: string; images: string[]; pasted: [number, number][] }>) {
+	async function send(text: string, options: ChatOptions) {
 		if (!convId) return;
 		shouldAutoScroll = true;
-		const options = getChatOptions();
-
-		// Images travel with the options; an empty list is not sent.
-		options.images = event.detail.images;
-		// What the user pasted or dropped rather than typed: the server saves
-		// it as a document part of the turn. An empty list is not sent.
-		options.pasted = event.detail.pasted;
-		// Attached files travel beside the typed words, never inside them: the
-		// server saves each as a document of its own, and an empty list is not
-		// sent.
-		options.documents = attachedFiles.map(({ filename, content }) => ({ filename, content }));
-		attachedFiles = [];
-
-		await sendMessage(convId, event.detail.text, options);
+		await sendMessage(convId, text, options);
 		await tick();
 		scrollToBottom();
 	}
 
-	function handleAttach(event: CustomEvent<AttachedFile>) {
-		attachedFiles = [...attachedFiles, event.detail];
+	async function handleSend(message: ComposedMessage): Promise<boolean> {
+		await send(message.text, withAttachments(getChatOptions(), message));
+		return true;
 	}
 
-	function handleRemoveFile(event: CustomEvent<number>) {
-		attachedFiles = attachedFiles.filter((_, i) => i !== event.detail);
+	// The message Home started this chat with: taken once, when the chat is
+	// the one on screen, its messages are read and no reply is being written.
+	$: if (mounted && convId && $activeConversationId === convId && !$messagesLoading && !$isStreaming) {
+		const first = takeMessage(convId);
+		// After this update: what the page works out from a reply that starts inside it would stay as it was.
+		if (first) void tick().then(() => send(first.text, first.options));
 	}
 
 	async function handleCancel() {
@@ -148,147 +155,152 @@
 		scrollToBottom();
 	}
 
-	// Scroll au bas quand le contenu streaming change
-	$: if ($streamingContent) {
-		tick().then(scrollToBottom);
+	// The reply waits on an answer: its question is brought into view, wherever the reader was.
+	let askedFor = '';
+	$: asked = writing ? ($streamingAsk?.approval_id ?? '') : '';
+	$: if (asked !== askedFor) {
+		askedFor = asked;
+		if (askedFor) {
+			shouldAutoScroll = true;
+			tick().then(scrollToBottom);
+		}
 	}
 
-	// Scroll au bas quand les messages changent
+	// Follow the thread as messages arrive
 	$: if ($messages) {
 		tick().then(scrollToBottom);
 	}
 
+	let mounted = false;
 	onMount(() => {
+		mounted = true;
 		scrollToBottom();
+		// Follow the thread as it grows -- the words, the steps and what the loader says -- and as the room for it
+		// changes: at once, since a smooth scroll begun again at each word never arrives.
+		const sizes = new ResizeObserver(() => {
+			if (shouldAutoScroll) messagesContainer.scrollTop = messagesContainer.scrollHeight;
+		});
+		sizes.observe(thread);
+		sizes.observe(messagesContainer);
+		return () => sizes.disconnect();
 	});
 </script>
 
+<svelte:head>
+	<title>{$activeConversation?.title || 'Chat'}</title>
+</svelte:head>
+
 <div class="h-full flex flex-col">
-	<!-- Selecteur modele mobile (visible uniquement sur petits ecrans) -->
-	<div class="sm:hidden px-3 py-1.5 border-b border-surface-800/50 flex justify-end">
-		<ModelSelector />
-	</div>
-
-	<!-- Branch explorer bar -->
-	{#if convId}
-		<div class="px-3 sm:px-4 py-1.5 border-b" style="border-color: var(--oo-border);">
-			<div class="max-w-2xl mx-auto">
-				<BranchExplorer
-					conversationId={convId}
-					currentMessageId={selectedMessageId}
-					on:switchBranch={(e) => { selectedMessageId = null; }}
-					on:fork={() => { selectedMessageId = null; }}
-				/>
-			</div>
-		</div>
-	{/if}
-
-	<!-- Zone de messages -- reduced padding on mobile -->
+	<!-- The thread, with tighter padding on a phone -->
 	<div
 		bind:this={messagesContainer}
 		on:scroll={handleScroll}
-		class="flex-1 overflow-y-auto px-2 sm:px-4 py-6 touch-scroll"
+		class="oo-chat-scroll flex-1 overflow-y-auto px-2 sm:px-4 py-6 touch-scroll"
 		role="region"
+		tabindex="-1"
 		aria-label="Chat messages"
 	>
+		<div bind:this={thread}>
 		<ErrorBoundary fallbackMessage="Failed to render messages">
 			{#if $messagesLoading}
-				<div class="max-w-2xl mx-auto">
+				<div class="mx-auto max-w-[656px]">
 					<MessageSkeleton count={3} />
 				</div>
-			{:else if $messages.length === 0 && !$isStreaming}
-				<div class="max-w-2xl mx-auto text-center py-12">
+			{:else if $messages.length === 0 && !writing}
+				<div class="mx-auto max-w-[656px] text-center py-12">
 					<p class="text-sm text-surface-500">
 						No messages yet. Start typing below.
 					</p>
 				</div>
 			{:else}
-				<div class="max-w-2xl mx-auto space-y-4">
-					<!-- Messages existants -->
+				<div class="oo-thread">
+					<!-- The saved messages -->
 					{#each $messages as msg, i (msg.id ?? `${msg.role}-${msg.timestamp}-${i}`)}
-						<!-- svelte-ignore a11y-click-events-have-key-events -->
-						<!-- svelte-ignore a11y-no-static-element-interactions -->
-						<div
-							class="message-wrapper"
-							class:selected-fork={msg.id != null && msg.id === selectedMessageId}
-							on:click={() => { if (msg.id != null) selectedMessageId = msg.id; }}
-						>
+						<div class="oo-thread-item" data-picked={picking && msg.id != null && msg.id === $forkPoint ? 'true' : undefined}>
 							<ChatMessage
 								message={msg}
 								conversationId={convId ?? ''}
-								searchMetadata={msg.id != null ? $searchMetadataMap.get(String(msg.id)) ?? null : null}
 								isLast={i === $messages.length - 1}
 								isRetrying={$isStreaming}
+								chipModel={$selectedModel ?? (automaticModel($conversationProject, $selectedPreset, $availableModels, $effectiveModel) || null)}
 								on:retry={handleRetry}
 							/>
+							{#if picking && msg.id != null}
+								<Button
+									variant="ghost"
+									size="sm"
+									iconLeft="branch"
+									pressed={msg.id === $forkPoint}
+									on:click={() => forkPoint.set(msg.id)}>Branch from here</Button
+								>
+							{/if}
 						</div>
 					{/each}
 
 					<!-- The stream: its waiting line or its run, where the reply is written -->
-					<StreamingStatus {loader} quiet={$isStreaming && $isCodingStream} />
+					<StreamingStatus {loader} quiet={writing && $isCodingStream} />
 
 					<!-- Currently streaming: show partial message -->
-					{#if $isStreaming && ($streamingContent || $streamingThinking)}
+					{#if writing && (words || $streamingThinking)}
 						<ChatMessage
 							message={streamingPlaceholder}
 							conversationId={convId ?? ''}
 							isStreaming={true}
-							streamContent={$streamingContent}
+							streamContent={words}
 							streamThinking={$streamingThinking}
 							quietThinking={true}
 						/>
 					{/if}
-					{#if $isStreaming && $isCodingStream}
+					{#if writing && !$isCodingStream}<ReplyBeetle {loader} />{/if}
+					<!-- What the reply waits on comes last, under the words a step has already written: where the thread scrolls to -->
+					{#if loader && writing && $streamingAsk}<ToolAsk request={$streamingAsk} />{/if}
+					{#if writing && $isCodingStream}
 						<CodingAgentProgress />
 					{/if}
 				</div>
 			{/if}
 		</ErrorBoundary>
 
-		<!-- Sentinelle pour auto-scroll -->
+		<!-- Where the thread scrolls to -->
 		<div bind:this={bottomSentinel} />
+		</div>
 	</div>
 
-	<!-- Scroll-to-bottom floating action button -->
-	<ScrollToBottomFab visible={showScrollFab} onClick={handleScrollFabClick} />
-
 	<!-- The composer, with tighter padding on a phone -->
-	<div class="shrink-0 px-2 sm:px-4 py-2 sm:py-3" style="border-top: 1px solid var(--oo-bd-subtle);">
-		<div class="max-w-2xl mx-auto">
-			<FileUpload
-				{attachedFiles}
-				disabled={$isStreaming}
-				on:attach={handleAttach}
-				on:remove={handleRemoveFile}
-			>
-				<ChatInput
-					isStreaming={$isStreaming}
-					canRetry={lastMessageIsAssistant && !$isStreaming}
-					on:send={handleSend}
-					on:cancel={handleCancel}
-					on:retry={handleRetry}
-				/>
-			</FileUpload>
+	<div class="relative shrink-0 px-2 sm:px-4 pb-3 sm:pb-5 pt-2 oo-chat-foot">
+		<ScrollToBottomFab visible={showScrollFab} onClick={handleScrollFabClick} />
+		<div class="oo-chat-foot-in mx-auto max-w-[656px]">
+			{#if elsewhere && $streamingConversation}
+				<p class="oo-elsewhere">
+					A reply is being written in <a href="/chat/{$streamingConversation}">another chat</a>. You can send when it ends.
+				</p>
+			{/if}
+			<ComposerCompanion {loader} />
+			<ChatInput isStreaming={writing} waiting={elsewhere} submit={handleSend} stop={handleCancel} />
 		</div>
 	</div>
 </div>
 
-<!-- Live performance metrics overlay (auto-shows during inference) -->
-<LiveMetricsOverlay />
-
 <style>
-	.message-wrapper {
-		cursor: pointer;
-		border-radius: 8px;
-		border: 2px solid transparent;
-		transition: border-color 0.15s ease;
+	.oo-elsewhere {
+		margin: 0 0 var(--oo-space-2);
+		font-size: var(--oo-text-sm);
+		color: var(--oo-fg-muted);
 	}
-
-	.message-wrapper:hover {
-		border-color: var(--oo-bd-strong);
+	.oo-elsewhere a {
+		color: var(--oo-acc-ink);
+		text-decoration: underline;
 	}
-
-	.message-wrapper.selected-fork {
-		border-color: var(--oo-accent);
+	.oo-thread {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-7);
+		max-width: 656px;
+		margin-inline: auto;
+	}
+	.oo-thread-item[data-picked='true'] {
+		outline: 2px solid var(--oo-acc-mark);
+		outline-offset: 8px;
+		border-radius: var(--oo-radius-lg);
 	}
 </style>

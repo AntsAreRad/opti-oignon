@@ -21,31 +21,14 @@
 	import SecurityBadge from '$lib/components/sidebar/SecurityBadge.svelte';
 	import StopAllButton from './StopAllButton.svelte';
 	import ApprovalsPill from './ApprovalsPill.svelte';
-	import { backendStatus } from '$lib/stores/backendStatus';
+	import { backendLine } from '$lib/stores/backendStatus';
 	import { currentMode, refreshSecurityMode } from '$lib/stores/securityMode';
 
 	/** The drawer's card on a phone: its controls are 44 px targets. */
 	export let large = false;
 
-	type Health = 'checking' | 'ok' | 'down' | 'none';
-
-	$: name = $backendStatus.backend?.display_name || $backendStatus.backend?.name || '';
-	$: health = ((): Health => {
-		if ($backendStatus.reachable === null) return 'checking';
-		if ($backendStatus.reachable === false) return 'down';
-		if (!$backendStatus.backend) return 'none';
-		return $backendStatus.backend.healthy ? 'ok' : 'down';
-	})();
-	$: headline =
-		$backendStatus.reachable === false
-			? 'Server unreachable'
-			: health === 'checking'
-				? 'Checking the server'
-				: health === 'none'
-					? 'No inference backend'
-					: health === 'down'
-						? `${name} unavailable`
-						: name;
+	$: health = $backendLine.health;
+	$: headline = $backendLine.headline;
 	$: detail = health === 'ok' ? 'Connected' : '';
 
 	onMount(() => {

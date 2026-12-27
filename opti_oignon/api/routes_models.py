@@ -10,6 +10,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ..gguf_server import gguf_backend
+from ..registry_clients import backend_for, writes_text
 from .deps import (
     ANALYZER_AVAILABLE,
     PRESET_AVAILABLE,
@@ -91,7 +93,7 @@ def _detect_mtp_support(model_name: str, family: str | None = None) -> bool:
     return False
 
 
-def _extract_model_info(model_data) -> ModelInfo:
+def _extract_model_info(model_data, backend=None) -> ModelInfo:
     """Extract model info from a registry model record.
 
     The record is a BackendModelInfo: the typed fields are read directly
@@ -133,14 +135,22 @@ def _extract_model_info(model_data) -> ModelInfo:
         parameter_size=param_size,
         quantization_level=quant,
         mtp_capable=_detect_mtp_support(str(name), family),
+        writes_text=writes_text(str(name), backend),
+        engine=getattr(model_data, "backend", None),
     )
 
 
 @router.get("", response_model=ModelListResponse)
 def list_models() -> dict:
-    """List available Ollama models."""
+    """List the models of this machine: the active engine's, then the GGUF files."""
     raw_models = get_ollama_models()
-    models = [_extract_model_info(m) for m in raw_models]
+    backend = backend_for() if raw_models else None
+    models = [_extract_model_info(m, backend) for m in raw_models]
+    # The GGUF files of this machine, beside the models of the active engine.
+    files = gguf_backend()
+    if files is not None and backend is not files:
+        held = {model.name for model in models}
+        models += [_extract_model_info(m, files) for m in files.list_models() or [] if m.name not in held]
 
     return ModelListResponse(
         models=models,

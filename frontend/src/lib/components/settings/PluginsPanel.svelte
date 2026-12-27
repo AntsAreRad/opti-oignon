@@ -10,23 +10,25 @@
 	import { onMount } from 'svelte';
 	import {
 		listPlugins,
-		enablePlugin,
-		disablePlugin,
 		uninstallPlugin,
 		installPlugin,
-		getPluginConfig,
-		updatePluginConfig,
 	} from '$lib/api/plugins';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
+	import TextButton from '$lib/ds/TextButton.svelte';
+	import PluginSettings from '$lib/components/plugins/PluginSettings.svelte';
+	import PluginSwitch from '$lib/components/plugins/PluginSwitch.svelte';
+	import { permissionWords } from '$lib/plugins/words';
+	import { refreshCommands } from '$lib/stores/plugins';
 	import type {
 		PluginInfo,
-		PluginConfigResponse,
 	} from '$lib/types';
 
 	// State
 	let plugins: PluginInfo[] = [];
 	let loading = true;
 	let error = '';
+	/** Why no plugin can start on this machine. */
+	let blocked = '';
 
 	// Install form
 	let showInstallForm = false;
@@ -36,32 +38,9 @@
 
 	// Detail / config panel
 	let selectedPlugin: PluginInfo | null = null;
-	let pluginConfig: PluginConfigResponse | null = null;
-	let configLoading = false;
-	let configEditorText = '';
-	let savingConfig = false;
 
 	// Confirm uninstall
 	let confirmUninstall: string | null = null;
-
-	// Known slash commands per plugin
-	const SLASH_COMMANDS: Record<string, string[]> = {
-		'scratchpad': ['/note <text>', '/notes', '/note delete <id>', '/note search <query>'],
-		'task-extractor': ['/tasks', '/tasks done <id>', '/tasks clear'],
-		'github-connector': ['/gh issues', '/gh pr', '/gh repo <owner/repo>', '/gh gist'],
-		'session-summarizer': ['/summary'],
-	};
-
-	function usageHint(plugin: PluginInfo): { type: string; detail: string } | null {
-		const cmds = SLASH_COMMANDS[plugin.name];
-		if (cmds) return { type: 'commands', detail: cmds.join('  ') };
-		const hasToolCall = plugin.hooks.includes('tool_call');
-		const hasPostInference = plugin.hooks.includes('post_inference');
-		if (hasPostInference && !hasToolCall) return { type: 'auto', detail: 'Runs automatically on every LLM response' };
-		if (hasPostInference && hasToolCall) return { type: 'hybrid', detail: 'Runs automatically and responds to commands' };
-		if (hasToolCall) return { type: 'commands', detail: 'Responds to slash commands' };
-		return null;
-	}
 
 	async function load() {
 		loading = true;
@@ -69,33 +48,12 @@
 		try {
 			const resp = await listPlugins();
 			plugins = resp.plugins;
+			blocked = resp.blocked;
+			void refreshCommands();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load plugins';
 		} finally {
 			loading = false;
-		}
-	}
-
-	async function handleToggle(plugin: PluginInfo) {
-		try {
-			if (plugin.state === 'enabled') {
-				const resp = await disablePlugin(plugin.name);
-				if (resp.success) {
-					toastSuccess(`Plugin "${plugin.name}" disabled`);
-				} else {
-					toastError(resp.error || 'Failed to disable');
-				}
-			} else {
-				const resp = await enablePlugin(plugin.name);
-				if (resp.success) {
-					toastSuccess(`Plugin "${plugin.name}" enabled`);
-				} else {
-					toastError(resp.error || 'Failed to enable');
-				}
-			}
-			await load();
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Operation failed');
 		}
 	}
 
@@ -126,7 +84,6 @@
 				toastSuccess(`Plugin "${name}" uninstalled`);
 				if (selectedPlugin?.name === name) {
 					selectedPlugin = null;
-					pluginConfig = null;
 				}
 				confirmUninstall = null;
 				await load();
@@ -138,42 +95,12 @@
 		}
 	}
 
-	async function openDetails(plugin: PluginInfo) {
+	function openDetails(plugin: PluginInfo) {
 		selectedPlugin = plugin;
-		pluginConfig = null;
-		configLoading = true;
-		try {
-			pluginConfig = await getPluginConfig(plugin.name);
-			configEditorText = JSON.stringify(pluginConfig.config, null, 2);
-		} catch {
-			// Config may not be available
-		} finally {
-			configLoading = false;
-		}
 	}
 
 	function closeDetails() {
 		selectedPlugin = null;
-		pluginConfig = null;
-	}
-
-	async function handleSaveConfig() {
-		if (!selectedPlugin || !pluginConfig) return;
-		savingConfig = true;
-		try {
-			const parsed = JSON.parse(configEditorText);
-			const resp = await updatePluginConfig(selectedPlugin.name, parsed);
-			if (resp.success) {
-				toastSuccess(`Configuration updated for "${selectedPlugin.name}"`);
-				pluginConfig = { ...pluginConfig, config: parsed };
-			} else {
-				toastError(resp.error || 'Failed to save config');
-			}
-		} catch (e) {
-			toastError(e instanceof Error ? e.message : 'Invalid JSON');
-		} finally {
-			savingConfig = false;
-		}
 	}
 
 	function stateColor(state: string): string {
@@ -199,7 +126,7 @@
 	<div class="flex items-center justify-between">
 		<div>
 			<p class="text-xs mt-0.5" style="color: var(--oo-fg-muted);">
-				Manage extensions for tools, pipeline steps, and inference hooks.
+				A plugin acts on your chats while it is on.
 				{#if !loading}
 					{plugins.length} installed, {plugins.filter(p => p.state === 'enabled').length} enabled.
 				{/if}
@@ -243,6 +170,13 @@
 		</div>
 	{/if}
 
+	{#if blocked}
+		<div class="oo-plugins-blocked" role="status">
+			<p><strong>No plugin can start on this machine now.</strong> Each one runs in an isolation of its own, which is missing here.</p>
+			<details><summary>What the machine says</summary><p>{blocked}</p></details>
+		</div>
+	{/if}
+
 	<!-- Loading / Error -->
 	{#if loading}
 		<div class="py-8 text-center text-sm" style="color: var(--oo-fg-muted);">
@@ -265,68 +199,13 @@
 					class="rounded-lg overflow-hidden transition-colors"
 					style="border: 1px solid var(--oo-bd-subtle); background-color: var(--oo-bg-elevated);"
 				>
-					<div class="flex items-center justify-between px-4 py-3">
-						<!-- Left: info -->
-						<button
-							class="flex-1 text-left flex items-center gap-3"
-							on:click={() => openDetails(plugin)}
-						>
-							<!-- State dot -->
-							<span
-								class="w-2.5 h-2.5 rounded-full shrink-0"
-								style="background-color: {stateColor(plugin.state)};"
-							></span>
-							<div class="min-w-0">
-								<div class="flex items-center gap-2">
-									<span class="text-sm font-medium truncate" style="color: var(--oo-fg-primary);">
-										{plugin.name}
-									</span>
-									<span class="text-xs font-mono" style="color: var(--oo-fg-muted);">
-										v{plugin.version}
-									</span>
-								</div>
-								<p class="text-xs truncate mt-0.5" style="color: var(--oo-fg-secondary);">
-									{plugin.description}
-								</p>
-								{#if usageHint(plugin)}
-									<p class="text-[10px] font-mono mt-0.5 truncate" style="color: var(--oo-fg-tertiary);">
-										{usageHint(plugin)?.detail}
-									</p>
-								{/if}
-							</div>
-						</button>
-
-						<!-- Right: toggle + actions -->
-						<div class="flex items-center gap-2 shrink-0 ml-3">
-							<!-- Hooks badges -->
-							{#each plugin.hooks.slice(0, 3) as hook}
-								<span class="text-xs px-1.5 py-0.5 rounded"
-									style="background-color: var(--oo-bg-overlay); color: var(--oo-fg-muted);">
-									{hook}
-								</span>
-							{/each}
-							{#if plugin.hooks.length > 3}
-								<span class="text-xs" style="color: var(--oo-fg-muted);">
-									+{plugin.hooks.length - 3}
-								</span>
-							{/if}
-
-							<!-- Toggle -->
-							<button
-								on:click|stopPropagation={() => handleToggle(plugin)}
-								class="relative w-10 h-5 rounded-full transition-colors"
-								style="background-color: {plugin.state === 'enabled'
-									? 'var(--oo-switch-on)'
-									: 'var(--oo-switch-off)'};"
-								title="{plugin.state === 'enabled' ? 'Disable' : 'Enable'} plugin"
-							>
-								<span
-									class="absolute top-0.5 w-4 h-4 rounded-full transition-transform"
-									style="background-color: var(--oo-toggle-knob);
-										transform: translateX({plugin.state === 'enabled' ? '22px' : '2px'});"
-								></span>
-							</button>
-						</div>
+					<div class="px-4 py-3">
+						<PluginSwitch {plugin} on:changed={load} />
+						<p class="oo-plugin-about">{plugin.description}</p>
+						<TextButton
+							expanded={selectedPlugin?.name === plugin.name}
+							on:click={() => (selectedPlugin?.name === plugin.name ? closeDetails() : openDetails(plugin))}
+						>{selectedPlugin?.name === plugin.name ? 'Hide the settings' : 'Settings and permissions'}<span class="sr-only">{` of ${plugin.name}`}</span></TextButton>
 					</div>
 
 					<!-- Detail panel (expanded) -->
@@ -352,43 +231,14 @@
 								</div>
 							</div>
 
-							<!-- Hooks -->
-							{#if plugin.hooks.length > 0}
+							{#if plugin.commands.length > 0}
 								<div>
-									<span class="text-xs font-medium" style="color: var(--oo-fg-muted);">Hooks:</span>
-									<div class="flex flex-wrap gap-1 mt-1">
-										{#each plugin.hooks as hook}
-											<span class="text-xs px-2 py-0.5 rounded-full"
-												style="background-color: var(--oo-bg-overlay); color: var(--oo-fg-secondary);
-													border: 1px solid var(--oo-bd-subtle);">
-												{hook}
-											</span>
+									<span class="text-xs font-medium" style="color: var(--oo-fg-muted);">Commands, typed in a message:</span>
+									<ul class="oo-plugin-commands">
+										{#each plugin.commands as one (one.usage)}
+											<li><code>{one.usage}</code> {one.about}</li>
 										{/each}
-									</div>
-								</div>
-							{/if}
-
-							<!-- How to use -->
-							{#if usageHint(plugin)}
-								{@const hint = usageHint(plugin)}
-								<div class="rounded-lg px-3 py-2"
-									style="background-color: var(--oo-bg-overlay); border: 1px solid var(--oo-bd-subtle);">
-									<span class="text-xs font-medium" style="color: var(--oo-fg-muted);">How to use:</span>
-									{#if hint?.type === 'commands'}
-										<div class="flex flex-wrap gap-1.5 mt-1.5">
-											{#each (hint?.detail ?? '').split('  ') as cmd}
-												<code class="text-[11px] px-1.5 py-0.5 rounded font-mono"
-													style="background-color: var(--oo-bg-elevated); color: var(--oo-fg-secondary);
-														border: 1px solid var(--oo-bd-subtle);">
-													{cmd}
-												</code>
-											{/each}
-										</div>
-									{:else}
-										<p class="text-xs mt-1" style="color: var(--oo-fg-tertiary);">
-											{hint?.detail}
-										</p>
-									{/if}
+									</ul>
 								</div>
 							{/if}
 
@@ -401,7 +251,7 @@
 											<span class="text-xs px-2 py-0.5 rounded-full"
 												style="background-color: var(--oo-warning-bg); color: var(--oo-warning);
 													border: 1px solid var(--oo-warning-bd);">
-												{perm}
+												{permissionWords(perm)}
 											</span>
 										{/each}
 									</div>
@@ -418,57 +268,7 @@
 								</div>
 							{/if}
 
-							<!-- Config editor -->
-							{#if configLoading}
-								<p class="text-xs" style="color: var(--oo-fg-muted);">Loading config...</p>
-							{:else if pluginConfig}
-								<div>
-									<span class="text-xs font-medium" style="color: var(--oo-fg-muted);">Configuration:</span>
-									<textarea
-										bind:value={configEditorText}
-										rows="5"
-										class="w-full mt-1 px-3 py-2 rounded-lg text-xs font-mono"
-										style="background-color: var(--oo-input-bg); border: 1px solid var(--oo-input-bd);
-											color: var(--oo-fg-primary); resize: vertical;"
-										spellcheck="false"
-									></textarea>
-									<div class="flex gap-2 mt-2">
-										<button
-											on:click={handleSaveConfig}
-											disabled={savingConfig}
-											class="px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50"
-											style="background-color: var(--oo-acc-600); color: var(--oo-acc-50);"
-										>
-											{savingConfig ? 'Saving...' : 'Save Config'}
-										</button>
-										<button
-											on:click={closeDetails}
-											class="px-3 py-1.5 rounded-lg text-xs"
-											style="color: var(--oo-fg-muted); border: 1px solid var(--oo-bd-subtle);"
-										>
-											Close
-										</button>
-									</div>
-								</div>
-
-								<!-- Config schema hint -->
-								{#if pluginConfig.config_schema && Object.keys(pluginConfig.config_schema).length > 0}
-									<div class="text-xs" style="color: var(--oo-fg-muted);">
-										<span class="font-medium">Schema:</span>
-										{#each Object.entries(pluginConfig.config_schema) as [key, schema]}
-											<div class="ml-2 mt-0.5">
-												<span class="font-mono" style="color: var(--oo-fg-secondary);">{key}</span>
-												{#if typeof schema === 'object' && schema !== null}
-													<span> ({schema.type || 'any'}{schema.default !== undefined ? `, default: ${schema.default}` : ''})</span>
-													{#if schema.description}
-														<span> — {schema.description}</span>
-													{/if}
-												{/if}
-											</div>
-										{/each}
-									</div>
-								{/if}
-							{/if}
+							<PluginSettings name={plugin.name} />
 
 							<!-- Uninstall -->
 							<div class="pt-2" style="border-top: 1px solid var(--oo-bd-subtle);">
@@ -510,3 +310,32 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	.oo-plugin-about {
+		margin: var(--oo-space-1) 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-plugin-commands {
+		margin: var(--oo-space-1) 0 0;
+		padding: 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+		list-style: none;
+	}
+	.oo-plugin-commands code {
+		color: var(--oo-fg-primary);
+	}
+	.oo-plugins-blocked {
+		padding: var(--oo-space-3) var(--oo-space-4);
+		border-radius: var(--oo-radius-lg);
+		background-color: var(--oo-bg-elevated);
+		color: var(--oo-fg-primary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-plugins-blocked p {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+</style>

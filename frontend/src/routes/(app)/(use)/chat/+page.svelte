@@ -28,6 +28,7 @@
 	import InlineError from '$lib/ds/InlineError.svelte';
 	import Input from '$lib/ds/Input.svelte';
 	import Menu from '$lib/ds/Menu.svelte';
+	import SpecimenMark from '$lib/components/sheet/SpecimenMark.svelte';
 	import type { MenuItem } from '$lib/ds/types';
 	import { listConversations } from '$lib/api/conversations';
 	import {
@@ -296,6 +297,7 @@
 						{#each group.items as chat (chat.id)}
 							<li class="oo-chat-row">
 								<a class="oo-chat-link" href={`/chat/${chat.id}`}>
+									<SpecimenMark id={chat.id} made={chat.created_at} size="small" />
 									<span class="oo-chat-title">{titleOf(chat)}</span>
 									<span class="oo-chat-meta">
 										<span>{messagesOf(chat.message_count)}</span>

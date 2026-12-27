@@ -1,14 +1,23 @@
 name: scratchpad
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Persistent note-taking scratchpad. Save, list, search, and delete
-  notes via slash commands. Notes are stored in a local SQLite database
-  and displayed in a dedicated UI panel.
+  Keeps short notes, written and found by commands. They stay on this machine, unencrypted.
 entry_point: entry_point.py
 hooks:
   - tool_call
   - ui_panel
+commands:
+  - usage: "/note <text>"
+    about: Keep a note
+  - usage: "/notes"
+    about: List the notes
+  - usage: "/note search <words>"
+    about: Find a note
+  - usage: "/note delete <number>"
+    about: Delete a note
+  - usage: "/note export"
+    about: Every note, as Markdown
 dependencies: []
 permissions:
   - conversation_read

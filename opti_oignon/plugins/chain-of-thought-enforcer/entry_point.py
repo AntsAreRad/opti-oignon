@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 __plugin_name__: str = "chain-of-thought-enforcer"
-__plugin_version__: str = "1.0.0"
+__plugin_version__: str = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +276,7 @@ def hook_pre_inference(ctx: Any) -> dict[str, Any] | None:
                 user_text = msg.get("content", "")
                 break
 
+    user_text = user_text or ctx.data.get("message", "")
     if not user_text:
         return None
 
@@ -284,6 +285,10 @@ def hook_pre_inference(ctx: Any) -> dict[str, Any] | None:
         return None
 
     logger.debug("CoT enforcer: complex question detected, injecting instruction")
+
+    # The chat hands the question alone: the instruction follows it.
+    if not prompt and not messages:
+        return {"message": f"{user_text}\n\n{template}", "_cot_injected": True}
 
     # Inject into system message
     system_message = ctx.data.get("system_message", "")

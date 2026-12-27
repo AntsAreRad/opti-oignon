@@ -42,7 +42,7 @@
   (Appearance), the account menu (Account) and the notification history.
 -->
 <script lang="ts">
-	import { onMount, setContext, tick, type ComponentType } from 'svelte';
+	import { onDestroy, onMount, setContext, tick, type ComponentType } from 'svelte';
 	import { writable } from 'svelte/store';
 	import { page } from '$app/stores';
 	import { goto, afterNavigate } from '$app/navigation';
@@ -62,6 +62,8 @@
 	import SecurityGrade from '$lib/components/settings/SecurityGrade.svelte';
 	import { getFeatureMap } from '$lib/api/featureCheck';
 	import { scrollBehavior } from '$lib/motion';
+	import { style } from '$lib/stores/preferences';
+	import { isPhone } from '$lib/stores/ui';
 	import { DESTINATIONS } from '$lib/nav/destinations';
 	import { searchSettings, settingsIndex } from '$lib/settings/search';
 	import {
@@ -95,6 +97,8 @@
 		CompressionSettings: () => import('$lib/components/panels/CompressionSettings.svelte'),
 		ContextOptimizerPanel: () => import('$lib/components/settings/ContextOptimizerPanel.svelte'),
 		HumanizerPanel: () => import('$lib/components/panels/HumanizerPanel.svelte'),
+		InstalledModels: () => import('$lib/components/workshop/InstalledModels.svelte'),
+		ServerSwitches: () => import('$lib/components/workshop/ServerSwitches.svelte'),
 		ModelHealthWidget: () => import('$lib/components/settings/ModelHealthWidget.svelte'),
 		ModelProfilePanel: () => import('$lib/components/panels/ModelProfilePanel.svelte'),
 		ModelAssignment: () => import('$lib/components/panels/ModelAssignment.svelte'),
@@ -171,8 +175,12 @@
 		GROUPS.filter((g) => g.embeddedIn).map((g) => [g.id, g.embeddedIn as string])
 	);
 
+	/** What a page is opened for most stands before its other panels. */
+	const LEAD = 'installed-models';
+
 	function groupsOf(inSpace: 'use' | 'workshop', inSection: string | null): Group[] {
-		return GROUPS.filter((g) => !g.retired && !g.embeddedIn && g.space === inSpace && g.section === inSection);
+		const here = GROUPS.filter((g) => !g.retired && !g.embeddedIn && g.space === inSpace && g.section === inSection);
+		return [...here.filter((g) => g.id === LEAD), ...here.filter((g) => g.id !== LEAD)];
 	}
 
 	/** The introductions a section renders, each with the groups it renders there. */
@@ -198,6 +206,11 @@
 					}
 				];
 	$: title = space === 'use' ? 'Preferences' : pageSections[0].label;
+	// On the sheet Preferences shows one section at a time, chosen from a list beside it.
+	$: sheet = $style === 'sheet' && !$isPhone;
+	$: listed = sheet && space === 'use';
+	let chosen = PREFERENCES_SECTIONS[0].id;
+	$: chosenLabel = pageSections.find((s) => s.id === chosen)?.label.toLowerCase() ?? '';
 	$: pageGroupIds = pageSections.flatMap((s) => s.groups.map((g) => g.id));
 
 	// -- The groups' context: their level, whether they fold, which is open. --
@@ -315,25 +328,61 @@
 		});
 	}
 
+	let hold: (() => void) | null = null;
+
+	/** Where every section stands on one page, the one the address names comes into view, and stays there while the
+	    panels above it load, until the reader moves the page or a moment has passed. */
+	async function revealSection(id: string) {
+		if (typeof document === 'undefined') return;
+		hold?.();
+		await tick();
+		const section = document.getElementById(`oo-hub-${id}`);
+		if (!section?.parentElement) return;
+		const show = () => section.scrollIntoView();
+		const grown = new ResizeObserver(show);
+		const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+		const release = () => {
+			grown.disconnect();
+			clearTimeout(timer);
+			for (const move of moves) window.removeEventListener(move, release);
+			hold = null;
+		};
+		const timer = setTimeout(release, 4000);
+		hold = release;
+		for (const move of moves) window.addEventListener(move, release, { passive: true });
+		grown.observe(section.parentElement);
+		show();
+	}
+
 	/** A page reached: the group the address names opens, and comes into view. */
 	function arrive(url: URL | null) {
 		const target = openOnArrival(url?.searchParams.get('g') ?? null, pageGroupIds, HOST_OF);
 		if (space === 'workshop') open.set(target);
+		const wanted = url?.searchParams.get('s');
+		const held = pageSections.find((s) => (target ? s.groups.some((g) => g.id === target) : s.id === wanted));
+		if (space === 'use') chosen = (held ?? pageSections[0]).id;
 		if (target && url?.searchParams.has('g')) revealGroup(target);
+		else if (held && wanted && !listed) revealSection(held.id);
 	}
 
 	afterNavigate(({ from, to }) => {
+		// The first page the app opens comes from an origin with no address;
+		// an error here would keep the router from starting, and every link
+		// would load the whole app again.
+		const came = from?.url?.pathname;
 		// The words follow the address: another page, or a link with other
 		// words, replaces them; the address the search itself wrote does not.
 		const q = to?.url.searchParams.get('q') ?? '';
 		leaving = false;
-		if (!from || from.url.pathname !== to?.url.pathname || q !== words.trim()) words = q;
+		if (came !== to?.url.pathname || q !== words.trim()) words = q;
 		const own = wrote !== null && !!to && `${to.url.pathname}${to.url.search}` === wrote;
 		wrote = null;
 		if (own) return;
-		if (!from || from.url.pathname !== to?.url.pathname) edited.set(new Set());
+		if (came !== to?.url.pathname) edited.set(new Set());
 		arrive(to?.url ?? null);
 	});
+
+	onDestroy(() => hold?.());
 
 	onMount(async () => {
 		try {
@@ -344,14 +393,18 @@
 	});
 </script>
 
-<div class="oo-hub" data-space={space} bind:this={hubEl}>
+<svelte:head>
+	<title>{title}</title>
+</svelte:head>
+
+<div class="oo-hub" data-space={space} data-listed={listed ? 'true' : undefined} data-searching={query ? 'true' : undefined} bind:this={hubEl}>
 	<header class="oo-hub-head">
-		<h1 class="oo-hub-title" id={TITLE_ID}>{title}</h1>
+		<h1 class="oo-hub-title" id={TITLE_ID}>{title}{#if listed}, <span class="oo-title-aside">{chosenLabel}</span>{/if}</h1>
 		<div class="oo-hub-search">
 			<Input
 				label="Search every setting"
 				hideLabel
-				placeholder="Search every setting (theme, cascading, TOTP, chunk size...)"
+				placeholder={sheet ? 'Search every setting' : 'Search every setting (theme, cascading, TOTP, chunk size...)'}
 				iconLeft="search"
 				bind:value={words}
 				on:keydown={onSearchKey}
@@ -405,19 +458,28 @@
 		</section>
 	{/if}
 
+	{#if listed && !query}
+		<nav class="oo-hub-sections" aria-label="Preferences">
+			{#each pageSections as s (s.id)}
+				<a href={`/preferences?s=${s.id}`} aria-current={s.id === chosen ? 'true' : undefined}>{s.label}</a>
+			{/each}
+		</nav>
+	{/if}
+
 	<!-- The page's groups, hidden while the search shows its results: an
 	     open or used group keeps its panel, and its draft, through a search. -->
 	<div class="oo-hub-pages" hidden={!!query}>
 		{#each pageSections as s (s.id)}
 			<section
 				class="oo-hub-section"
+				hidden={listed && s.id !== chosen}
 				aria-labelledby={space === 'workshop' ? TITLE_ID : `oo-hub-${s.id}`}
 			>
 				{#if space === 'use'}
 					<div class="oo-hub-section-head">
 						<h2 class="oo-hub-section-title" id={`oo-hub-${s.id}`}>{s.label}</h2>
 						{#if s.id === 'appearance'}
-							<ThemeSwitcher />
+							{#if !sheet}<ThemeSwitcher />{/if}
 						{:else if s.id === 'account'}
 							<UserMenu />
 						{/if}
@@ -498,6 +560,10 @@
 	}
 	.oo-hub-search > :global(.oo-field) {
 		flex: 1;
+	}
+
+	.oo-hub-sections > a[aria-current] {
+		font-weight: 600;
 	}
 
 	.oo-hub-section + .oo-hub-section {

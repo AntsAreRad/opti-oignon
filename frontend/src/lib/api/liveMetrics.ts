@@ -1,7 +1,7 @@
 /**
  * API client for the live inference metrics (the server's /api/metrics
- * routes): the snapshot the chat's metrics overlay polls while a reply is
- * generated.
+ * routes): the snapshot the Inspector's Context tab asks for while a
+ * reply is generated.
  */
 
 import { apiGet } from './client';

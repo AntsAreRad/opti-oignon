@@ -1,24 +1,21 @@
 name: tone-shifter
-version: "1.0.0"
+version: "1.1.0"
 author: Opti-Oignon
 description: >
-  Transforms LLM response tone via rule-based text processing.
-  Supports multiple modes: academic, casual, eli5, formal, concise,
-  and verbose. Each mode applies a set of regex and string replacement
-  rules sequentially. No re-inference needed — pure post-processing.
+  Changes the tone of the answers. Choose the tone in its settings: it does nothing until then.
 entry_point: entry_point.py
 hooks:
   - post_inference
 dependencies: []
-permissions: []
+permissions:
+  - inference_content
 min_opti_version: "1.10.0"
 config_schema:
   active_mode:
     type: string
     default: "none"
-    description: >
-      Active tone mode. One of: none, academic, casual, eli5, formal,
-      concise, verbose. Set to 'none' to disable.
+    enum: [none, academic, casual, eli5, formal, concise, verbose]
+    description: The tone given to the answers; none leaves them as they are
   custom_rules:
     type: object
     default: {}

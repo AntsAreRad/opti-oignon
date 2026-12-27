@@ -13,6 +13,10 @@
   is open the header and the page behind it are inert, focus moves into it,
   and it goes back to the opener when the drawer shuts.
 
+  On a phone lib/nav/phone.ts says which header a page wears and which tabs
+  the bar at its foot holds; the sheet keeps clear of that bar by
+  `--oo-tabbar-h`, so no page has to know of it.
+
   At every width the shell keeps clear of the safe areas (a notch, rounded
   corners, the home indicator): the sidebar and the sheet read the insets
   of their edges, and on a phone the header and the drawer do.
@@ -27,22 +31,29 @@
 	import IconButton from '$lib/ds/IconButton.svelte';
 	import Sidebar from './Sidebar.svelte';
 	import PhoneHeader from './PhoneHeader.svelte';
+	import PhoneTabBar from './PhoneTabBar.svelte';
 	import { DESTINATIONS, visibleDestinations } from '$lib/nav/destinations';
 	import { destinationFor } from '$lib/nav/active';
-	import { rememberRoute } from '$lib/nav/space';
+	import { phoneFrame } from '$lib/nav/phone';
+	import { rememberRoute, spaceOf } from '$lib/nav/space';
+	import { refreshSecurityMode } from '$lib/stores/securityMode';
 	import { lastRoutes } from '$lib/stores/lastRoutes';
-	import { isPhone, sidebarOpen, toggleSidebar } from '$lib/stores/ui';
+	import { isPhone, PHONE_QUERY, sidebarOpen, toggleSidebar } from '$lib/stores/ui';
 
 	const DRAWER = 'oo-drawer';
-	const PHONE_QUERY = '(max-width: 767.98px)';
 
 	$: pathname = $page.url?.pathname ?? '/';
 	$: route = pathname + ($page.url?.search ?? '');
 	$: lastRoutes.update((last) => rememberRoute(last, route));
-	$: title = destinationFor(pathname, visibleDestinations(DESTINATIONS, { componion: true }))?.label ?? 'Opti-Oignon';
+	$: shown = visibleDestinations(DESTINATIONS, { componion: true });
+	$: title = destinationFor(pathname, shown)?.label ?? 'Opti-Oignon';
+
+	$: frame = phoneFrame(pathname, spaceOf(pathname) ?? 'use', shown);
+	$: tabs = $isPhone ? frame.tabs : [];
 
 	let drawerPanel: HTMLElement | undefined;
 	let wasOpen = false;
+	let cameFrom: Element | null = null;
 
 	function closeDrawer() {
 		sidebarOpen.set(false);
@@ -57,14 +68,19 @@
 	/** And back to the opener that controls it when it shuts. */
 	async function focusBackToOpener() {
 		await tick();
-		document.querySelector<HTMLElement>(`[aria-controls="${DRAWER}"]`)?.focus();
+		const opener = document.querySelector<HTMLElement>(`[aria-controls="${DRAWER}"]`);
+		// Home's and a conversation's header have no opener: back to where the reader was, or to the header.
+		const back = cameFrom?.isConnected && cameFrom !== document.body ? (cameFrom as HTMLElement) : null;
+		(opener ?? back ?? document.querySelector<HTMLElement>('.oo-phone-header button'))?.focus();
 	}
 
 	$: drawerOpen = $isPhone && $sidebarOpen;
 	$: if (typeof document !== 'undefined' && drawerOpen !== wasOpen) {
 		wasOpen = drawerOpen;
-		if (drawerOpen) void focusIntoDrawer();
-		else if ($isPhone) void focusBackToOpener();
+		if (drawerOpen) {
+			cameFrom = document.activeElement;
+			void focusIntoDrawer();
+		} else if ($isPhone) void focusBackToOpener();
 	}
 
 	function closeOnEscape(event: KeyboardEvent) {
@@ -76,6 +92,8 @@
 	});
 
 	onMount(() => {
+		// The drawer's card reads it on a desktop; a phone's drawer may never open.
+		void refreshSecurityMode();
 		const query = window.matchMedia(PHONE_QUERY);
 		const follow = (phone: boolean) => {
 			isPhone.set(phone);
@@ -91,10 +109,10 @@
 
 <svelte:window on:keydown={closeOnEscape} />
 
-<div class="oo-shell" data-phone={$isPhone ? 'true' : 'false'}>
+<div class="oo-shell" data-phone={$isPhone ? 'true' : 'false'} data-tabs={tabs.length ? 'true' : undefined}>
 	{#if $isPhone}
 		<div class="oo-phone-top" inert={drawerOpen || undefined}>
-			<PhoneHeader {title} open={$sidebarOpen} drawer={DRAWER} onToggle={toggleSidebar} />
+			<PhoneHeader variant={frame.header} {title} open={$sidebarOpen} drawer={DRAWER} onToggle={toggleSidebar} />
 		</div>
 		<div id={DRAWER} class="oo-drawer" hidden={!$sidebarOpen}>
 			{#if $sidebarOpen}
@@ -118,10 +136,16 @@
 			<slot />
 		</main>
 	</div>
+	{#if tabs.length}
+		<div class="oo-phone-foot" inert={drawerOpen || undefined}>
+			<PhoneTabBar {tabs} {pathname} />
+		</div>
+	{/if}
 </div>
 
 <style>
 	.oo-shell {
+		position: relative;
 		display: flex;
 		height: 100vh;
 		height: 100dvh;
@@ -162,7 +186,7 @@
 		margin: 0;
 		border-radius: var(--oo-radius-2xl) var(--oo-radius-2xl) 0 0;
 		box-shadow: none;
-		padding-bottom: env(safe-area-inset-bottom, 0px);
+		padding-bottom: calc(var(--oo-tabbar-h) + env(safe-area-inset-bottom, 0px));
 	}
 
 	.oo-main {
@@ -215,7 +239,8 @@
 		flex: 1;
 		min-height: 0;
 	}
-	.oo-phone-top {
+	.oo-phone-top,
+	.oo-phone-foot {
 		display: contents;
 	}
 </style>

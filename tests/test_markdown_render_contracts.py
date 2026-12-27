@@ -196,6 +196,7 @@ BUDGET_S = {
     "test_mk24_plain_text_collapses_by_whole_lines_and_a_first_block_is_never_cut[ssr]": 1.0,
     "test_mk25_the_renderers_type_never_computes_under_twelve_pixels": 1.0,
     "test_mk26_a_task_box_sits_beside_its_text_and_a_rule_is_drawn": 1.0,
+    "test_mk6b_code_this_machine_can_run_is_offered_to_the_code_panel": 2.0,
 }
 
 _LIB = "frontend/src/lib/markdown"
@@ -1083,6 +1084,51 @@ def test_mk6_a_code_block_is_open_only_while_its_last_fence_streams(half):
         f"characters of [A-Za-z0-9+#.-]: {labels}"
     )
     assert _code_blocks(_tree("    indented"))[0]["lang"] == ""
+
+
+def test_mk6b_code_this_machine_can_run_is_offered_to_the_code_panel():
+    """The static half of mk6, with the button that hands Python, R and shell code to the Code panel."""
+    unterminated = "para\n\n```python\ndef f():\n  pass"
+    figures = {}
+    for key, source, streaming in (
+        ("open", unterminated, True),
+        ("finished", unterminated, False),
+        ("terminated", "```js\nx\n```", True),
+        ("indented", "para\n\n    indented", True),
+    ):
+        found = list(_dom(_render(source, streaming)).iter("figure"))
+        assert len(found) == 1, f"{key}: one figure per code block: {found}"
+        figures[key] = found[0]
+    buttons = {key: [b.text() for b in figure.iter("button")] for key, figure in figures.items()}
+    assert buttons == {
+        "open": [], "finished": ["Open to run the code", "Copy code"], "terminated": ["Copy code"],
+        "indented": ["Copy code"],
+    }, f"both are absent only while the last fence streams: {buttons}"
+    captions = {
+        key: [c.text() for c in figure.iter("figcaption")] for key, figure in figures.items()
+    }
+    assert captions["open"][0].startswith("python"), captions
+    assert captions["terminated"][0].startswith("js"), captions
+    for key, figure in figures.items():
+        code = [pre.text() for pre in figure.iter("pre")]
+        assert code == [{"terminated": "x", "indented": "indented"}.get(key, "def f():\n  pass")], (
+            f"{key}: the code is shown as written: {code}"
+        )
+        assert [pre.get("tabindex") for pre in figure.iter("pre")] == ["0"], (
+            f"{key}: the code scrolls and takes the focus"
+        )
+    # The figure is named by its label alone, not by the caption's
+    # status and button.
+    root = _dom(_render("```js\na\n```\n\n```\nb\n```"))
+    names = []
+    for figure in root.iter("figure"):
+        ident = figure.get("aria-labelledby")
+        labels = [e for e in root.iter() if ident and e.get("id") == ident]
+        names.append((ident, [label.text() for label in labels]))
+    assert [name for _ident, name in names] == [["js"], ["Code"]], (
+        f"each figure is named by its own label, and only by it: {names}"
+    )
+    assert names[0][0] != names[1][0], f"each figure has its own label: {names}"
 
 
 # ---------------------------------------------------------------------------

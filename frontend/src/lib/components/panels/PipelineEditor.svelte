@@ -1,363 +1,252 @@
 <!--
-  PipelineEditor.svelte
-  Editeur visuel de pipelines d'execution.
-  Permet de creer, modifier, reordonner les etapes d'un pipeline
-  base sur les types de l'agentic executor.
+  PipelineEditor.svelte -- a pipeline's steps, one under the other: read, or
+  written. A step opens to show what it is asked, the model it runs on and
+  when it runs; it moves by its buttons, or dragged by its row.
 -->
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
-	import type { ExecStepInfo, ExecStepTypeInfo } from '$lib/types';
+	import { createEventDispatcher, onMount } from 'svelte';
+	import { Button, Checkbox, IconButton, Input, Select } from '$lib/ds';
+	import Icon from '$lib/ds/Icon.svelte';
+	import { STEP_KINDS, kindName } from '$lib/chat/stepKinds';
+	import { availableModels, loadOptions } from '$lib/stores/chatOptions';
+	import type { ExecStepInfo } from '$lib/types';
 
 	export let steps: ExecStepInfo[] = [];
-	export let stepTypes: ExecStepTypeInfo[] = [];
-	export let readOnly: boolean = false;
+	export let readOnly = false;
 
-	const dispatch = createEventDispatcher<{
-		change: { steps: ExecStepInfo[] };
-	}>();
-
-	let expandedStep: number | null = null;
-	let dragIndex: number | null = null;
-	let dragOverIndex: number | null = null;
-
-	// Couleurs par type de step
-	const STEP_COLORS: Record<string, string> = {
-		direct: 'var(--oo-pipe-direct)',
-		tools: 'var(--oo-pipe-tools)',
-		think: 'var(--oo-pipe-think)',
-		think_tools: 'var(--oo-pipe-think)',
-		web_search: 'var(--oo-pipe-search)',
-		code_verify: 'var(--oo-pipe-code)',
-		reasoning: 'var(--oo-pipe-reason)',
-		consensus: 'var(--oo-pipe-consensus)',
-		self_correct: 'var(--oo-pipe-correct)',
+	const dispatch = createEventDispatcher<{ change: { steps: ExecStepInfo[] } }>();
+	const CONDITIONS: Record<string, string> = {
+		if_code_detected: 'Only when the message holds code',
+		if_long_input: 'Only when the message is long'
 	};
+	const KINDS = Object.entries(STEP_KINDS).map(([value, kind]) => ({ value, label: kind.name }));
+	const WHEN = [{ value: '', label: 'Always' }, ...Object.entries(CONDITIONS).map(([value, label]) => ({ value, label }))];
 
-	function getStepColor(type: string): string {
-		return STEP_COLORS[type] || 'var(--oo-fg-muted)';
+	let open: number | null = null;
+	let held: number | null = null;
+	let over: number | null = null;
+
+	onMount(() => {
+		if (!readOnly && $availableModels.length === 0) void loadOptions();
+	});
+
+	function modelsFor(chosen: string | null) {
+		const names = $availableModels.filter((one) => one.writes_text !== false).map((one) => one.name);
+		if (chosen && !names.includes(chosen)) names.unshift(chosen);
+		return [{ value: '', label: 'The one that suits the step' }, ...names.map((name) => ({ value: name, label: name }))];
 	}
 
-	function getStepDescription(type: string): string {
-		const found = stepTypes.find(st => st.type === type);
-		return found?.description || '';
+	function give(next: ExecStepInfo[]) {
+		steps = next;
+		dispatch('change', { steps: next });
 	}
 
-	function emitChange() {
-		dispatch('change', { steps: [...steps] });
+	function set(at: number, change: Partial<ExecStepInfo>) {
+		give(steps.map((step, i) => (i === at ? { ...step, ...change } : step)));
 	}
 
-	function addStep() {
-		const newStep: ExecStepInfo = {
-			step_type: 'direct',
-			label: 'Step ' + (steps.length + 1),
-			model_override: null,
-			parameters: {},
-			condition: null,
-			pass_previous_output: true,
-		};
-		steps = [...steps, newStep];
-		expandedStep = steps.length - 1;
-		emitChange();
+	const typed = (event: Event) => (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+
+	function add() {
+		give([
+			...steps,
+			{ step_type: 'direct', label: `Step ${steps.length + 1}`, model_override: null, parameters: {}, condition: null, pass_previous_output: true, instructions: '' }
+		]);
+		open = steps.length - 1;
 	}
 
-	function removeStep(index: number) {
-		steps = steps.filter((_, i) => i !== index);
-		if (expandedStep === index) expandedStep = null;
-		else if (expandedStep !== null && expandedStep > index) expandedStep--;
-		emitChange();
+	function move(from: number, to: number) {
+		if (to < 0 || to >= steps.length || from === to) return;
+		const next = [...steps];
+		next.splice(to, 0, ...next.splice(from, 1));
+		if (open === from) open = to;
+		else open = null;
+		give(next);
 	}
 
-	function moveStep(index: number, direction: number) {
-		const newIdx = index + direction;
-		if (newIdx < 0 || newIdx >= steps.length) return;
-		const copy = [...steps];
-		[copy[index], copy[newIdx]] = [copy[newIdx], copy[index]];
-		steps = copy;
-		if (expandedStep === index) expandedStep = newIdx;
-		else if (expandedStep === newIdx) expandedStep = index;
-		emitChange();
-	}
-
-	function updateStep(index: number, field: string, value: any) {
-		const copy = [...steps];
-		copy[index] = { ...copy[index], [field]: value };
-		// Auto-label quand on change le type
-		if (field === 'step_type' && copy[index].label === steps[index].label) {
-			const typeLabel = (value as string).replace(/_/g, ' ');
-			copy[index].label = typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1);
-		}
-		steps = copy;
-		emitChange();
-	}
-
-	function toggleExpand(index: number) {
-		expandedStep = expandedStep === index ? null : index;
-	}
-
-	// Drag-and-drop handlers
-	function onDragStart(event: DragEvent, index: number) {
-		if (readOnly) return;
-		dragIndex = index;
-		if (event.dataTransfer) {
-			event.dataTransfer.effectAllowed = 'move';
-			event.dataTransfer.setData('text/plain', String(index));
-		}
-	}
-
-	function onDragOver(event: DragEvent, index: number) {
-		if (readOnly || dragIndex === null) return;
-		event.preventDefault();
-		dragOverIndex = index;
-	}
-
-	function onDragLeave() {
-		dragOverIndex = null;
-	}
-
-	function onDrop(event: DragEvent, targetIndex: number) {
-		if (readOnly || dragIndex === null) return;
-		event.preventDefault();
-		if (dragIndex !== targetIndex) {
-			const copy = [...steps];
-			const [removed] = copy.splice(dragIndex, 1);
-			copy.splice(targetIndex, 0, removed);
-			steps = copy;
-			if (expandedStep === dragIndex) expandedStep = targetIndex;
-			emitChange();
-		}
-		dragIndex = null;
-		dragOverIndex = null;
-	}
-
-	function onDragEnd() {
-		dragIndex = null;
-		dragOverIndex = null;
+	function drop(to: number) {
+		if (held !== null) move(held, to);
+		held = null;
+		over = null;
 	}
 </script>
 
-<div class="space-y-1.5">
+<ol class="oo-steps">
 	{#each steps as step, i (i)}
-		<div
-			class="rounded-lg overflow-hidden transition-all duration-150"
-			style="border: 1px solid {dragOverIndex === i ? getStepColor(step.step_type) : 'var(--oo-bd-default)'}; 
-				background-color: var(--oo-bg-surface);
-				opacity: {dragIndex === i ? '0.5' : '1'};"
-			draggable={!readOnly}
-			on:dragstart={(e) => onDragStart(e, i)}
-			on:dragover={(e) => onDragOver(e, i)}
-			on:dragleave={onDragLeave}
-			on:drop={(e) => onDrop(e, i)}
-			on:dragend={onDragEnd}
-			role="listitem"
+		<li
+			class="oo-steps-one"
+			data-over={over === i && held !== i ? 'true' : undefined}
+			on:dragover={(event) => {
+				if (held === null) return;
+				event.preventDefault();
+				over = i;
+			}}
+			on:drop|preventDefault={() => drop(i)}
 		>
-			<!-- Step header -->
-			<button
-				class="w-full flex items-center gap-2 px-3 py-2 text-left transition-colors"
-				style="background-color: transparent;"
-				on:click={() => toggleExpand(i)}
+			<div
+				class="oo-steps-row"
+				role="group"
+				aria-label="Step {i + 1}, {step.label}"
+				draggable={!readOnly}
+				on:dragstart={(event) => {
+					held = i;
+					event.dataTransfer?.setData('text/plain', String(i));
+				}}
+				on:dragend={() => {
+					held = null;
+					over = null;
+				}}
 			>
-				<!-- Drag handle -->
-				{#if !readOnly}
-					<span class="cursor-grab shrink-0" style="color: var(--oo-fg-faint);">
-						<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-							<circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
-							<circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
-							<circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
-						</svg>
-					</span>
-				{/if}
-
-				<!-- Step number + color indicator -->
-				<span
-					class="inline-flex items-center justify-center w-5 h-5 rounded-full text-xs font-mono shrink-0"
-					style="background-color: color-mix(in srgb, {getStepColor(step.step_type)} 12%, transparent); color: {getStepColor(step.step_type)};"
-				>
-					{i + 1}
-				</span>
-
-				<!-- Label and type -->
-				<div class="flex-1 min-w-0">
-					<div class="text-xs font-medium truncate" style="color: var(--oo-fg-primary);">
-						{step.label || 'Unnamed'}
-					</div>
-					<div class="text-xs truncate" style="color: var(--oo-fg-muted);">
-						{step.step_type}
-						{#if step.model_override}
-							<span style="color: var(--oo-fg-tertiary);"> - {step.model_override}</span>
-						{/if}
-						{#if step.condition}
-							<span style="color: var(--oo-acc-400);"> [{step.condition}]</span>
-						{/if}
-					</div>
-				</div>
-
-				<!-- Connector arrow (sauf dernier) -->
-				{#if i < steps.length - 1}
-					<span class="shrink-0 text-xs" style="color: var(--oo-fg-faint);">
-						<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-							<path d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-						</svg>
-					</span>
-				{/if}
-
-				<!-- Expand chevron -->
-				{#if !readOnly}
-					<svg
-						class="w-3.5 h-3.5 shrink-0 transition-transform"
-						class:rotate-180={expandedStep === i}
-						style="color: var(--oo-fg-muted);"
-						fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"
+				<span class="oo-steps-n">{i + 1}</span>
+				<button type="button" class="oo-steps-open" aria-expanded={open === i} on:click={() => (open = open === i ? null : i)}>
+					<span class="oo-steps-name">{step.label || kindName(step.step_type)}</span>
+					<span class="oo-steps-kind"
+						>{kindName(step.step_type)}{#if step.condition}, {(CONDITIONS[step.condition] ?? step.condition).toLowerCase()}{/if}</span
 					>
-						<path d="M19 9l-7 7-7-7" />
-					</svg>
+				</button>
+				{#if !readOnly}
+					<IconButton icon="chevron-up" label="Move {step.label} up" disabled={i === 0} on:click={() => move(i, i - 1)} />
+					<IconButton icon="chevron-down" label="Move {step.label} down" disabled={i === steps.length - 1} on:click={() => move(i, i + 1)} />
+				{:else}
+					<span class="oo-steps-mark"><Icon name={open === i ? 'chevron-up' : 'chevron-down'} size="sm" /></span>
 				{/if}
-			</button>
-
-			<!-- Expanded editor -->
-			{#if expandedStep === i && !readOnly}
-				<div class="px-3 pb-3 space-y-2.5" style="border-top: 1px solid var(--oo-bd-subtle);">
-					<!-- Type selector -->
-					<div class="mt-2.5">
-						<label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">
-							Step Type
-						</label>
-						<select
+			</div>
+			{#if open === i}
+				<div class="oo-steps-body">
+					{#if readOnly}
+						<p class="oo-steps-said">{step.instructions || STEP_KINDS[step.step_type]?.does || kindName(step.step_type)}</p>
+						<p class="oo-steps-kind">Model: {step.model_override || 'the one that suits the step'}</p>
+						{#if i > 0 && !step.pass_previous_output}<p class="oo-steps-kind">It does not read the steps before it.</p>{/if}
+					{:else}
+						<Input label="Name" size="sm" value={step.label} on:change={(event) => set(i, { label: typed(event) })} />
+						<Select
+							label="What it does"
+							size="sm"
+							searchable={false}
+							options={KINDS}
 							value={step.step_type}
-							on:change={(e) => updateStep(i, 'step_type', e.currentTarget.value)}
-							class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none"
-							style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary);
-								border: 1px solid var(--oo-input-bd);"
-						>
-							{#each stepTypes as st}
-								<option value={st.type}>{st.type} - {st.description}</option>
-							{/each}
-							{#if !stepTypes.find(st => st.type === step.step_type)}
-								<option value={step.step_type}>{step.step_type}</option>
-							{/if}
-						</select>
-					</div>
-
-					<!-- Label -->
-					<div>
-						<label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">
-							Label
-						</label>
-						<input
-							type="text"
-							value={step.label}
-							on:input={(e) => updateStep(i, 'label', e.currentTarget.value)}
-							class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none"
-							style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary);
-								border: 1px solid var(--oo-input-bd);"
-							placeholder="Step label"
+							hint={STEP_KINDS[step.step_type]?.does}
+							on:change={(event) => set(i, { step_type: String(event.detail) })}
 						/>
-					</div>
-
-					<!-- Model override -->
-					<div>
-						<label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">
-							Model Override (optional)
-						</label>
-						<input
-							type="text"
-							value={step.model_override || ''}
-							on:input={(e) => updateStep(i, 'model_override', e.currentTarget.value || null)}
-							class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none font-mono"
-							style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary);
-								border: 1px solid var(--oo-input-bd);"
-							placeholder="Leave empty for default"
+						<Input
+							type="textarea"
+							label="Instructions"
+							size="sm"
+							rows={4}
+							value={step.instructions ?? ''}
+							placeholder="Reread the draft. Cut what repeats, keep the figures."
+							on:change={(event) => set(i, { instructions: typed(event) })}
 						/>
-					</div>
-
-					<!-- Condition -->
-					<div>
-						<label class="block text-xs mb-1" style="color: var(--oo-fg-tertiary);">
-							Condition (optional)
-						</label>
-						<select
-							value={step.condition || ''}
-							on:change={(e) => updateStep(i, 'condition', e.currentTarget.value || null)}
-							class="w-full rounded-md px-2.5 py-1.5 text-xs outline-none"
-							style="background-color: var(--oo-input-bg); color: var(--oo-fg-secondary);
-								border: 1px solid var(--oo-input-bd);"
-						>
-							<option value="">Always execute</option>
-							<option value="if_code_detected">If code detected</option>
-							<option value="if_long_input">If long input (&gt;500 chars)</option>
-						</select>
-					</div>
-
-					<!-- Pass previous output toggle -->
-					<label class="flex items-center gap-2 cursor-pointer">
-						<input
-							type="checkbox"
-							checked={step.pass_previous_output}
-							on:change={(e) => updateStep(i, 'pass_previous_output', e.currentTarget.checked)}
-							class="rounded"
-							style="accent-color: var(--oo-acc-400);"
+						<Select
+							label="Model"
+							size="sm"
+							options={modelsFor(step.model_override)}
+							value={step.model_override ?? ''}
+							on:change={(event) => set(i, { model_override: String(event.detail) || null })}
 						/>
-						<span class="text-xs" style="color: var(--oo-fg-tertiary);">
-							Pass previous step output
-						</span>
-					</label>
-
-					<!-- Actions: move / remove -->
-					<div class="flex items-center gap-1 pt-1">
-						<button
-							on:click|stopPropagation={() => moveStep(i, -1)}
-							disabled={i === 0}
-							class="p-1 rounded transition-colors disabled:opacity-30"
-							style="color: var(--oo-fg-tertiary);"
-							title="Move up"
-						>
-							<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-								<path d="M5 15l7-7 7 7" />
-							</svg>
-						</button>
-						<button
-							on:click|stopPropagation={() => moveStep(i, 1)}
-							disabled={i === steps.length - 1}
-							class="p-1 rounded transition-colors disabled:opacity-30"
-							style="color: var(--oo-fg-tertiary);"
-							title="Move down"
-						>
-							<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-								<path d="M19 9l-7 7-7-7" />
-							</svg>
-						</button>
-						<div class="flex-1" />
-						{#if steps.length > 1}
-							<button
-								on:click|stopPropagation={() => removeStep(i)}
-								class="flex items-center gap-1 text-xs px-2 py-0.5 rounded transition-colors"
-								style="color: var(--oo-error);"
-								title="Remove step"
-							>
-								<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-									<path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-								</svg>
-								Remove
-							</button>
+						<Select
+							label="When it runs"
+							size="sm"
+							searchable={false}
+							options={WHEN}
+							value={step.condition ?? ''}
+							on:change={(event) => set(i, { condition: String(event.detail) || null })}
+						/>
+						{#if i > 0}
+							<Checkbox
+								label="It reads what the steps before it wrote"
+								checked={step.pass_previous_output}
+								on:change={(event) => set(i, { pass_previous_output: event.detail })}
+							/>
 						{/if}
-					</div>
+						{#if steps.length > 1}
+							<div>
+								<Button
+									size="sm"
+									variant="danger"
+									on:click={() => {
+										open = null;
+										give(steps.filter((_, at) => at !== i));
+									}}>Remove this step</Button
+								>
+							</div>
+						{/if}
+					{/if}
 				</div>
 			{/if}
-		</div>
+		</li>
 	{/each}
+</ol>
+{#if !readOnly}<div class="oo-steps-add"><Button size="sm" iconLeft="plus" on:click={add}>Add a step</Button></div>{/if}
 
-	<!-- Add step button -->
-	{#if !readOnly}
-		<button
-			on:click={addStep}
-			class="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs
-				transition-colors"
-			style="border: 1px dashed var(--oo-bd-default); color: var(--oo-acc-400);
-				background-color: transparent;"
-		>
-			<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-				<path d="M12 4v16m8-8H4" />
-			</svg>
-			Add Step
-		</button>
-	{/if}
-</div>
+<style>
+	.oo-steps {
+		margin: 0;
+		padding: 0;
+		border: 1px solid var(--oo-bd-subtle);
+		list-style: none;
+	}
+	.oo-steps-one + .oo-steps-one {
+		border-top: 1px solid var(--oo-bd-subtle);
+	}
+	.oo-steps-one[data-over] {
+		background-color: var(--oo-bg-tint-1);
+	}
+	.oo-steps-row {
+		display: flex;
+		align-items: center;
+		min-height: 52px;
+		padding-right: var(--oo-space-2);
+	}
+	.oo-steps-n {
+		flex: none;
+		width: 38px;
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-xs);
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+	}
+	.oo-steps-open {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+		padding: var(--oo-space-2) 0;
+		border: 0;
+		background: none;
+		color: var(--oo-fg-primary);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.oo-steps-name {
+		overflow-wrap: anywhere;
+		font-size: var(--oo-text-md);
+	}
+	.oo-steps-kind {
+		margin: 0;
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-xs);
+	}
+	.oo-steps-mark {
+		padding: 0 var(--oo-space-2);
+		color: var(--oo-fg-muted);
+	}
+	.oo-steps-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-3);
+		padding: 0 var(--oo-space-4) var(--oo-space-4) 38px;
+	}
+	.oo-steps-said {
+		margin: 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+		line-height: 1.5;
+		white-space: pre-line;
+	}
+	.oo-steps-add {
+		margin-top: var(--oo-space-3);
+	}
+</style>

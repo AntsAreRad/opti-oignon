@@ -50,7 +50,7 @@
 
 	// Zone display labels and colors (CSS variable names)
 	const zoneConfig: Record<string, { label: string; color: string }> = {
-		system: { label: 'System', color: 'var(--oo-acc-600)' },
+		system: { label: 'System', color: 'var(--oo-acc-ink)' },
 		project: { label: 'RAG / Project', color: 'var(--oo-success)' },
 		history: { label: 'History', color: 'var(--oo-warning)' },
 		user: { label: 'User', color: 'var(--oo-info)' },

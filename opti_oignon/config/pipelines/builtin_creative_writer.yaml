@@ -1,17 +1,16 @@
-# Pipeline: Creative Writer
-# Sequence pour la generation creative.
-# THINK -> DIRECT (haute temperature)
+# Outlines the text, then writes it.
 id: creative-writer
 name: Creative Writer
 description: >
-  Pipeline creatif. Une phase de reflexion pour structurer les
-  idees, suivie d'une generation directe avec parametres
-  favorisant la creativite.
+  Looks for ideas and an outline first, then writes the text.
 steps:
   - step_type: think
     label: Brainstorm & Outline
-    parameters: {}
+    instructions: >
+      Look for three different angles, choose the strongest, and give a short outline: the voice, the images and the
+      movement of the text. Do not write the text yet.
   - step_type: direct
     label: Creative Generation
-    parameters:
-      temperature: 0.9
+    instructions: >
+      Write the text from this outline. Keep the length and the form the request asks for, prefer concrete images to
+      general words, and give the text alone, without comments.

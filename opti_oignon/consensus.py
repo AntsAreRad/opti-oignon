@@ -19,6 +19,7 @@ import logging
 import time
 from collections.abc import Callable, Generator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, TimeoutError, wait
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -405,7 +406,8 @@ class ConsensusEngine:
         shut = False
         try:
             futures = {
-                pool.submit(self._query_model, m, messages, _temp): m
+                # Each thread is told of the turn its call belongs to.
+                pool.submit(copy_context().run, self._query_model, m, messages, _temp): m
                 for m in _models
             }
             pending = set(futures)

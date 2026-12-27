@@ -9,6 +9,8 @@ POST   /api/plugins/{name}/disable -- Disable plugin
 DELETE /api/plugins/{name}        -- Uninstall plugin
 GET    /api/plugins/{name}/config -- Get plugin config
 PUT    /api/plugins/{name}/config -- Update plugin config
+GET    /api/plugins/commands      -- The commands of the enabled plugins
+POST   /api/plugins/command       -- Give one command to its plugin
 """
 
 import logging
@@ -18,6 +20,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+# Emergency-stop admission guard (a stopped system refuses honestly)
+try:
+    from opti_oignon import emergency_stop as _emergency_stop
+except Exception:
+    _emergency_stop = None
 
 # Audit fix: require authentication for all endpoints
 try:
@@ -31,6 +39,13 @@ except ImportError:
     _auth_dep = [Depends(_get_current_user)]
 
 router = APIRouter(prefix="/api/plugins", tags=["plugins"], dependencies=_auth_dep)
+
+
+def _answers() -> Any:
+    """The commands' module, imported when a route asks: these routes keep their authentication without it."""
+    from opti_oignon import plugin_answers
+
+    return plugin_answers
 
 
 # =========================================================================
@@ -50,12 +65,31 @@ class PluginInfo(BaseModel):
     plugin_dir: str = ""
     installed_at: float = 0.0
     updated_at: float = 0.0
+    commands: list[dict[str, str]] = []
+    # What a new version asks for beyond what the user enabled: it is off until they enable it again.
+    asks_more: list[str] = []
 
 
 class PluginListResponse(BaseModel):
     plugins: list[PluginInfo]
     total: int
     enabled: int
+    # Why no plugin can start on this machine now; empty when they can.
+    blocked: str = ""
+
+
+class PluginCommandsResponse(BaseModel):
+    commands: list[dict[str, str]] = []
+
+
+class PluginCommandRequest(BaseModel):
+    text: str = Field(..., max_length=20_000, description="The command as typed")
+    conversation_id: str | None = Field(None, max_length=128)
+
+
+class PluginCommandResponse(BaseModel):
+    plugin: str
+    text: str
 
 
 class InstallRequest(BaseModel):
@@ -148,7 +182,7 @@ def _get_loader():
         )
 
 
-def _record_to_info(record: Any) -> PluginInfo:
+def _record_to_info(record: Any, asks_more: list[str]) -> PluginInfo:
     """Convert a PluginRecord to a PluginInfo response model."""
     m = record.manifest
     return PluginInfo(
@@ -164,6 +198,8 @@ def _record_to_info(record: Any) -> PluginInfo:
         plugin_dir=record.plugin_dir,
         installed_at=record.installed_at,
         updated_at=record.updated_at,
+        commands=_answers().declared(record.plugin_dir) if record.plugin_dir else [],
+        asks_more=asks_more,
     )
 
 
@@ -178,12 +214,13 @@ def list_plugins(
     """List all installed plugins with optional state filter."""
     registry = _get_registry()
     records = registry.list_plugins(state=state)
-    plugins = [_record_to_info(r) for r in records]
+    plugins = [_record_to_info(r, registry.asks_more(r.manifest.name)) for r in records]
     enabled_count = sum(1 for r in records if r.state == "enabled")
     return PluginListResponse(
         plugins=plugins,
         total=len(plugins),
         enabled=enabled_count,
+        blocked=_blocked(),
     )
 
 
@@ -235,6 +272,42 @@ def install_plugin(req: InstallRequest) -> dict:
             error=str(exc),
             message=f"Installation failed: {exc}",
         )
+
+
+@router.get("/commands", response_model=PluginCommandsResponse)
+def list_commands() -> dict:
+    """The commands a message can start with now: those the enabled plugins declare."""
+    return {"commands": _answers().commands(_get_registry().list_plugins())}
+
+
+@router.post("/command", response_model=PluginCommandResponse)
+def run_command(req: PluginCommandRequest) -> dict:
+    """Give one command to the plugin that declares it, and return what it says.
+
+    No model reads the command, and neither it nor the reply enters the conversation.
+    """
+    if _emergency_stop is not None:
+        _emergency_stop.guard_http()
+    try:
+        return _answers().run_command(req.text, _get_registry().list_plugins(), req.conversation_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+def _blocked() -> str:
+    """Why no plugin can start here now, in one sentence; empty when they can."""
+    try:
+        from opti_oignon.plugin_isolation import MODE_BLOCKED, isolation_status
+
+        status = isolation_status()
+        return str(status["reason"]) if status["mode"] == MODE_BLOCKED else ""
+    except Exception as exc:  # noqa: BLE001 - the list is shown without it
+        logger.debug("the plugins' isolation could not be read: %s", exc)
+        return ""
 
 
 # Debug endpoint for tracing hook registration and execution

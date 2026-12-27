@@ -67,7 +67,7 @@ import time
 import uuid
 import weakref
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 try:
     import fcntl
@@ -75,6 +75,9 @@ except ImportError:  # not POSIX: no workspace can be told live from orphaned (r
     fcntl = None
 
 from opti_oignon.db_utils import safe_connect
+
+if TYPE_CHECKING:
+    from opti_oignon.sandbox_vaults import VaultStore
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +292,11 @@ _DISK_SOFT_BYTES_MAX = 16 * 1024 ** 3          # 16 GiB
 # a scandir walk capped on entries and depth so a pathological tree cannot
 # stall the manager. The figure is approximate by design.
 _DISK_WALK_MAX_ENTRIES = 10000
+# The encrypted workspaces: all of them together, and what they leave free.
+_VAULT_LIMIT_DEFAULT = 20 * 1024**3
+_VAULT_FLOOR_DEFAULT = 5 * 1024**3
+# How long a kept workspace is at rest before another may take its place.
+_KEPT_REST_SECONDS = 60.0
 _DISK_WALK_MAX_DEPTH = 32
 
 # Copy-in bounds. Same clamp discipline (correct, never
@@ -751,6 +759,12 @@ class SandboxConfig:
     # The provision-run timeout. NOT a network default --
     # the per-workspace network flag has no configuration surface at all.
     provision_timeout_seconds: int = _PROVISION_TIMEOUT_DEFAULT
+    # Where the workspaces that last are kept, encrypted (sandbox_vaults);
+    # empty: none is, and every workspace goes when it is idle. The limit is
+    # on all of them together, and the floor what they leave free on the disk.
+    vault_dir: str = ""
+    vault_limit_bytes: int = _VAULT_LIMIT_DEFAULT
+    vault_free_floor_bytes: int = _VAULT_FLOOR_DEFAULT
 
     def __post_init__(self) -> None:
         # Clamp every cap into its documented range. Out-of-range values are
@@ -815,6 +829,8 @@ class SandboxConfig:
             _PROVISION_TIMEOUT_MAX,
         )
         self.host_share_roots = _normalize_share_roots(self.host_share_roots)
+        self.vault_limit_bytes = _clamp(self.vault_limit_bytes, 1024**2, 16 * 1024**4)
+        self.vault_free_floor_bytes = _clamp(self.vault_free_floor_bytes, 1024**3, 16 * 1024**4)
 
 
 def _load_config() -> SandboxConfig:
@@ -866,6 +882,9 @@ def _load_config() -> SandboxConfig:
                 ),
                 seccomp_enabled=raw.get("seccomp_enabled", True),
                 seccomp_required=raw.get("seccomp_required", True),
+                vault_dir=str(raw.get("vault_dir") or ""),
+                vault_limit_bytes=raw.get("vault_limit_bytes", _VAULT_LIMIT_DEFAULT),
+                vault_free_floor_bytes=raw.get("vault_free_floor_bytes", _VAULT_FLOOR_DEFAULT),
                 workspace_persistent=raw.get("workspace_persistent", False),
                 reconcile_on_start=raw.get("reconcile_on_start", True),
                 idle_ttl_seconds=raw.get(
@@ -974,6 +993,9 @@ class SandboxSession:
     # classified "deleted" by the recomputed diff -- confirming a live path
     # can never delete it.
     confirmed_deletions: set[str] = field(default_factory=set)
+    # The encrypted vault the workspace is (sandbox_vaults), when it is one:
+    # it is put away, not removed, when nobody works in it any more.
+    vault_id: str | None = None
 
 
 class WorkspaceQuotaExceeded(Exception):
@@ -1007,6 +1029,7 @@ class CommandResult:
 _STOPPED_LINES = {
     "stop": "Command stopped by the stop button",
     "destroy": "Command stopped: its sandbox was destroyed",
+    "disk": "Command stopped: too little room is left on the disk",
 }
 
 
@@ -2563,6 +2586,15 @@ class SandboxManager:
         # idle sweep and cleanup_all, released with the manager.
         self._leftovers: dict[str, int | None] = {}
         self._release_leftovers = weakref.finalize(self, _release_holds, self._leftovers)
+        # The encrypted workspaces on the disk; none without a folder for them.
+        self._vaults = self._make_vaults()
+        # Told of a workspace opened again and what was kept beside it: the
+        # bindings and the baselines live in sandbox_workspace, which sets it.
+        self.on_reopened: Callable[[SandboxSession, dict[str, Any]], None] | None = None
+        # The deleted conversations: none makes a kept workspace again.
+        self._forgotten_chats: set[str] = set()
+        # One opening, closing or making of a kept workspace at a time.
+        self._keeping = threading.RLock()
 
         # Detect isolation backend
         self._bwrap_available, self._bwrap_info = _detect_bwrap()
@@ -2595,6 +2627,11 @@ class SandboxManager:
                 self.reconcile_workspaces()
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("Workspace reconcile failed: %s", exc)
+            try:
+                if self._vaults is not None:
+                    self._vaults.tidy()
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("The saved workspaces could not be looked over: %s", exc)
 
         # Initialize audit log
         audit_path = os.path.join(
@@ -2816,33 +2853,8 @@ class SandboxManager:
         """Get the degraded mode warning message."""
         return DEGRADED_WARNING
 
-    def create_sandbox(
-        self,
-        session_id: str | None,
-        label: str = "",
-        owner_user_id: str = "local",
-        timeout_override: int | None = None,
-    ) -> SandboxSession:
-        """Create a fresh isolated sandbox workspace.
-
-        Args:
-            session_id: Unique identifier for this sandbox session, or None
-                to auto-generate one (previously a None leaked into
-                the key and the directory prefix).
-            label: Optional human label for the workspace manager.
-            owner_user_id: Owning user per the effective_user_id isolation
-                pattern; defaults to the single-user "local".
-            timeout_override: Optional per-sandbox command timeout in
-                seconds; None uses the config default.
-
-        Returns:
-            SandboxSession with workspace path set.
-
-        Raises:
-            ValueError: If session_id already exists or limits exceeded.
-            RuntimeError: If sandbox is disabled, or degraded mode is not
-                confirmed when required.
-        """
+    def _may_create(self, session_id: str) -> None:
+        """Refuse a session that could not be made: the sandbox off or not confirmed, its id taken, no place left."""
         if not self._config.enabled:
             raise RuntimeError("Sandbox is disabled in configuration")
 
@@ -2863,9 +2875,6 @@ class SandboxManager:
         # concurrency check, so a stale workspace never blocks a new one.
         self._sweep_idle_sessions()
 
-        if session_id is None:
-            session_id = f"ws-{uuid.uuid4().hex[:12]}"
-
         with self._lock:
             if session_id in self._sessions:
                 raise ValueError(
@@ -2875,9 +2884,46 @@ class SandboxManager:
             if active + len(self._leftovers) >= self._config.max_concurrent_sessions:
                 raise self._limit_reached()
 
+    def create_sandbox(
+        self,
+        session_id: str | None,
+        label: str = "",
+        owner_user_id: str = "local",
+        timeout_override: int | None = None,
+        *,
+        vault: tuple[str, str] | None = None,
+    ) -> SandboxSession:
+        """Create a fresh isolated sandbox workspace.
+
+        Args:
+            session_id: Unique identifier for this sandbox session, or None
+                to auto-generate one (previously a None leaked into
+                the key and the directory prefix).
+            label: Optional human label for the workspace manager.
+            owner_user_id: Owning user per the effective_user_id isolation
+                pattern; defaults to the single-user "local".
+            timeout_override: Optional per-sandbox command timeout in
+                seconds; None uses the config default.
+            vault: The open encrypted workspace it is (its id, its folder),
+                given by ``create_kept`` and ``reopen_workspace``; None makes
+                a plain folder.
+
+        Returns:
+            SandboxSession with workspace path set.
+
+        Raises:
+            ValueError: If session_id already exists or limits exceeded.
+            RuntimeError: If sandbox is disabled, or degraded mode is not
+                confirmed when required.
+        """
+        if session_id is None:
+            session_id = f"ws-{uuid.uuid4().hex[:12]}"
+
+        self._may_create(session_id)
+
         # Create isolated temp directory with strict permissions, held from
         # its making on
-        workspace, hold = self._make_workspace(session_id)
+        workspace, hold = self._make_workspace(session_id) if vault is None else (vault[1], None)
 
         now = time.time()
         session = SandboxSession(
@@ -2889,6 +2935,7 @@ class SandboxManager:
             owner_user_id=owner_user_id,
             last_activity=now,
             timeout_override=timeout_override,
+            vault_id=vault[0] if vault is not None else None,
         )
 
         with self._lock:
@@ -2910,7 +2957,8 @@ class SandboxManager:
             # Another create of the same id, or enough others to reach the
             # limit, finished while this one made its workspace: this one's
             # workspace goes, and its hold with it.
-            shutil.rmtree(workspace, ignore_errors=True)
+            if vault is None:
+                shutil.rmtree(workspace, ignore_errors=True)
             if hold is not None:
                 os.close(hold)
             if taken:
@@ -2994,11 +3042,26 @@ class SandboxManager:
 
         Returns:
             True if destroyed, False if session not found (or, with
-            ``idle_for``, no longer idle).
+            ``idle_for``, no longer idle), or if a kept workspace could not
+            be deleted: it then stays, open.
         """
+        if self._is_kept(session_id):
+            # After a closing under way, which it would otherwise turn into a deletion.
+            with self._keeping:
+                return self._destroy(session_id, idle_for)
+        return self._destroy(session_id, idle_for)
+
+    def end_plain(self, session: SandboxSession) -> bool:
+        """Destroy this very workspace, a plain one. False when another took its id since: a kept one opened again
+        under it has files that only a deletion asked for deletes."""
+        if session.vault_id is not None:
+            return False
+        return self._destroy(session.session_id, None, only=session)
+
+    def _destroy(self, session_id: str, idle_for: float | None, only: SandboxSession | None = None) -> bool:
         with self._lock:
             session = self._sessions.get(session_id)
-            if session is None:
+            if session is None or (only is not None and session is not only):
                 return False
             if idle_for is not None and (
                 not session.active
@@ -3035,7 +3098,17 @@ class SandboxManager:
         # Remove workspace directory tree
         workspace = session.workspace_path
         gone = True
-        if os.path.isdir(workspace):
+        if session.vault_id is not None:
+            try:
+                if not self._vaults.delete(session.vault_id):
+                    logger.warning(
+                        "A deleted workspace left encrypted files no key opens; the next start removes them")
+            except (OSError, RuntimeError) as exc:
+                logger.warning("Workspace %s could not be deleted: %s", session_id, exc)
+                with self._lock:
+                    session.active = True
+                return False
+        elif os.path.isdir(workspace):
             gone = _remove_tree(workspace)
             if not gone:
                 logger.warning(
@@ -3072,6 +3145,255 @@ class SandboxManager:
 
         logger.info("Sandbox destroyed: session=%s", session_id)
         return True
+
+    # -- Kept workspaces (sandbox_vaults): encrypted on the disk ----------
+
+    def _make_vaults(self) -> "VaultStore | None":
+        if not self._config.vault_dir:
+            return None
+        from opti_oignon.sandbox_vaults import VaultStore
+
+        return VaultStore(
+            self._config.vault_dir,
+            self._config.workspace_base,
+            remove_tree=_remove_tree,
+            limit_bytes=self._config.vault_limit_bytes,
+            free_floor_bytes=self._config.vault_free_floor_bytes,
+        )
+
+    @property
+    def vaults(self) -> "VaultStore | None":
+        return self._vaults
+
+    def _is_kept(self, session_id: str) -> bool:
+        with self._lock:
+            session = self._sessions.get(session_id)
+            return session is not None and session.vault_id is not None
+
+    def is_in_place(self, session: SandboxSession) -> bool:
+        """Whether a workspace is where its files are: a kept one is while its vault is mounted there."""
+        return session.vault_id is None or self._vaults.is_mounted(session.vault_id)
+
+    def create_kept(
+        self,
+        session_id: str | None,
+        label: str = "",
+        owner_user_id: str = "local",
+        timeout_override: int | None = None,
+    ) -> SandboxSession:
+        """A workspace that lasts: the one of this id, opened again if it was put away, else a new one, encrypted on
+        the disk.
+
+        Full, the kept workspace that worked longest ago, attached to no chat and with nothing running, is put
+        away first. Where no vault can be made, a plain workspace is made as ``create_sandbox`` does: it does
+        not last, and ``SandboxSession.vault_id`` is None.
+        """
+        vaults = self._vaults
+        if vaults is None or vaults.refusal() is not None:
+            return self.create_sandbox(session_id, label, owner_user_id, timeout_override)
+        with self._keeping:
+            if session_id in self._forgotten_chats:
+                raise RuntimeError("This conversation is deleted")
+            if session_id is not None:
+                with self._lock:
+                    held = self._sessions.get(session_id)
+                if held is not None and held.vault_id is not None and held.owner_user_id == owner_user_id:
+                    if held.active and self.is_in_place(held):
+                        return held
+                    self.close_workspace(session_id, force=True)  # its mount is gone, not its files
+                saved = self.saved_for(session_id, owner_user_id)
+                if saved is not None:
+                    return self.reopen_workspace(saved["vault_id"], owner_user_id)
+            sid = session_id or f"ws-{uuid.uuid4().hex[:12]}"
+            self._make_room()
+            self._may_create(sid)
+            now = time.time()
+            vault = vaults.create(self._card(SandboxSession(
+                session_id=sid, workspace_path="", isolation_backend=self._isolation_backend, created_at=now,
+                label=label, owner_user_id=owner_user_id, last_activity=now, timeout_override=timeout_override)))
+            try:
+                return self.create_sandbox(sid, label, owner_user_id, timeout_override, vault=vault)
+            except BaseException:
+                vaults.delete(vault[0])  # made a moment ago, seen by nobody
+                raise
+
+    @staticmethod
+    def _card(session: SandboxSession) -> dict[str, Any]:
+        """What is kept of a session beside its files. Neither its approvals nor its network: they are given again."""
+        return {
+            "session_id": session.session_id,
+            "label": session.label,
+            "owner_user_id": session.owner_user_id,
+            "conversation_id": session.bound_conversation_id,
+            "timeout_override": session.timeout_override,
+            "created_at": session.created_at,
+            "last_activity": session.last_activity,
+            "by_chat": not session.session_id.startswith("ws-"),
+        }
+
+    def _make_room(self) -> None:
+        """Put away the kept workspace that worked longest ago when no place is left; nothing when none can go."""
+        with self._lock:
+            if sum(1 for s in self._sessions.values() if s.active) + len(self._leftovers) \
+                    < self._config.max_concurrent_sessions:
+                return
+            idle = sorted(
+                (s for s in self._sessions.values()
+                 if s.active and s.vault_id is not None and s.bound_conversation_id is None
+                 and not s.host_operations and not self._running_procs.get(s.session_id)
+                 and time.time() - s.last_activity > _KEPT_REST_SECONDS),
+                key=lambda s: s.last_activity,
+            )
+        for one in idle:
+            try:
+                if self.close_workspace(one.session_id, idle_for=_KEPT_REST_SECONDS):
+                    return
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.warning("Workspace %s could not be put away: %s", one.session_id, exc)
+
+    def saved_for(self, session_id: str, owner_user_id: str = "local") -> dict[str, Any] | None:
+        """The saved workspace of this id and owner."""
+        if self._vaults is None:
+            return None
+        return next((one for one in self._vaults.saved()
+                     if one["readable"] and one.get("session_id") == session_id
+                     and one.get("owner_user_id") == owner_user_id), None)
+
+    def reopen_workspace(self, vault_id: str, owner_user_id: str = "local") -> SandboxSession:
+        """Open a saved workspace again, under the id it had. Its approvals and its network are asked again.
+
+        Raises:
+            ValueError: No place is left, or a workspace of this id is open.
+            PermissionError: It is another user's.
+            RuntimeError: Its vault does not open.
+        """
+        if self._vaults is None:
+            raise RuntimeError("No workspace is kept here")
+        with self._keeping:
+            card = self._vaults.about(vault_id)
+            if card.get("owner_user_id") != owner_user_id:
+                raise PermissionError("Workspace is not owned by this user")
+            if self._vaults.is_open(vault_id):
+                raise ValueError("This workspace is open already")
+            sid = card["session_id"]
+            self._make_room()
+            self._may_create(sid)
+            folder = self._vaults.open(vault_id)
+            try:
+                session = self.create_sandbox(
+                    sid, card.get("label", ""), owner_user_id, card.get("timeout_override"), vault=(vault_id, folder))
+            except BaseException:
+                self._vaults.close(vault_id, lazy=True)
+                raise
+            with self._lock:
+                session.created_at = card.get("created_at", session.created_at)
+            if self.on_reopened is not None:
+                try:
+                    self.on_reopened(session, card)
+                except Exception:  # its review then has no baseline, and shows every file
+                    logger.warning("What was kept beside a workspace could not be read", exc_info=True)
+        self._note_kept(session.session_id, "workspace_reopened")
+        return session
+
+    def _note_kept(self, session_id: str, action: str) -> None:
+        """The audit's line on what is already done: an audit that cannot write (a full disk) undoes nothing of it,
+        and does not keep the other workspaces from being put away."""
+        try:
+            self._audit.log_approval(session_id, action=action, paths=[], detail="")
+        except Exception:
+            logger.warning("Workspace %s: %s could not be written in the audit", session_id, action, exc_info=True)
+
+    def close_workspace(self, session_id: str, *, idle_for: float | None = None, force: bool = False) -> bool:
+        """Put a kept workspace away: its files stay, encrypted, and its place is free. Closing deletes nothing, but
+        a vault seen mounted and empty.
+
+        With ``idle_for``, only if it is idle for longer than this, attached to no chat, as the idle sweep asks.
+        ``force`` ends what runs in it. False when there is no such kept workspace, or it is not idle.
+
+        Raises:
+            ValueError: A command runs in it, or the page copies into or out of it.
+            RuntimeError: A program still has one of its files open.
+        """
+        with self._keeping:
+            with self._lock:
+                session = self._sessions.get(session_id)
+                if session is None or session.vault_id is None or not session.active:
+                    return False
+                running = list(self._running_procs.get(session_id, ()))
+                busy = bool(running) or session.host_operations > 0
+                if idle_for is not None and (
+                    busy or session.bound_conversation_id is not None
+                    or time.time() - session.last_activity <= idle_for
+                ):
+                    return False
+                if busy and not force:
+                    raise ValueError("Something is still running in this workspace: stop it first")
+                session.active = False
+                for proc in running:
+                    if _leader_running(proc):
+                        self._stopped.setdefault(proc, "destroy")
+            for proc in running:
+                _kill_group(proc)
+            try:
+                if self._vaults.is_empty(session.vault_id):
+                    self._vaults.delete(session.vault_id)
+                else:
+                    self._vaults.close(session.vault_id, self._card(session), lazy=force)
+            except (OSError, RuntimeError):
+                with self._lock:
+                    session.active = True
+                raise
+            with self._lock:
+                self._sessions.pop(session_id, None)
+                self._running_procs.pop(session_id, None)
+        self._note_kept(session_id, "workspace_saved")
+        return True
+
+    def delete_saved(self, vault_id: str) -> bool:
+        """Delete a saved workspace for good. Refused (``ValueError``) when it was opened meanwhile."""
+        with self._keeping:
+            if self._vaults.is_open(vault_id):
+                raise ValueError("This workspace is open: delete it from the open ones")
+            return self._vaults.delete(vault_id)
+
+    def saved_bound_to(self, conversation_id: str, owner_user_id: str = "local") -> str | None:
+        """The saved workspace that was attached to a conversation when it was put away."""
+        if self._vaults is None:
+            return None
+        return next((one["vault_id"] for one in self._vaults.saved()
+                     if one["readable"] and one.get("conversation_id") == conversation_id
+                     and one.get("owner_user_id") == owner_user_id), None)
+
+    def forget_kept(self, conversation_id: str | None) -> int:
+        """A deleted conversation's own workspaces deleted, open or saved; every conversation's when None."""
+        if self._vaults is None:
+            return 0
+        with self._keeping:
+            if conversation_id is not None:
+                self._forgotten_chats.add(conversation_id)
+            try:
+                with self._lock:
+                    made = [s.session_id for s in self._sessions.values()
+                            if s.vault_id is not None and not s.session_id.startswith("ws-")
+                            and conversation_id in (None, s.session_id)]
+                for sid in made:
+                    if not self.destroy_sandbox(sid):
+                        raise RuntimeError("Its workspace could not be deleted")
+                return len(made) + self._vaults.forget_chat(conversation_id)
+            except BaseException:
+                self._forgotten_chats.discard(conversation_id)
+                raise
+
+    def unforget_kept(self, conversation_id: str) -> None:
+        self._forgotten_chats.discard(conversation_id)
+
+    def _put_away(self, session_id: str) -> bool:
+        """Close a kept workspace whatever it does; False when it is not one, or does not close."""
+        try:
+            return self.close_workspace(session_id, force=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Workspace %s could not be put away: %s", session_id, exc)
+            return False
 
     def get_session(self, session_id: str) -> SandboxSession | None:
         """Retrieve a session by ID."""
@@ -3378,7 +3700,7 @@ class SandboxManager:
         now = time.time()
         with self._lock:
             stale = [
-                s.session_id
+                s
                 for s in self._sessions.values()
                 if s.active
                 and s.bound_conversation_id is None
@@ -3387,7 +3709,14 @@ class SandboxManager:
                 and (now - s.last_activity) > ttl
             ]
         reaped = 0
-        for sid in stale:
+        for session in stale:
+            sid = session.session_id
+            if session.vault_id is not None:
+                try:
+                    self.close_workspace(sid, idle_for=ttl)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    logger.warning("Idle TTL: workspace %s could not be put away: %s", sid, exc)
+                continue
             if self.destroy_sandbox(sid, idle_for=ttl):
                 reaped += 1
                 logger.info(
@@ -3603,6 +3932,10 @@ class SandboxManager:
         )
         return count
 
+    def _kept_room(self, session_id: str) -> int | None:
+        """The bytes that may still be put in a kept workspace; None for a plain one, which has its own quota."""
+        return self._vaults.room(fresh=True) if self._is_kept(session_id) else None
+
     def _check_disk_quota(
         self, session_id: str, workspace: str, incoming_bytes: int
     ) -> None:
@@ -3613,6 +3946,14 @@ class SandboxManager:
         tmpfs_size_bytes setting bounds /tmp inside the sandbox; this quota
         covers the workspace bind on the host side.
         """
+        room = self._kept_room(session_id)
+        if room is not None:
+            if incoming_bytes > room:
+                raise WorkspaceQuotaExceeded(
+                    f"Copy-in of {incoming_bytes} bytes would exceed the room left "
+                    f"for encrypted workspaces ({room} bytes)"
+                )
+            return
         limit = self._config.disk_soft_limit_bytes
         current = self._workspace_disk_use(workspace)
         if current + incoming_bytes > limit:
@@ -3973,7 +4314,8 @@ class SandboxManager:
             )
 
         current_use = self._workspace_disk_use(workspace)
-        remaining = self._config.disk_soft_limit_bytes - current_use
+        kept_room = self._kept_room(session_id)
+        remaining = kept_room if kept_room is not None else self._config.disk_soft_limit_bytes - current_use
         total_bytes, total_files = self._prewalk_clone_source(src, remaining)
 
         import hashlib
@@ -4912,6 +5254,7 @@ class SandboxManager:
                 "timeout_override": s.timeout_override,
                 "age_seconds": max(0.0, now - s.created_at),
                 "running": s.session_id in running_ids,
+                "kept": s.vault_id is not None,
                 "disk_use_bytes": self._workspace_disk_use(
                     s.workspace_path
                 ) if os.path.isdir(s.workspace_path) else 0,
@@ -4919,15 +5262,23 @@ class SandboxManager:
             for s in sessions
         ]
 
-    def cleanup_all(self) -> int:
-        """Destroy all active sandbox sessions, and remove again the
-        workspaces a destroy could not remove whole. Returns count destroyed."""
+    def put_away_all(self) -> int:
+        """Close every open kept workspace; how many."""
         with self._lock:
-            session_ids = list(self._sessions.keys())
+            kept = [sid for sid, s in self._sessions.items() if s.vault_id is not None]
+        return sum(1 for sid in kept if self._put_away(sid))
+
+    def cleanup_all(self) -> int:
+        """End all active sandbox sessions: a kept workspace is put away, any
+        other is destroyed. Removes again the workspaces a destroy could not
+        remove whole. Returns count ended."""
+        with self._lock:
+            sessions = list(self._sessions.values())
 
         count = 0
-        for sid in session_ids:
-            if self.destroy_sandbox(sid):
+        for session in sessions:
+            # One that lasts and cannot be put away stays: only a deletion deletes it.
+            if self.end_plain(session) if session.vault_id is None else self._put_away(session.session_id):
                 count += 1
         self._remove_leftovers()
         return count
@@ -4969,11 +5320,46 @@ class SandboxManager:
             raise ValueError(f"Session not found: {session_id}")
         if not session.active:
             raise ValueError(f"Session is inactive: {session_id}")
-        if not os.path.isdir(session.workspace_path):
+        if not os.path.isdir(session.workspace_path) or (
+            # Without its mount the folder is a bare one: nothing is read or
+            # written there in the workspace's place.
+            session.vault_id is not None and not os.path.ismount(session.workspace_path)
+        ):
             raise ValueError(
                 f"Workspace directory missing: {session.workspace_path}"
             )
         return session.workspace_path
+
+    def _answer_of(self, proc: subprocess.Popen, timeout: int, session_id: str) -> tuple[bytes, bytes]:
+        """The command's output. In an encrypted workspace, on the disk, it is ended when the disk runs low."""
+        vaults = self._vaults if self._is_kept(session_id) else None
+        if vaults is None:
+            return proc.communicate(timeout=timeout)
+        end = time.monotonic() + timeout
+        # A command that frees room is let go on, however little is left: what the rest of the machine writes
+        # meanwhile is not its doing, within a margin that shrinks with the room.
+        free, used, floor = vaults.free_bytes(), vaults.used_bytes(fresh=True), vaults.free_floor_bytes
+        lowest = min(free - (64 if free > floor // 2 else 8) * 1024**2, floor)
+        measured, cost = time.monotonic(), 0.0
+        while True:
+            left = end - time.monotonic()
+            try:
+                return proc.communicate(timeout=max(0.0, min(0.5, left)))
+            except subprocess.TimeoutExpired:
+                if left <= 0.5:
+                    raise
+                over = vaults.free_bytes() < lowest
+                now = time.monotonic()
+                if not over and now - measured > max(1.0, 10 * cost):
+                    # The vaults are walked at most a tenth of the time.
+                    over = vaults.used_bytes(fresh=True) > max(used, vaults.limit_bytes)
+                    measured = time.monotonic()
+                    cost = measured - now
+                if over:
+                    with self._lock:
+                        if _leader_running(proc):
+                            self._stopped.setdefault(proc, "disk")
+                    _kill_group(proc)
 
     def _spawn_tracked(
         self,
@@ -5032,7 +5418,7 @@ class SandboxManager:
                 raise ValueError(f"Session '{session_id}' was destroyed")
         stopped = ""
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            stdout, stderr = self._answer_of(proc, timeout, session_id)
         except subprocess.TimeoutExpired:
             # A destroy may have killed and reaped the command meanwhile: its
             # pid is then never signalled again
@@ -5359,7 +5745,13 @@ def forget_conversation(conversation_id: str) -> int:
 
 def forget_every_word() -> int:
     """The user's wipe: every row of this process's audit log loses its words, the record of what ran kept; with
-    the sandbox off, the log its settings name, if one is there."""
+    the sandbox off, the log its settings name, if one is there. The workspaces the chats made are deleted."""
+    if sandbox_manager is not None:
+        sandbox_manager.forget_kept(None)
+    elif _load_config().vault_dir:
+        from opti_oignon.sandbox_vaults import forget_conversation as forget_saved
+
+        forget_saved(None)
     audit = sandbox_manager.audit if sandbox_manager is not None else None
     if audit is None:
         config = _load_config()

@@ -448,6 +448,13 @@ fail_under = 0
 # say queued, and jw6 of tests/test_executor_onion_window_contracts.py asked
 # it to reach the queue; dl24 and dl25 keep their other assertions.
 #
+# The tool path's golden moves to v3 (tests/executor_golden/v3): inside a
+# turn a whole answer is read from its stream, so that its words show and a
+# Stop closes it, and a call that says nothing of thinking says the turn's
+# word. Nothing else differs from v2, which stays in the tree. dl22 and dl23
+# of tests/test_deletion_leaves_nothing_contracts.py pinned v2; sw8 and sw9
+# of tests/test_shown_while_written_contracts.py keep them on v3.
+#
 # b33 of tests/test_session_fingerprint_heuristics_seam_contracts.py froze
 # the decision preferences' SQL sites at six. The account wipe now empties
 # that store (block 189): four constant statements more, none bound. wi13
@@ -641,6 +648,34 @@ fail_under = 0
 # export shortcut where it runs: the export command's handler opens the
 # dialog through its store, and the handler the root layout mounts on
 # every page runs its commands through the runner.
+#
+# The chat screen was rebuilt around one composer, one header and two panels,
+# and six contracts read the form it had. Their successors are in
+# tests/test_chat_surface_contracts.py.
+#   * pr10 (tests/test_ui_primitives_contracts.py) and sh15's close half
+#     (tests/test_shell_contracts.py) read the side panel in the chat's
+#     layout, standing over the page on a phone. ChatPanels.svelte now hosts
+#     it on a desktop and a bottom sheet on a phone. cm21 keeps the width and
+#     the resizes, the named control that closes it, and no panel made by hand.
+#   * ux4's unchosen half and ux5's ssr half (tests/test_ui_repairs_contracts.py)
+#     held that no selection sends no option, and read five buttons in the
+#     control bar. Sandbox and Code are now sent on or off, since the server
+#     reads a missing field as its own default: cm4 holds what is sent. The
+#     switches moved to the Workshop, on the ds Switch: cm24 holds that none
+#     can be pressed before its state is known. The other two components of
+#     ux5's ssr half are read by its successor there, ux5's panels half.
+#   * pa14 (tests/test_pasted_text_contracts.py) held the exact fields the
+#     composer sends. It now sends the attached documents too: cm23 keeps
+#     every other assertion of pa14.
+#   * ut16 (tests/test_user_turn_contracts.py) read the page building the
+#     documents. The composer holds the files and builds them: cm23 keeps
+#     their exact fields, and that no file is wrapped into the message.
+#
+# nv5 (tests/test_navigation_contracts.py) held that the root only sends its
+# reader to the chats index, until home exists. Home is now the root's page.
+# hm1 in tests/test_home_contracts.py is the successor: it keeps every other
+# assertion of nv5 (the old pages' permanent redirects in load, and none from
+# onMount) and holds that the root is Home's.
 #
 # ux17's node half (tests/test_ui_repairs_contracts.py) held that the hub's
 # lazy loaders are exactly the panels of the catalog's groups, with at least
@@ -1464,6 +1499,21 @@ fail_under = 0
 # assertions with that end, the idle time read as 1 800 s. It stays in the
 # tree word for word.
 #
+# Block W16 keeps a pipeline's run with its answer, lets the reader choose the
+# accent, and moves two parts of the project's page into files of their own.
+# Each contract below pinned one of those as it was; its successor keeps its
+# assertions: pq3 and pq7 of tests/test_project_facts_contracts.py by qe13 and
+# qe14 of tests/test_pipeline_exchange_contracts.py, sw8 and sw9 of
+# tests/test_shown_while_written_contracts.py by qe16 and qe17 of the same
+# file, on the v4 golden. In tests/test_garden_doors_contracts.py: st1 and st8
+# of tests/test_sheet_style_contracts.py by gd1 and gd4, ds21 of
+# tests/test_design_tokens_contracts.py and sh22 of
+# tests/test_shell_contracts.py by gd5, cm8 of
+# tests/test_chat_surface_contracts.py by gd6, and ld27 of
+# tests/test_project_context_words_contracts.py and pf11 of
+# tests/test_project_forgetting_contracts.py by gd11. Each stays in the tree
+# word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -1558,6 +1608,14 @@ addopts = """
     --deselect=tests/test_search_gates_contracts.py::test_ks1_an_engaged_switch_is_read_engaged_by_every_reader
     --deselect=tests/test_design_tokens_contracts.py::test_ds1_three_palette_files_each_declaring_exactly_the_roles
     --deselect=tests/test_design_tokens_contracts.py::test_ds3_every_colour_comes_from_a_role[derivation]
+    --deselect=tests/test_design_tokens_contracts.py::test_ds3_every_colour_comes_from_a_role[hex]
+    --deselect=tests/test_design_tokens_contracts.py::test_ds5_the_prerender_and_the_theme_path_agree_over_the_matrix
+    --deselect=tests/test_design_tokens_contracts.py::test_ds7_each_palette_declares_its_scheme_and_the_theme_color_map_is_its_ground
+    --deselect=tests/test_design_tokens_contracts.py::test_ds26_no_colour_literal_but_the_ledgered_rgb_debt_and_no_named_colour
+    --deselect=tests/test_design_tokens_contracts.py::test_ds29_three_palette_files_each_declaring_exactly_the_roles_the_loaders_two_included
+    --deselect=tests/test_navigation_contracts.py::test_nv7_every_settings_group_is_placed_exactly_once
+    --deselect=tests/test_command_palette_contracts.py::test_nv14_the_sources_cover_every_place_command_group_and_chat[sources]
+    --deselect=tests/test_chat_surface_contracts.py::test_cm15_a_reply_can_be_copied_and_only_the_last_asked_again
     --deselect=tests/test_chat_loader_contracts.py::test_ld9_every_loader_colour_is_an_app_token_that_reads_on_its_ground[tokens]
     --deselect=tests/test_chat_loader_contracts.py::test_ld9_every_loader_colour_is_an_app_token_that_reads_on_its_ground[marks]
     --deselect=tests/test_chat_loader_contracts.py::test_ld9_every_loader_colour_is_an_app_token_that_reads_on_its_ground[row]
@@ -1906,6 +1964,8 @@ addopts = """
     --deselect=tests/test_executor_onion_off_golden_contracts.py::test_jw13e_the_golden_options_leave_the_llama_server_heads_with_no_max_tokens
     --deselect=tests/test_tool_path_off_golden_contracts.py::test_jw33a_every_case_sends_admits_asks_saves_and_yields_what_the_golden_holds
     --deselect=tests/test_tool_path_off_golden_contracts.py::test_jw33d_a_check_on_an_absent_golden_file_fails_by_name_and_creates_nothing
+    --deselect=tests/test_deletion_leaves_nothing_contracts.py::test_dl22_every_tool_path_case_does_what_the_v2_golden_holds
+    --deselect=tests/test_deletion_leaves_nothing_contracts.py::test_dl23_a_check_on_an_absent_v2_golden_file_fails_by_name_and_creates_nothing
     --deselect=tests/test_executor_ledger_emission_contracts.py::test_e5_offline_enqueue_records_its_outcome_without_generation
     --deselect=tests/test_executor_onion_window_contracts.py::test_jw6_the_admission_stands_between_the_plan_and_the_composition_and_a_descent_is_composed_under_it
     --deselect=tests/test_session_fingerprint_heuristics_seam_contracts.py::test_b33_every_storage_statement_is_a_constant_and_one_is_bound
@@ -1992,4 +2052,23 @@ addopts = """
     --deselect=tests/test_turn_label_memory_contracts.py::test_tl72_a_write_that_lands_on_a_fact_of_the_very_text_written_adopts_it_in_every_writer
     --deselect=tests/test_failed_import_never_opens_a_door_contracts.py::test_fi7_the_memory_routes_given_their_authentication
     --deselect=tests/test_facts_forgotten_contracts.py::test_ft22_a_fact_the_user_made_theirs_stays_their_words_replacing_the_drawn_ones
+    --deselect=tests/test_ui_primitives_contracts.py::test_pr10_the_chat_frame_hosts_its_side_panels_in_the_primitive
+    --deselect=tests/test_shell_contracts.py::test_sh15_nothing_but_a_dialog_covers_the_phone_header[close]
+    --deselect=tests/test_ui_repairs_contracts.py::test_ux4_a_chat_request_carries_only_chat_request_fields[unchosen]
+    --deselect=tests/test_ui_repairs_contracts.py::test_ux5_a_server_switch_shows_the_servers_confirmed_state[ssr]
+    --deselect=tests/test_pasted_text_contracts.py::test_pa14_the_composer_tracks_each_edit_and_the_page_sends_the_ranges
+    --deselect=tests/test_user_turn_contracts.py::test_ut16_the_page_sends_the_files_as_documents_and_never_wraps_them_into_the_message
+    --deselect=tests/test_navigation_contracts.py::test_nv5_old_pages_redirect_in_load
+    --deselect=tests/test_markdown_render_contracts.py::test_mk6_a_code_block_is_open_only_while_its_last_fence_streams[ssr]
+    --deselect=tests/test_project_facts_contracts.py::test_pq3_the_done_frame_and_the_read_back_give_them
+    --deselect=tests/test_project_facts_contracts.py::test_pq7_every_message_write_site_is_accounted_for
+    --deselect=tests/test_shown_while_written_contracts.py::test_sw8_every_tool_path_case_does_what_the_v3_golden_holds
+    --deselect=tests/test_shown_while_written_contracts.py::test_sw9_a_check_on_an_absent_v3_golden_file_fails_by_name_and_creates_nothing
+    --deselect=tests/test_sheet_style_contracts.py::test_st1_five_palette_files_and_no_colour_elsewhere
+    --deselect=tests/test_sheet_style_contracts.py::test_st8_the_three_new_settings_have_their_place
+    --deselect=tests/test_design_tokens_contracts.py::test_ds21_the_pairs_the_components_draw_pass_in_every_palette
+    --deselect=tests/test_shell_contracts.py::test_sh22_the_stop_label_reaches_four_and_a_half_to_one_on_every_ground
+    --deselect=tests/test_chat_surface_contracts.py::test_cm8_every_panel_has_its_tab
+    --deselect=tests/test_project_context_words_contracts.py::test_ld27_the_projects_panel_reads_the_index_answers
+    --deselect=tests/test_project_forgetting_contracts.py::test_pf11_the_panel_names_the_projects_apart
 """

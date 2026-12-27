@@ -481,7 +481,7 @@
 							<!-- Stars display -->
 							{#if entry.average_rating > 0}
 								<div class="text-right shrink-0 ml-2">
-									<span class="text-xs" style="color: var(--oo-acc-600);">
+									<span class="text-xs" style="color: var(--oo-acc-ink);">
 										{renderStars(entry.average_rating)}
 									</span>
 									<p class="text-xs" style="color: var(--oo-fg-muted);">
@@ -564,7 +564,7 @@
 			<!-- Rating summary -->
 				{#if reviewsData}
 					<div class="flex items-center gap-3">
-						<span class="text-lg" style="color: var(--oo-acc-600);">
+						<span class="text-lg" style="color: var(--oo-acc-ink);">
 							{renderStars(reviewsData.average_rating)}
 						</span>
 						<span class="text-sm" style="color: var(--oo-fg-primary);">
@@ -606,7 +606,7 @@
 								<div class="space-y-1">
 									<div class="flex items-center justify-between">
 										<div class="flex items-center gap-2">
-											<span class="text-xs" style="color: var(--oo-acc-600);">
+											<span class="text-xs" style="color: var(--oo-acc-ink);">
 												{renderStars(review.rating)}
 											</span>
 											{#if review.title}
@@ -647,7 +647,7 @@
 								<button
 									on:click={() => { newRating = star; }}
 									class="text-base"
-									style="color: {star <= newRating ? 'var(--oo-acc-600)' : 'var(--oo-fg-muted)'};"
+									style="color: {star <= newRating ? 'var(--oo-acc-ink)' : 'var(--oo-fg-muted)'};"
 								>
 									{star <= newRating ? '\u2605' : '\u2606'}
 								</button>

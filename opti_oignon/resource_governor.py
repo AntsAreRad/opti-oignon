@@ -4044,6 +4044,22 @@ class ResourceGovernor:
                 logger.debug("Skipping malformed ps entry: %s", exc)
         return views, True
 
+    def _served_file(self) -> list[LoadedModelView]:
+        """The GGUF file this process serves, loaded at the context it holds: its weights and its cache, already in the
+        memory measured. Empty when there is none, or when it cannot be read."""
+        try:
+            from .gguf_server import gguf_backend
+
+            backend = gguf_backend()
+            held = (backend.loaded_models() or []) if backend is not None else []
+            return [LoadedModelView(
+                name=one.name, context_length=one.context_length,
+                size_bytes=int((one.size or 0) + self.estimate_kv_cache_gb(one.context_length, one.name) * _BYTES_PER_GIB),
+            ) for one in held]
+        except Exception as exc:  # noqa: BLE001 - a view that fails measures nothing
+            logger.debug("The GGUF file served could not be read: %s", exc)
+            return []
+
     def _attribute_pending(self, loaded: list[LoadedModelView]) -> None:
         """DI-9: write learned costs for pending post-load attributions.
 
@@ -4164,6 +4180,8 @@ class ResourceGovernor:
             self._attribute_pending(loaded)
             self._release_pins(loaded)
             self._watch_card(loaded)
+        # After what follows Ollama's own models: the file served is no news of them.
+        loaded = [*loaded, *self._served_file()]
 
         resident, s2_answered, s3_used, unread = self._read_s2(
             {view.name for view in loaded}

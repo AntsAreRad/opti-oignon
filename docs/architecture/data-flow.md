@@ -105,6 +105,12 @@ Hook data flows through a chain: each plugin receives the output of
 the previous one. Errors are isolated -- a failing plugin does not
 break the chain.
 
+What the chain makes of an answer is kept beside it, encrypted like the
+answer, and never in its place: the page shows it and the next turns read
+the model's own words. Where the sync is on, it goes to the user's other
+devices with the conversation, the next time the conversation changes.
+A command a plugin declares (`/note`) goes to that plugin and to no model.
+
 
 ## Coding agent data flow
 

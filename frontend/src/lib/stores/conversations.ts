@@ -6,7 +6,9 @@
 
 import { writable, derived, get } from 'svelte/store';
 import type { ConversationSummary, ConversationDetail, MessageItem } from '$lib/types';
+import { ApiError } from '$lib/api/client';
 import * as api from '$lib/api/conversations';
+import { beforeSignOut } from '$lib/stores/signOut';
 
 // -- Stores --
 
@@ -36,6 +38,76 @@ export const activeConversation = derived(
 		return $conversations.find((c) => c.id === $activeId) ?? null;
 	}
 );
+
+// -- Turns the server does not hold --
+
+interface Unsaved {
+	turns: MessageItem[];
+	/** How many times the first of them, a question, had been asked in the same words before it. */
+	same: number;
+}
+
+/** What a chat shows and the server does not hold: the question being answered, a reply that was cut short. */
+const unsaved = new Map<string, Unsaved>();
+
+/** Holds a chat's unsaved turns in place of those before, or lets go of them. */
+export function holdUnsaved(id: string, turns: MessageItem[]): void {
+	const before = unsaved.get(id);
+	if (turns.length === 0) unsaved.delete(id);
+	else if (before && asks(before.turns[0], turns[0])) unsaved.set(id, { turns, same: before.same });
+	else {
+		// Read when a question is asked, its chat on screen.
+		const gone = before?.turns ?? [];
+		unsaved.set(id, { turns, same: get(messages).filter((one) =>
+			asks(one, turns[0]) && !turns.includes(one) && !gone.includes(one)).length });
+	}
+}
+
+/** Whether `one` asks `question`, word for word. */
+function asks(one: MessageItem, question: MessageItem): boolean {
+	return one.role === 'user' && one.content === question.content;
+}
+
+/** The turns of a chat the server does not hold. */
+export function heldUnsaved(id: string): MessageItem[] {
+	return unsaved.get(id)?.turns ?? [];
+}
+
+/** Whether the server's messages hold the unsaved question after all. */
+function savedAfterAll(held: Unsaved, saved: MessageItem[]): boolean {
+	const [first] = held.turns;
+	return first.role === 'user' && saved.filter((one) => asks(one, first)).length > held.same;
+}
+
+/** Whether the question of a chat's unsaved turns is saved, read from the server now. */
+export async function questionSaved(id: string): Promise<boolean> {
+	const held = unsaved.get(id);
+	if (held?.turns[0].role !== 'user') return true;
+	return savedAfterAll(held, await api.getMessages(id));
+}
+
+/** The server's messages, then the turns it does not hold. */
+function withUnsaved(id: string, saved: MessageItem[]): MessageItem[] {
+	const held = unsaved.get(id);
+	if (!held) return saved;
+	return savedAfterAll(held, saved) ? saved : [...saved, ...held.turns];
+}
+
+/** Changes a chat's messages on screen: another chat's stay as they are. */
+export function changeMessages(id: string, change: (list: MessageItem[]) => MessageItem[]): void {
+	if (get(activeConversationId) === id) messages.update(change);
+}
+
+/** Another reader signs in: nothing of this one's stays. */
+beforeSignOut({
+	settle: async () => true,
+	drop: () => {
+		unsaved.clear();
+		conversations.set([]);
+		activeConversationId.set(null);
+		messages.set([]);
+	}
+});
 
 // -- Actions --
 
@@ -97,20 +169,33 @@ export function watchTitle(id: string): void {
 	void ask();
 }
 
+/** The title of a conversation the list does not hold, asked of the server; null when it is not there any more,
+ * undefined when it could not be read. */
+export async function titleElsewhere(id: string): Promise<string | null | undefined> {
+	try {
+		return (await api.getConversationTitle(id)).title;
+	} catch (err: unknown) {
+		return err instanceof ApiError && err.status === 404 ? null : undefined;
+	}
+}
+
 /** Select a conversation and load its messages. */
 export async function selectConversation(id: string): Promise<void> {
 	activeConversationId.set(id);
 	error.set(null);
 	messagesLoading.set(true);
 	try {
-		const msgs = await api.getMessages(id);
+		const msgs = withUnsaved(id, await api.getMessages(id));
+		// Another chat was opened, or started, meanwhile: these are not its messages.
+		if (get(activeConversationId) !== id) return;
 		messages.set(msgs);
 	} catch (err: unknown) {
+		if (get(activeConversationId) !== id) return;
 		const msg = err instanceof Error ? err.message : 'Failed to load messages';
 		error.set(msg);
 		messages.set([]);
 	} finally {
-		messagesLoading.set(false);
+		if (get(activeConversationId) === id) messagesLoading.set(false);
 	}
 }
 
@@ -126,12 +211,25 @@ export async function createNewConversation(data?: {
 		conversations.update((list) => [conv, ...list]);
 		activeConversationId.set(conv.id);
 		messages.set([]);
+		messagesLoading.set(false);
 		return conv.id;
 	} catch (err: unknown) {
 		const msg = err instanceof Error ? err.message : 'Failed to create conversation';
 		error.set(msg);
 		throw err;
 	}
+}
+
+/** A new conversation that has its place before it is used. One that cannot be put there is not kept. */
+export async function createConversationIn(place: (id: string) => Promise<unknown>): Promise<string> {
+	const id = await createNewConversation();
+	try {
+		await place(id);
+	} catch (err: unknown) {
+		await deleteConv(id).catch(() => {});
+		throw err;
+	}
+	return id;
 }
 
 /** Renomme une conversation. */

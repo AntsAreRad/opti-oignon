@@ -205,6 +205,9 @@ PLUGIN_STATE_INSTALLED = "installed"
 PLUGIN_STATE_ENABLED = "enabled"
 PLUGIN_STATE_DISABLED = "disabled"
 
+# The version event of a plugin put off because its new version asks for more.
+_ASKS_MORE = "asks_more:"
+
 
 @dataclass
 class PluginRecord:
@@ -443,13 +446,26 @@ class PluginRegistry:
         existing = self._plugins.get(manifest.name)
         if existing:
             # Update existing: preserve installed_at, update version
+            waiting = self.asks_more(manifest.name)
+            gained = sorted(set(manifest.permissions) - set(existing.manifest.permissions))
             existing.manifest = manifest
             existing.plugin_dir = plugin_dir
             existing.updated_at = now
+            waits = bool(gained) and (existing.state == PLUGIN_STATE_ENABLED or bool(waiting)) and not auto_enable
+            if waits:
+                gained = sorted({*gained, *waiting})
+                # The user enabled it for less: it waits for them again.
+                existing.state = PLUGIN_STATE_DISABLED
+                logger.warning(
+                    "Plugin '%s' asks for more than when it was enabled (%s): disabled until it is enabled again",
+                    manifest.name, ", ".join(gained),
+                )
             if auto_enable:
                 existing.state = PLUGIN_STATE_ENABLED
             self._save_plugin(existing)
             self._record_version_event(manifest.name, manifest.version, "updated")
+            if waits:
+                self._record_version_event(manifest.name, manifest.version, _ASKS_MORE + ",".join(gained))
             logger.info(
                 "Updated plugin '%s' to version %s",
                 manifest.name, manifest.version,
@@ -540,7 +556,7 @@ class PluginRegistry:
         try:
             rows = conn.execute(
                 "SELECT version, action, timestamp FROM plugin_version_history "
-                "WHERE name = ? ORDER BY timestamp DESC",
+                "WHERE name = ? ORDER BY timestamp DESC, id DESC",
                 (name,),
             ).fetchall()
             return [
@@ -549,6 +565,19 @@ class PluginRegistry:
             ]
         finally:
             conn.close()
+
+    def asks_more(self, name: str) -> list[str]:
+        """What the version that put this plugin off asks for beyond what the user enabled; none once they chose."""
+        record = self._plugins.get(name)
+        if record is None or record.state != PLUGIN_STATE_DISABLED:
+            return []
+        for event in self.get_version_history(name):
+            action = str(event["action"])
+            if action.startswith("state:"):
+                break
+            if action.startswith(_ASKS_MORE):
+                return [one for one in action[len(_ASKS_MORE):].split(",") if one in record.manifest.permissions]
+        return []
 
     def resolve_dependencies(self, name: str) -> list[str]:
         """Return an ordered list of plugin names required to enable `name`.

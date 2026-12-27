@@ -1,28 +1,14 @@
 <!--
-  SandboxPanel.svelte
-  The workspace manager panel (spec sections 4.2 and 10), built on the lib/ds
-  primitives, mounted in the chat-side right panel next to AgentPanel
-  (FRD-03's runtime home). It surfaces the sandbox system status (backend,
-  bwrap, sessions x/max), a create form (optional label, per-sandbox timeout),
-  and the workspace list (SandboxWorkspaceList) with stop / delete / select.
-  Select binds the workspace to the ACTIVE conversation over the binding
-  routes: an explicit user action -- a conversation has no workspace until one
-  is created or attached, at most one active conversation per workspace, and
-  the agent run then reaches the sandboxed tools through that binding
-  (ATL-02). The network field is live: the settings
-  strip owns the Daily-only, user-activated toggle. Updates
-  announce through an aria-live region. Design-system tokens only (--oo-*);
-  lucide icons through Icon.
-  Hosts the diff review + apply card (SandboxDiffReview) on
-  the same explicit target Select; review and apply are user actions only.
-  Also hosts the per-workspace settings strip
-  (SandboxSettingsStrip) on the same explicit target Select -- timeout and
-  caps read-only, the network toggle disabled under Bulbe with the refusal
-  stated honestly, the exfiltration warning when on, and the provision row.
+  SandboxPanel.svelte -- the workspaces the tools of a chat work in: which there are, a new one, and, for the chosen
+  one, files put in, its changes reviewed then written back to a folder, its limits and its network. Every step here is
+  the reader's own; a model starts none of them.
 -->
 <script lang="ts">
-	import { Button, Card, Icon, Input, InlineError, Select } from '$lib/ds';
+	import { Button, IconButton, InlineError, Input, PanelHeader, Select } from '$lib/ds';
+	import SandboxTray from '$lib/components/sheet/SandboxTray.svelte';
+	import { style } from '$lib/stores/preferences';
 	import SandboxWorkspaceList from './SandboxWorkspaceList.svelte';
+	import SandboxSavedList from './SandboxSavedList.svelte';
 	import SandboxUploadZone from './SandboxUploadZone.svelte';
 	import SandboxHostExplorer from './SandboxHostExplorer.svelte';
 	import SandboxDiffReview from './SandboxDiffReview.svelte';
@@ -31,26 +17,36 @@
 		getSandboxStatus,
 		createSandbox,
 		listSessions,
+		listSaved,
+		openSaved,
+		deleteSaved,
+		saveWorkspace,
 		destroySandbox,
 		stopSandboxCommand,
 		bindConversation,
 		unbindConversation
 	} from '$lib/api/sandbox';
-	import type { SandboxSessionInfo, SandboxStatusResponse } from '$lib/types';
-	import { activeConversationId } from '$lib/stores/conversations';
+	import type { SandboxSavedInfo, SandboxSessionInfo, SandboxStatusResponse } from '$lib/types';
+	import { keptState, sandboxState, workspaceName } from '$lib/sandbox/words';
+	import { activeConversationId, conversations } from '$lib/stores/conversations';
 	import { workspaceBinding } from '$lib/stores/workspaceBinding';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
 	import { handleApiError, parseApiError } from '$lib/api/errorHandler';
 
 	let status: SandboxStatusResponse | null = null;
 	let sessions: SandboxSessionInfo[] = [];
+	let saved: SandboxSavedInfo[] = [];
 	let loading = false;
 	let error: string | null = null;
 	let liveMessage = '';
+	$: sheet = $style === 'sheet';
 
 	let newLabel = '';
-	let newTimeout = '';
+	/** A number once one is typed. */
+	let newTimeout: string | number = '';
 	let creating = false;
+	/** The one part that is open under the list. */
+	let open: '' | 'new' | 'saved' | 'in' | 'review' | 'limits' = '';
 	let busyId: string | null = null;
 
 	// The copy-in target. Defaults to the workspace bound to
@@ -60,10 +56,14 @@
 
 	$: convId = $activeConversationId ? String($activeConversationId) : null;
 	$: atCapacity =
-		status !== null && status.active_sessions >= status.max_sessions;
+		status !== null &&
+		status.active_sessions >= status.max_sessions &&
+		// A kept one at rest gives its place by itself.
+		!sessions.some((one) => one.kept && !one.running && (!one.bound_conversation_id || one.bound_conversation_id === one.session_id));
+	$: titles = new Map($conversations.map((one) => [String(one.id), one.title]));
 	$: copyTargetOptions = sessions.map((s) => ({
 		value: s.session_id,
-		label: s.label ? `${s.label} (${s.session_id})` : s.session_id
+		label: workspaceName(s, titles)
 	}));
 	$: if (copyTargetId && !sessions.some((s) => s.session_id === copyTargetId)) {
 		copyTargetId = '';
@@ -79,9 +79,10 @@
 		loading = true;
 		error = null;
 		try {
-			const [st, list] = await Promise.all([getSandboxStatus(), listSessions()]);
+			const [st, list, away] = await Promise.all([getSandboxStatus(), listSessions(), listSaved()]);
 			status = st;
 			sessions = list;
+			saved = away;
 		} catch (e) {
 			error = parseApiError(e, 'loading the sandbox state').message;
 		} finally {
@@ -92,16 +93,18 @@
 	async function handleCreate() {
 		creating = true;
 		try {
-			const timeoutValue = newTimeout.trim() === '' ? null : Number(newTimeout);
+			const timeoutValue = String(newTimeout).trim() === '' ? null : Number(newTimeout);
 			const created = await createSandbox({
 				label: newLabel.trim(),
 				timeout: timeoutValue !== null && Number.isFinite(timeoutValue) ? timeoutValue : null
 			});
-			liveMessage = `Workspace ${created.session_id} created`;
+			liveMessage = `${created.label || 'The workspace'} is ready`;
 			toastSuccess(liveMessage);
 			newLabel = '';
 			newTimeout = '';
 			await load();
+			copyTargetId = created.session_id;
+			open = 'in';
 		} catch (e) {
 			handleApiError(e, 'creating the workspace');
 		} finally {
@@ -115,8 +118,8 @@
 		try {
 			const result = await stopSandboxCommand(sessionId);
 			liveMessage = result.stopped
-				? `Running command stopped in ${sessionId}; the workspace persists`
-				: `Nothing was running in ${sessionId}`;
+				? 'The command is stopped, its files are kept'
+				: 'Nothing was running';
 			toastSuccess(liveMessage);
 			await load();
 		} catch (e) {
@@ -126,16 +129,51 @@
 		}
 	}
 
+	/** One step on one workspace: said when it is done, and the lists read again either way. */
+	async function step(id: string, doing: string, done: string, act: () => Promise<unknown>) {
+		busyId = id;
+		try {
+			await act();
+			liveMessage = done;
+			toastSuccess(done);
+		} catch (e) {
+			handleApiError(e, doing);
+		} finally {
+			busyId = null;
+		}
+		await load();
+	}
+
+	const handleSave = (event: CustomEvent<{ sessionId: string }>) =>
+		step(event.detail.sessionId, 'saving the workspace', 'The workspace is saved and closed', async () => {
+			const chat = sessions.find((one) => one.session_id === event.detail.sessionId)?.bound_conversation_id;
+			await saveWorkspace(event.detail.sessionId);
+			if (chat) workspaceBinding.applyUnbound(chat);
+		});
+
+	const handleOpenSaved = (event: CustomEvent<{ vaultId: string }>) =>
+		step(event.detail.vaultId, 'opening the workspace', 'The workspace is open again', async () => {
+			const opened = await openSaved(event.detail.vaultId);
+			const list = await listSessions();
+			const chat = list.find((one) => one.session_id === opened.session_id)?.bound_conversation_id;
+			if (chat && chat !== opened.session_id) workspaceBinding.applyBound(chat, opened.session_id);
+		});
+
+	const handleDeleteSaved = (event: CustomEvent<{ vaultId: string }>) =>
+		step(event.detail.vaultId, 'deleting the workspace', 'The workspace is deleted', () => deleteSaved(event.detail.vaultId));
+
 	async function handleDestroy(event: CustomEvent<{ sessionId: string }>) {
 		const sessionId = event.detail.sessionId;
 		busyId = sessionId;
 		try {
+			const chat = sessions.find((one) => one.session_id === sessionId)?.bound_conversation_id;
 			await destroySandbox(sessionId);
-			liveMessage = `Workspace ${sessionId} destroyed`;
+			if (chat) workspaceBinding.applyUnbound(chat);
+			liveMessage = 'The workspace is deleted';
 			toastSuccess(liveMessage);
 			await load();
 		} catch (e) {
-			handleApiError(e, 'destroying the workspace');
+			handleApiError(e, 'deleting the workspace');
 		} finally {
 			busyId = null;
 		}
@@ -144,13 +182,13 @@
 	async function handleSelect(event: CustomEvent<{ sessionId: string }>) {
 		const sessionId = event.detail.sessionId;
 		if (!convId) {
-			toastError('Open a conversation before binding a workspace');
+			toastError('Open a chat first');
 			return;
 		}
 		busyId = sessionId;
 		try {
 			await bindConversation({ conversation_id: convId, session_id: sessionId });
-			liveMessage = `Workspace ${sessionId} bound to this conversation`;
+			liveMessage = 'The tools of this chat now work in this workspace';
 			toastSuccess(liveMessage);
 			workspaceBinding.applyBound(convId, sessionId);
 			await load();
@@ -158,7 +196,7 @@
 			// Surface the server detail (409: held by another conversation)
 			// instead of the bare status line, and resync the stale list
 			// that invited the doomed action.
-			const parsed = handleApiError(e, 'binding the workspace');
+			const parsed = handleApiError(e, 'attaching the workspace');
 			if (parsed.status === 409) {
 				await load();
 			}
@@ -174,12 +212,12 @@
 		busyId = sessionId;
 		try {
 			await unbindConversation(conversationId);
-			liveMessage = `Workspace ${sessionId} unbound`;
+			liveMessage = 'The workspace is detached';
 			toastSuccess(liveMessage);
 			workspaceBinding.applyUnbound(conversationId);
 			await load();
 		} catch (e) {
-			handleApiError(e, 'unbinding the workspace');
+			handleApiError(e, 'detaching the workspace');
 		} finally {
 			busyId = null;
 		}
@@ -188,8 +226,8 @@
 	function handleUploaded(
 		event: CustomEvent<{ sessionId: string; count: number; bytes: number }>
 	) {
-		const { sessionId, count } = event.detail;
-		liveMessage = `${count} file(s) uploaded into ${sessionId}`;
+		const { count } = event.detail;
+		liveMessage = count === 1 ? '1 file is in the workspace' : `${count} files are in the workspace`;
 		toastSuccess(liveMessage);
 		void load();
 	}
@@ -197,8 +235,8 @@
 	function handleCloned(
 		event: CustomEvent<{ sessionId: string; dest: string; files: number }>
 	) {
-		const { sessionId, dest, files } = event.detail;
-		liveMessage = `Cloned ${files} file(s) into ${sessionId}/${dest}`;
+		const { dest, files } = event.detail;
+		liveMessage = `${files === 1 ? '1 file' : `${files} files`} copied into ${dest}`;
 		toastSuccess(liveMessage);
 		void load();
 	}
@@ -206,8 +244,8 @@
 	function handleApplied(
 		event: CustomEvent<{ sessionId: string; applied: number; deleted: number }>
 	) {
-		const { sessionId, applied, deleted } = event.detail;
-		liveMessage = `Applied ${applied} write(s) and ${deleted} deletion(s) from ${sessionId} to the host`;
+		const { applied, deleted } = event.detail;
+		liveMessage = `Written to your folder: ${applied}. Deleted from it: ${deleted}.`;
 		toastSuccess(liveMessage);
 		void load();
 	}
@@ -219,13 +257,15 @@
 	function handleNetworkChanged(
 		event: CustomEvent<{ sessionId: string; enabled: boolean }>
 	) {
-		const { sessionId, enabled } = event.detail;
-		liveMessage = `Workspace ${sessionId} network ${enabled ? 'enabled' : 'disabled'}`;
+		const { enabled } = event.detail;
+		liveMessage = `The network is ${enabled ? 'on' : 'off'} in this workspace`;
 		if (enabled) {
 			toastSuccess(liveMessage);
 		}
 		void load();
 	}
+
+	const show = (part: typeof open) => () => (open = open === part ? '' : part);
 
 	// The panel lives in the chat layout and survives navigation: the
 	// workspace list must follow the active conversation instead of
@@ -238,236 +278,117 @@
 	}
 </script>
 
-<section class="sandbox-panel" aria-label="Sandbox workspaces">
-	<header class="sandbox-header">
-		<div class="sandbox-title">
-			<Icon name="box" />
-			<h2>Workspaces</h2>
-		</div>
-		<Button variant="ghost" on:click={load} disabled={loading}>
-			<Icon name="refresh-cw" />
-			Refresh
-		</Button>
-	</header>
-
-	<p class="sandbox-live" aria-live="polite">{liveMessage}</p>
-
-	{#if error}
-		<InlineError message={error} />
+<section class="oo-sandbox" aria-label="Sandbox">
+	{#if !sheet}
+		<PanelHeader title="Workspaces" description="Where the tools of a chat read, write and run. Nothing leaves one until you apply it.">
+			<IconButton slot="actions" icon="refresh-cw" label="Refresh" disabled={loading} on:click={load} />
+		</PanelHeader>
+	{/if}
+	<p class="sr-only" aria-live="polite">{liveMessage}</p>
+	<InlineError message={error} />
+	{#if status && !sheet}
+		{@const state = sandboxState(status)}
+		<p class="oo-sandbox-state" class:unsafe={!state.safe} role="status">{state.said}</p>
 	{/if}
 
-	{#if status}
-		<div class="sandbox-status" role="status">
-			<span title="Isolation backend">backend {status.isolation_backend}</span>
-			<span
-				class:status-ok={status.bwrap_available}
-				class:status-warn={!status.bwrap_available}
-				title="bubblewrap availability; without it strict mode refuses execution"
-			>
-				bwrap {status.bwrap_available ? 'available' : 'unavailable'}
-			</span>
-			<span title="Active sessions against the concurrency cap">
-				sessions {status.active_sessions}/{status.max_sessions}
-			</span>
-		</div>
+	{#if sessions.length > 0}
+		<SandboxWorkspaceList {sessions} {titles} activeConversationId={convId} {busyId}
+			on:stop={handleStop} on:destroy={handleDestroy} on:select={handleSelect} on:unbind={handleUnbind} on:save={handleSave} />
+	{:else if status}
+		<p class="oo-sandbox-note">{saved.length > 0 ? 'None is open.' : 'None yet.'} A chat with Sandbox on makes its own at its first tool.</p>
 	{/if}
 
-	<Card>
-		<div class="sandbox-create">
-			<Input
-				label="Label"
-				placeholder="Optional workspace label"
-				bind:value={newLabel}
-				disabled={creating}
-			/>
-			<Input
-				label="Timeout (s)"
-				placeholder="Per-sandbox command timeout"
-				bind:value={newTimeout}
-				disabled={creating}
-			/>
-			<Button
-				variant="primary"
-				iconLeft="plus"
-				loading={creating}
-				disabled={creating || atCapacity}
-				ariaLabel="Create a new workspace"
-				on:click={handleCreate}
-			>
-				Create workspace
-			</Button>
-			{#if atCapacity}
-				<p class="sandbox-cap-note" role="note">
-					Concurrency cap reached; stop or delete a workspace to free a slot.
-				</p>
-			{/if}
+	{#if saved.length > 0}
+		{#if !sheet}<PanelHeader level={4} title="Saved ({saved.length})" expanded={open === 'saved'} controls="oo-sandbox-saved" on:toggle={show('saved')} />{/if}
+		{#if sheet || open === 'saved'}
+			<div id="oo-sandbox-saved" class="oo-sandbox-part">
+				{#if atCapacity}<p class="oo-sandbox-note">Every place is taken: save and close an open one first.</p>{/if}
+				<SandboxSavedList {saved} {titles} {busyId} first={sessions.length + 1} full={atCapacity} on:open={handleOpenSaved} on:remove={handleDeleteSaved} />
+			</div>
+		{/if}
+	{/if}
+	{#if status && sheet}
+		{@const state = sandboxState(status)}
+		<div class="oo-sandbox-tray">
+			<SandboxTray open={status.active_sessions} places={status.max_sessions} />
+			<div>
+				<p class="oo-sandbox-state" class:unsafe={!state.safe} role="status">{state.said}</p>
+				<IconButton icon="refresh-cw" label="Refresh" disabled={loading} on:click={load} />
+			</div>
 		</div>
-	</Card>
+	{/if}
+	{#if status}<p class="oo-sandbox-note">{keptState(status)}</p>{/if}
 
-	<SandboxWorkspaceList
-		{sessions}
-		activeConversationId={convId}
-		{busyId}
-		on:stop={handleStop}
-		on:destroy={handleDestroy}
-		on:select={handleSelect}
-		on:unbind={handleUnbind}
-	/>
+	<PanelHeader level={4} title="New workspace" expanded={open === 'new'} controls="oo-sandbox-new" on:toggle={show('new')} />
+	{#if open === 'new'}
+		<form id="oo-sandbox-new" class="oo-sandbox-part" on:submit|preventDefault={handleCreate}>
+			<Input label="Name" placeholder="Optional" bind:value={newLabel} disabled={creating} />
+			<Input type="number" label="Longest command, in seconds" bind:value={newTimeout} disabled={creating}
+				placeholder={status?.command_timeout_default ? String(status.command_timeout_default) : 'Optional'} />
+			<Button variant="secondary" size="sm" type="submit" loading={creating} disabled={atCapacity}>Create</Button>
+			{#if atCapacity}<p class="oo-sandbox-note">That is the most open at once: save and close one first, or delete it.</p>{/if}
+		</form>
+	{/if}
 
-	<Card>
-		<div class="sandbox-copyin">
-			<h3 class="copyin-title">
-				<Icon name="download" />
-				Copy in
-			</h3>
-			{#if sessions.length === 0}
-				<p class="sandbox-note" role="note">
-					Create a workspace to copy files into it.
-				</p>
-			{:else}
-				<Select
-					label="Target workspace"
-					options={copyTargetOptions}
-					bind:value={copyTargetId}
-				/>
-				<SandboxUploadZone
-					sessionId={copyTargetId || null}
-					on:uploaded={handleUploaded}
-				/>
-				<SandboxHostExplorer
-					sessionId={copyTargetId || null}
-					on:cloned={handleCloned}
-				/>
-			{/if}
-		</div>
-	</Card>
+	{#if sessions.length > 0}
+		<Select label="Work on" options={copyTargetOptions} bind:value={copyTargetId} />
 
-	<Card>
-		<div class="sandbox-review">
-			<h3 class="copyin-title">
-				<Icon name="file-diff" />
-				Review and apply
-			</h3>
-			{#if sessions.length === 0}
-				<p class="sandbox-note" role="note">
-					Create a workspace to review its changes.
-				</p>
-			{:else}
-				<SandboxDiffReview
-					sessionId={copyTargetId || null}
-					on:applied={handleApplied}
-				/>
-			{/if}
-		</div>
-	</Card>
+		<PanelHeader level={4} title="Put files in" expanded={open === 'in'} controls="oo-sandbox-in" on:toggle={show('in')} />
+		{#if open === 'in'}
+			<div id="oo-sandbox-in" class="oo-sandbox-part">
+				<SandboxUploadZone sessionId={copyTargetId || null} on:uploaded={handleUploaded} />
+				<SandboxHostExplorer sessionId={copyTargetId || null} on:cloned={handleCloned} />
+			</div>
+		{/if}
 
-	<Card>
-		<div class="sandbox-settings">
-			<h3 class="copyin-title">
-				<Icon name="settings" />
-				Workspace settings
-			</h3>
-			{#if sessions.length === 0}
-				<p class="sandbox-note" role="note">
-					Create a workspace to view its settings.
-				</p>
-			{:else}
-				<SandboxSettingsStrip
-					session={copyTargetSession}
-					{status}
-					on:networkChanged={handleNetworkChanged}
-				/>
-			{/if}
-		</div>
-	</Card>
+		<PanelHeader level={4} title="Review and apply its changes" expanded={open === 'review'} controls="oo-sandbox-review" on:toggle={show('review')} />
+		{#if open === 'review'}
+			<div id="oo-sandbox-review" class="oo-sandbox-part">
+				{#key copyTargetId}<SandboxDiffReview sessionId={copyTargetId || null} on:applied={handleApplied} />{/key}
+			</div>
+		{/if}
 
-	<p class="sandbox-note" role="note">
-		Binding a workspace to the active conversation routes the agent's
-		filesystem, shell and code tools through that isolated sandbox. Network
-		is off by default and Daily-only: enabling it is your explicit,
-		per-workspace choice (the settings strip), scoped to the provision
-		install -- and it opens a second exit the copy-out approval gate does
-		not cover. Results leave toward the host only behind your approval.
-	</p>
+		<PanelHeader level={4} title="Limits and network" expanded={open === 'limits'} controls="oo-sandbox-limits" on:toggle={show('limits')} />
+		{#if open === 'limits'}
+			<div id="oo-sandbox-limits" class="oo-sandbox-part">
+				<SandboxSettingsStrip session={copyTargetSession} {status} on:networkChanged={handleNetworkChanged} />
+			</div>
+		{/if}
+	{/if}
 </section>
 
 <style>
-	.sandbox-panel {
+	.oo-sandbox,
+	.oo-sandbox-part {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
-		padding: 1rem;
-		height: 100%;
-		overflow-y: auto;
+		gap: var(--oo-space-3);
 	}
-	.sandbox-header {
+	.oo-sandbox {
+		padding: var(--oo-space-4) 0;
+	}
+	/* In line with the headings' own margin. */
+	.oo-sandbox > :global(:not(.oo-panel-header)) {
+		margin-inline: var(--oo-space-4);
+	}
+	.oo-sandbox-tray > div:last-child {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.5rem;
+		gap: var(--oo-space-2);
+		margin-top: var(--oo-space-3);
 	}
-	.sandbox-title {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		color: var(--oo-fg-primary);
+	.oo-sandbox-part {
+		align-items: stretch;
+		padding-bottom: var(--oo-space-3);
 	}
-	.sandbox-title h2 {
+	.oo-sandbox-state,
+	.oo-sandbox-note {
 		margin: 0;
-		font-size: 1rem;
-		font-weight: 600;
-	}
-	.sandbox-live {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
-	}
-	.sandbox-status {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		font-size: 0.75rem;
 		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
 	}
-	.status-ok {
-		color: var(--oo-success);
-	}
-	.status-warn {
+	.oo-sandbox-state.unsafe {
 		color: var(--oo-warning);
-	}
-	.sandbox-create {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-	.sandbox-copyin,
-	.sandbox-review {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-	.sandbox-settings {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-	.copyin-title {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin: 0;
-		font-size: 0.85rem;
-		font-weight: 600;
-		color: var(--oo-fg-primary);
-	}
-	.sandbox-cap-note,
-	.sandbox-note {
-		margin: 0;
-		font-size: 0.75rem;
-		color: var(--oo-fg-tertiary);
 	}
 </style>

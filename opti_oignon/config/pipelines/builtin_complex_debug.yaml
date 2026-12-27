@@ -1,0 +1,26 @@
+# Reads the error, looks for causes, then fixes the likeliest.
+id: complex-debug
+name: Complex Debug
+description: >
+  Reads the error, ranks its possible causes, then writes and reviews the
+  fix.
+steps:
+  - step_type: direct
+    label: Reading the error
+    instructions: >
+      Say what the error is, where it happens, and in which state the program is when it happens. Quote the lines that
+      show it.
+  - step_type: think
+    label: Causes
+    instructions: >
+      List the possible causes from the likeliest to the least likely. For each, say why, and the shortest check that
+      would confirm it.
+  - step_type: code_verify
+    label: Fix
+    instructions: >
+      Write the fix of the likeliest cause: the complete corrected code, changing nothing that is not needed.
+  - step_type: self_correct
+    label: Review
+    instructions: >
+      Check that the fix solves the error and breaks nothing else. Give the cause in one sentence, the final corrected
+      code, and how to check it.

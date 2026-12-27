@@ -31,7 +31,8 @@
   screen; only the one the reader acted on announces what changed, or the
   error.
 
-  Placement: `card` beside the backend's name, `rail` stacked in the 72 px
+  In a header the pill keeps its mark and Resume, its word for a screen
+  reader. Placement: `card` beside the backend's name, `rail` stacked in the 72 px
   rail, `header` in the phone header, `dialog` in a dialog's foot,
   `dialog-head` in a dialog's head. On a
   touch screen (the phone header, or `large`) every button is a 44 px
@@ -46,6 +47,8 @@
 
 	/** Where the control sits, which sets its shape and where its confirmation opens. */
 	export let placement: 'card' | 'rail' | 'header' | 'dialog' | 'dialog-head' = 'card';
+	/** Draws "Stop" alone, where a header is tight; the name stays Stop all. */
+	export let short = false;
 	/** A 44 px target, for a touch screen; the phone header's always is. */
 	export let large = false;
 	/**
@@ -153,7 +156,7 @@
 	{#if $estop.stopped}
 		<span class="oo-stop-pill">
 			<Icon name="stop" size="sm" />
-			<span>Stopped</span>
+			<span class:oo-sr-only={placement === 'header'}>Stopped</span>
 			<Button variant="ghost" size={actionSize} shape="pill" disabled={$estop.busy} on:click={resume}>
 				Resume<span class="oo-sr-only">{' from the emergency stop'}</span>
 			</Button>
@@ -170,7 +173,7 @@
 				expanded={confirming}
 				on:click={toggleConfirm}
 			>
-				Stop all<span class="oo-sr-only">{' (emergency stop for generation, agents and tools)'}</span>
+				{#if short}Stop<span class="oo-sr-only">{' all'}</span>{:else}Stop all{/if}<span class="oo-sr-only">{' (emergency stop for generation, agents and tools)'}</span>
 			</Button>
 		</span>
 		{#if unavailable}
@@ -215,6 +218,27 @@
 	/* In the phone header the stop keeps its width: the title gives way. */
 	.oo-stop[data-placement='header'] {
 		flex-shrink: 0;
+	}
+
+	/* In a header, what the stop has to say hangs under it, at its own width: a
+	   long reason never pushes Resume off a phone's screen. */
+	.oo-stop[data-placement='header'] {
+		position: relative;
+	}
+	.oo-stop[data-placement='header'] .oo-stop-reason,
+	.oo-stop[data-placement='header'] .oo-stop-error {
+		position: absolute;
+		top: calc(100% + var(--oo-space-1));
+		right: 0;
+		box-sizing: border-box;
+		width: max-content;
+		max-width: min(320px, calc(100vw - 72px));
+		padding: var(--oo-space-2) var(--oo-space-3);
+		border: 1px solid var(--oo-edge);
+		border-radius: var(--oo-radius-md);
+		background-color: var(--oo-bg-overlay);
+		box-shadow: var(--oo-shadow-sm);
+		font-size: var(--oo-text-xs);
 	}
 
 	/* The button: a pill on the sunken ground, in the stop ink. */

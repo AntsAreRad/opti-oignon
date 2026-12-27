@@ -36,7 +36,9 @@ export type AgentEventKind =
 	| 'done'
 	| 'error'
 	| 'aborted'
-	| 'verifier_output';
+	| 'verifier_output'
+	| 'teacher_guidance'
+	| 'teacher_draft';
 
 /** The full set of event kinds, in loop order. */
 export const AGENT_EVENT_KINDS: AgentEventKind[] = [
@@ -46,7 +48,9 @@ export const AGENT_EVENT_KINDS: AgentEventKind[] = [
 	'done',
 	'error',
 	'aborted',
-	'verifier_output'
+	'verifier_output',
+	'teacher_guidance',
+	'teacher_draft'
 ];
 
 /** A normalised tool result, mirroring dispatch.DispatchResult.to_dict(). */
@@ -112,6 +116,24 @@ export function connectAgentStream(
 /** Get the current agent run status. */
 export async function getAgentStatus(): Promise<AgentRunStatus> {
 	return apiGet('/api/agent/status');
+}
+
+/** What a run is asked: the task, and how it works. */
+export interface AgentRunRequest {
+	task: string;
+	model?: string;
+	/** 'bulbe' for the strictest rules; left out, the machine's own mode. A run is never given a looser one. */
+	mode?: 'bulbe';
+	conversation_id?: string;
+	/** A second pass checks the result. */
+	verify?: boolean;
+	/** The published skills that fit the task are read first. */
+	consult?: boolean;
+}
+
+/** Start a run; one runs at a time. */
+export async function runAgent(request: AgentRunRequest): Promise<{ started: boolean }> {
+	return apiPost('/api/agent/run', request);
 }
 
 /** Cancel the current agent run. */

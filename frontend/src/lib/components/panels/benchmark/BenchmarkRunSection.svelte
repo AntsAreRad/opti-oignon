@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { writers } from '$lib/api/models';
 	import type {
 		BenchmarkV2Profile,
 		BenchmarkV2Progress,
@@ -87,7 +88,7 @@
 			const resp = await fetch('/api/models');
 			if (resp.ok) {
 				const data = await resp.json();
-				availableModels = (data.models || []).map((m: { name?: string; model?: string }) => m.name || m.model || '');
+				availableModels = writers<{ name?: string; model?: string; writes_text?: boolean | null }>(data.models || []).map((m) => m.name || m.model || '');
 			}
 		} catch {
 			// Models endpoint may not be available

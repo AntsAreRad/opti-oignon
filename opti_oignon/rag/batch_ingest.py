@@ -21,6 +21,7 @@ import functools
 import importlib
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -754,9 +755,13 @@ class BatchIngestEngine:
     # JOB CONTROL
     # -----------------------------------------------------------------
 
-    def start_job(self, job_id: str) -> bool:
+    def start_job(self, job_id: str, scratch: str | None = None) -> bool:
         """
         Start processing a pending job in a background thread.
+
+        Args:
+            scratch: The folder an upload was copied into for this job, if
+                any: removed when the job ends, however it ends.
 
         Returns:
             True if the job was started, False if already running or not found.
@@ -775,8 +780,8 @@ class BatchIngestEngine:
             self._cancel_flags[job_id] = cancel_event
 
             thread = threading.Thread(
-                target=self._worker_loop,
-                args=(job_id, cancel_event),
+                target=self._worker_loop if scratch is None else self._worker_then_clear,
+                args=(job_id, cancel_event) if scratch is None else (job_id, cancel_event, scratch),
                 daemon=True,
                 name=f"batch-ingest-{job_id}",
             )
@@ -871,6 +876,13 @@ class BatchIngestEngine:
     # -----------------------------------------------------------------
     # BACKGROUND WORKER
     # -----------------------------------------------------------------
+
+    def _worker_then_clear(self, job_id: str, cancel_event: threading.Event, scratch: str) -> None:
+        """The worker, then the copies it read removed: they are in clear, and the base they went to is encrypted."""
+        try:
+            self._worker_loop(job_id, cancel_event)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def _worker_loop(self, job_id: str, cancel_event: threading.Event) -> None:
         """Background thread: process files one by one."""

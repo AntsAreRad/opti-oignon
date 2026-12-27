@@ -1,8 +1,9 @@
 <!--
   AgentPanel.svelte (Theme 3 / Odysseus Core)
   The agent panel for the sandboxed agent loop, built on the lib/ds
-  primitives (Card, Button, Icon, EmptyState, InlineError). It shows the live
-  tool-call stream (consuming the loop's AgentEvents over $lib/api/agent), a
+  primitives. It takes the task and starts the run, one at a time, on the
+  model chosen and never under looser rules than the machine's. It shows the
+  live tool-call stream (consuming the loop's AgentEvents over $lib/api/agent), a
   round / step display that says how a run ended ($lib/agentStop), a cancel
   control, and the approval prompts (approve / deny) -- every call that acts
   outside the run in Bulbe, a network call carrying words the user did not
@@ -13,11 +14,13 @@
 -->
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { Button, Card, Icon, EmptyState, InlineError } from '$lib/ds';
+	import { Button, Card, Checkbox, Icon, InlineError, Input, PanelHeader, Select } from '$lib/ds';
 	import type { IconName } from '$lib/ds';
 	import {
 		connectAgentStream,
 		cancelAgentRun,
+		getAgentStatus,
+		runAgent,
 		getPendingApprovals,
 		approveToolCall,
 		denyToolCall,
@@ -28,6 +31,16 @@
 	import type { ReconnectingWebSocket } from '$lib/api/client';
 	import { endingReason, stopLabel, stopSentence } from '$lib/agentStop';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
+	import { parseApiError } from '$lib/api/errorHandler';
+	import { availableModels, loadOptions, selectedModel } from '$lib/stores/chatOptions';
+	import { activeConversationId } from '$lib/stores/conversations';
+	import { workspaceBinding } from '$lib/stores/workspaceBinding';
+	import {
+		bindConversation, createSandbox, destroySandbox, getConversationBinding, unbindConversation
+	} from '$lib/api/sandbox';
+	import { workspaceFor } from '$lib/sandbox/agentWorkspace';
+	import PixelStrip from '$lib/components/pixel/PixelStrip.svelte';
+	import { ONION_INKS, ONION_STRIP } from '$lib/pixel/onionFrames';
 	import ApprovalArguments from '$lib/components/chat/ApprovalArguments.svelte';
 
 	const MAX_EVENTS = 200;
@@ -39,10 +52,76 @@
 	let running = false;
 	let currentRound = 0;
 	let stopReason = '';
+	const LOST = 'Lost the agent event stream; reconnecting.';
 	let error: string | null = null;
 	let busyApprovalId: string | null = null;
 	let cancelling = false;
+	/** Whether the user stopped this run: the model's last words may still end it. */
+	let stoppedByUser = false;
 	let nextId = 0;
+
+	let task = '';
+	let model = $selectedModel ?? '';
+	let verify = false;
+	let consult = true;
+	let strict = false;
+	let starting = false;
+	let refused = '';
+
+	$: models = [
+		{ value: '', label: 'The default model' },
+		...$availableModels.filter((one) => one.writes_text !== false).map((one) => ({ value: one.name, label: one.name }))
+	];
+	$: unbound = !!$activeConversationId && $workspaceBinding.conversationId === $activeConversationId
+		&& !$workspaceBinding.loading && !$workspaceBinding.sessionId;
+
+	async function start() {
+		if (starting || running || !task.trim()) return;
+		starting = true;
+		refused = '';
+		const chat = $activeConversationId;
+		let own = '';
+		try {
+			if (chat) {
+				const { session, made } = await workspaceFor(chat, {
+					held: getConversationBinding,
+					make: () => createSandbox({ label: 'Agent', timeout: null }),
+					tie: (conversation_id, session_id) => bindConversation({ conversation_id, session_id }),
+					drop: destroySandbox
+				});
+				if (made) {
+					own = session;
+					workspaceBinding.applyBound(chat, session);
+				}
+			}
+			items = [];
+			stopReason = '';
+			stoppedByUser = false;
+			currentRound = 0;
+			await runAgent({
+				task: task.trim(),
+				...(model ? { model } : {}),
+				...(strict ? { mode: 'bulbe' as const } : {}),
+				...(chat ? { conversation_id: chat } : {}),
+				verify,
+				consult
+			});
+			// A short run may have ended before this answer came.
+			if (!stopReason) running = true;
+		} catch (failure) {
+			const said = parseApiError(failure, 'starting the agent');
+			refused = said.message;
+			// The workspace made for a run the server refused goes with it; an answer that was lost may hide a run.
+			if (chat && own && said.status >= 400) {
+				await unbindConversation(chat)
+					.then(() => workspaceBinding.applyUnbound(chat))
+					.then(() => destroySandbox(own))
+					.catch(() => {});
+			}
+		} finally {
+			starting = false;
+		}
+	}
 
 	let socket: ReconnectingWebSocket | null = null;
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -54,7 +133,20 @@
 		done: 'check-circle',
 		error: 'alert-triangle',
 		aborted: 'alert-octagon',
-		verifier_output: 'badge-check'
+		verifier_output: 'badge-check',
+		teacher_guidance: 'bulb',
+		teacher_draft: 'note'
+	};
+
+	const KIND_NAME: Record<string, string> = {
+		round_start: 'New round',
+		model_output: 'Model',
+		done: 'Done',
+		error: 'Failed',
+		aborted: 'Stopped',
+		verifier_output: 'Check',
+		teacher_guidance: 'Advice',
+		teacher_draft: 'Skill drafted'
 	};
 
 	const TOOL_ICON: Record<string, IconName> = {
@@ -80,6 +172,7 @@
 	function summary(event: AgentEvent): string {
 		const tr = toolResult(event);
 		if (tr) return tr.observation || tr.reason;
+		if (event.kind === 'teacher_guidance') return String(event.data.reason ?? '');
 		if (event.kind === 'model_output' || event.kind === 'verifier_output') {
 			return String(event.data.content ?? '');
 		}
@@ -92,7 +185,7 @@
 	function label(event: AgentEvent): string {
 		const tr = toolResult(event);
 		if (tr) return tr.tool_name;
-		return event.kind.replace(/_/g, ' ');
+		return KIND_NAME[event.kind] ?? event.kind.replace(/_/g, ' ');
 	}
 
 	function pushEvent(event: AgentEvent) {
@@ -108,6 +201,7 @@
 			running = false;
 			stopReason = ended;
 		}
+		if (stoppedByUser && ended === 'done') stopReason = 'cancelled';
 	}
 
 	async function refreshPending() {
@@ -153,6 +247,7 @@
 		try {
 			const { cancelled } = await cancelAgentRun();
 			if (cancelled) {
+				stoppedByUser = true;
 				running = false;
 				stopReason = 'cancelled';
 				toastSuccess('Agent run cancelled');
@@ -168,12 +263,35 @@
 	}
 
 	onMount(() => {
+		if ($availableModels.length === 0) void loadOptions();
+		// A run started before this tab was opened goes on.
+		getAgentStatus()
+			.then((status) => {
+				if (!status.running) return;
+				running = true;
+				currentRound = status.rounds;
+			})
+			.catch(() => {});
 		socket = connectAgentStream(
 			(event) => pushEvent(event),
 			() => {
-				error = 'Lost the agent event stream; reconnecting.';
+				error = LOST;
 			}
 		);
+		// Back after a loss: what happened meanwhile is not sent again, so the server is asked where the run stands.
+		socket.onopen = () => {
+			if (error !== LOST) return;
+			error = null;
+			getAgentStatus()
+				.then((status) => {
+					if (status.running) currentRound = status.rounds;
+					else if (running) {
+						running = false;
+						stopReason = 'lost';
+					}
+				})
+				.catch(() => {});
+		};
 		refreshPending();
 		pollTimer = setInterval(refreshPending, 2000);
 	});
@@ -185,33 +303,37 @@
 </script>
 
 <section class="agent-panel">
-	<header class="agent-header">
-		<div class="agent-title">
-			<Icon name="bot" size="md" />
-			<h2>Agent</h2>
+	<PanelHeader title="Agent" level={3} description="It works on a task alone, in the sandbox, and shows every step.">
+		<span slot="actions" class="agent-round" role="status" aria-live="polite">
+			{#if running}{currentRound > 0 ? `Round ${currentRound}` : 'Starting'}{:else if stopReason}{stopLabel(stopReason)}{:else}Idle{/if}
+		</span>
+	</PanelHeader>
+
+	{#if running}
+		<div class="agent-running">
+			<PixelStrip strip={ONION_STRIP} inks={ONION_INKS} scale={2} moving={!cancelling} />
+			<Button variant="danger" iconLeft="stop" loading={cancelling} on:click={handleCancel}>Stop the agent</Button>
 		</div>
-		<div class="agent-controls">
-			<span class="agent-round" role="status" aria-live="polite">
-				{#if running}
-					Round {currentRound}
-				{:else if stopReason}
-					{stopLabel(stopReason)}
-				{:else}
-					Idle
-				{/if}
-			</span>
-			<Button
-				variant="danger"
-				size="sm"
-				iconLeft="square"
-				disabled={!running}
-				loading={cancelling}
-				on:click={handleCancel}
-			>
-				Cancel
-			</Button>
-		</div>
-	</header>
+	{:else}
+		<form class="agent-form" on:submit|preventDefault={start}>
+			<Input
+				type="textarea"
+				label="Task"
+				rows={4}
+				bind:value={task}
+				placeholder="Find why the import script skips the last line, fix it and show me the change."
+			/>
+			<Select label="Model" options={models} bind:value={model} />
+			<Checkbox label="Check the result with a second pass" bind:checked={verify} />
+			<Checkbox label="Read the published skills that fit" bind:checked={consult} />
+			<Checkbox label="Strictest rules, each outside call asks me" bind:checked={strict} />
+			{#if unbound}
+				<p class="agent-note">This chat has no workspace yet: Start gives it an empty one. Its files are in the Sandbox tab.</p>
+			{/if}
+			<InlineError message={refused} />
+			<div><Button type="submit" variant="primary" loading={starting} disabled={!task.trim()}>Start</Button></div>
+		</form>
+	{/if}
 
 	{#if error}
 		<InlineError message={error} />
@@ -263,14 +385,7 @@
 	{/if}
 
 	<div class="agent-stream" aria-live="polite" aria-label="Agent tool-call stream">
-		{#if items.length === 0}
-			<EmptyState
-				icon="bot"
-				title="No agent activity"
-				description="Tool calls, model output, and verifier checks stream here as the agent runs in the sandbox."
-			/>
-		{:else}
-			{#each items as item (item.id)}
+		{#each items as item (item.id)}
 				<Card variant="flat" padding="sm">
 					<div class="stream-row">
 						<span class="stream-icon stream-kind-{item.event.kind}">
@@ -297,41 +412,35 @@
 					</div>
 				</Card>
 			{/each}
-		{/if}
 	</div>
 </section>
 
 <style>
 	.agent-panel {
+		padding: 0 var(--oo-space-5);
 		display: flex;
 		flex-direction: column;
 		gap: var(--oo-space-3);
-		padding: var(--oo-space-3);
 	}
 
-	.agent-header {
+	.agent-approvals,
+	.agent-stream {
+		padding-bottom: var(--oo-space-4);
+	}
+
+	.agent-form {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
+		flex-direction: column;
+		gap: var(--oo-space-3);
+		padding-bottom: var(--oo-space-4);
 	}
 
-	.agent-title {
+	.agent-running {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--oo-space-2);
-		color: var(--oo-fg-primary);
-	}
-
-	.agent-title h2 {
-		margin: 0;
-		font-size: var(--oo-text-lg);
-		font-weight: 600;
-	}
-
-	.agent-controls {
-		display: flex;
-		align-items: center;
-		gap: var(--oo-space-2);
+		gap: var(--oo-space-4);
+		padding-bottom: var(--oo-space-4);
 	}
 
 	.agent-round {
@@ -350,7 +459,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--oo-space-2);
-		color: var(--oo-acc-600);
+		color: var(--oo-acc-ink);
 		font-size: var(--oo-text-sm);
 		font-weight: 600;
 	}
@@ -410,8 +519,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--oo-space-2);
-		max-height: 60vh;
-		overflow-y: auto;
 	}
 
 	.stream-row {
@@ -453,7 +560,6 @@
 		font-size: var(--oo-text-sm);
 		font-weight: 600;
 		color: var(--oo-fg-primary);
-		text-transform: capitalize;
 	}
 
 	.stream-round {
@@ -462,6 +568,11 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	.agent-note {
+		margin: 0;
+		font-size: var(--oo-text-sm);
+		color: var(--oo-fg-secondary);
+	}
 	.stream-status {
 		font-size: var(--oo-text-xs);
 		border-radius: var(--oo-radius-full);

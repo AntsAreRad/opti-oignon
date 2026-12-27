@@ -23,8 +23,7 @@
   collapse control of its own, and every link is a 44 px target.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/stores';
 	import Button from '$lib/ds/Button.svelte';
 	import IconButton from '$lib/ds/IconButton.svelte';
@@ -33,15 +32,16 @@
 	import SpaceSwitch from './SpaceSwitch.svelte';
 	import StopAllButton from './StopAllButton.svelte';
 	import ApprovalsPill from './ApprovalsPill.svelte';
+	import SpecimenMark from '$lib/components/sheet/SpecimenMark.svelte';
 	import { DESTINATIONS, spaceHome, visibleDestinations } from '$lib/nav/destinations';
 	import { activeState } from '$lib/nav/active';
+	import { newChat } from '$lib/nav/newChat';
 	import { spaceOf } from '$lib/nav/space';
-	import { conversations, createNewConversation, loadConversations } from '$lib/stores/conversations';
+	import { conversations, loadConversations } from '$lib/stores/conversations';
 	import { sidebarOpen } from '$lib/stores/ui';
 	import { openPalette } from '$lib/stores/palette';
 	import { shortcutKeys } from '$lib/stores/shortcutKeys';
 	import { bindingLabel } from '$lib/palette/commands';
-	import { toastError } from '$lib/stores/notifications';
 
 	/** On a desktop: the 72 px rail. */
 	export let collapsed = false;
@@ -72,18 +72,24 @@
 		return activeState(path, href, all);
 	}
 
+	/** Brings the entry of the page on screen into view: on a short window it is below what shows of the list. */
+	function inView(node: HTMLElement, current: boolean) {
+		const update = async (now: boolean) => {
+			await tick();
+			if (now) node.scrollIntoView({ block: 'nearest' });
+		};
+		void update(current);
+		return { update };
+	}
+
 	function afterNavigate() {
 		if (phone) sidebarOpen.set(false);
 	}
 
-	async function newChat() {
-		try {
-			const id = await createNewConversation();
-			await goto(`/chat/${id}`);
-			afterNavigate();
-		} catch {
-			toastError('Failed to create a conversation');
-		}
+	async function startChat() {
+		// The drawer goes first: while it is open, the page behind it takes no focus.
+		afterNavigate();
+		await newChat();
 	}
 
 	onMount(() => {
@@ -111,12 +117,12 @@
 		{#if collapsed}
 			<div class="oo-rail-actions">
 				<IconButton icon="panel-right" label="Expand the sidebar" expanded={false} on:click={() => sidebarOpen.set(true)} />
-				<IconButton icon="plus" label="New chat" variant="primary" on:click={newChat} />
+				<IconButton icon="plus" label="New chat" variant="primary" on:click={startChat} />
 				<IconButton icon="search" label="Search" haspopup="dialog" on:click={() => openPalette()} />
 			</div>
 		{:else}
 			<div class="oo-side-actions">
-				<Button variant="secondary" shape="pill" size="lg" block iconLeft="plus" on:click={newChat}>
+				<Button variant="secondary" shape="pill" size="lg" block iconLeft="plus" on:click={startChat}>
 					New chat
 				</Button>
 				<div class="oo-side-search">
@@ -147,6 +153,7 @@
 							aria-current={state === 'active' ? 'page' : undefined}
 							data-state={state}
 							aria-label={collapsed ? d.label : undefined}
+							use:inView={state === 'active'}
 							on:click={afterNavigate}
 						>
 							<Icon name={d.icon} size="md" />
@@ -170,7 +177,8 @@
 								aria-current={state === 'active' ? 'page' : undefined}
 								on:click={afterNavigate}
 							>
-								{chat.title || 'Untitled chat'}
+								<SpecimenMark id={chat.id} made={chat.created_at} />
+								<span class="oo-recent-title">{chat.title || 'Untitled chat'}</span>
 							</a>
 						</li>
 					{/each}
@@ -379,6 +387,10 @@
 		text-decoration: none;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.oo-recent-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.oo-recent-link:hover {
 		background-color: var(--oo-bg-hover);

@@ -6,8 +6,8 @@
  */
 
 import { apiGet, apiPost, apiPut, apiDelete } from './client';
+import type { PluginCommand } from '$lib/plugins/words';
 import type {
-	PluginInfo,
 	PluginListResponse,
 	PluginInstallRequest,
 	PluginInstallResponse,
@@ -18,6 +18,16 @@ import type {
 } from '$lib/types';
 
 const BASE = '/api/plugins';
+
+/** The commands a message can start with now. */
+export async function listPluginCommands(): Promise<PluginCommand[]> {
+	return ((await apiGet(`${BASE}/commands`)) as { commands: PluginCommand[] }).commands;
+}
+
+/** Give one command to its plugin, and return what it says. */
+export async function runPluginCommand(text: string, conversationId: string | null): Promise<{ plugin: string; text: string }> {
+	return (await apiPost(`${BASE}/command`, { text, conversation_id: conversationId })) as { plugin: string; text: string };
+}
 
 /** List all installed plugins, optionally filtered by state. */
 export async function listPlugins(

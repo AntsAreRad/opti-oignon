@@ -16,6 +16,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import { Button, Icon, InlineError, Input } from '$lib/ds';
+	import { parseApiError } from '$lib/api/errorHandler';
 	import {
 		getDiff,
 		confirmDeletions,
@@ -80,7 +81,7 @@
 			selectedDeletions = new Set();
 		} catch (e) {
 			diff = null;
-			error = e instanceof Error ? e.message : 'Diff failed';
+			error = parseApiError(e, 'reading the changes').message;
 		} finally {
 			loading = false;
 		}
@@ -114,7 +115,7 @@
 			});
 			await loadDiff();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Approval failed';
+			error = parseApiError(e, 'approving the files').message;
 		} finally {
 			approving = false;
 		}
@@ -129,14 +130,14 @@
 				sessionId,
 				Array.from(selectedDeletions)
 			);
+			await loadDiff();
 			if (result.refused.length > 0) {
 				error = result.refused
 					.map((r) => `${r.path}: ${r.reason}`)
 					.join('; ');
 			}
-			await loadDiff();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Deletion confirmation failed';
+			error = parseApiError(e, 'confirming the deletions').message;
 		} finally {
 			confirming = false;
 		}
@@ -161,9 +162,9 @@
 			await loadDiff();
 			applyResult = result;
 		} catch (e) {
-			const message = e instanceof Error ? e.message : 'Apply failed';
+			const message = parseApiError(e, 'applying the changes').message;
 			error = message.includes('changed since')
-				? `${message} Reload the diff and review again.`
+				? `${message} Look again before applying.`
 				: message;
 		} finally {
 			applying = false;
@@ -184,7 +185,7 @@
 			previewBinary = result.is_binary;
 			previewTruncated = result.truncated;
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Preview failed';
+			error = parseApiError(e, 'showing the file').message;
 		}
 	}
 
@@ -203,10 +204,10 @@
 			iconLeft="file-diff"
 			loading={loading}
 			disabled={disabled || !sessionId}
-			ariaLabel="Compute the workspace diff against its baseline"
+			ariaLabel="Show what changed in the workspace"
 			on:click={loadDiff}
 		>
-			{diff === null ? 'Review changes' : 'Reload diff'}
+			{diff === null ? 'Show the changes' : 'Look again'}
 		</Button>
 		{#if diff}
 			<span class="review-summary">
@@ -227,23 +228,18 @@
 	{#if diff}
 		{#if !diff.baseline_present}
 			<p class="review-warn" role="note">
-				No baseline is recorded for this workspace (upload-only or after a
-				restart): everything is classified as added and there is no implicit
-				write-back target. Review everything and choose an explicit target
-				directory.
+				What this workspace held at first is not known, so every file counts as added. Choose the folder they are written to.
 			</p>
 		{/if}
 		{#if diff.skipped_symlinks > 0 || diff.skipped_special > 0}
 			<p class="review-note" role="note">
-				Skipped during the walk (never followed, never applied):
-				{diff.skipped_symlinks} symlink(s), {diff.skipped_special} special
-				file(s).
+				Left out, never written to your folder: {diff.skipped_symlinks} links, {diff.skipped_special} special files.
 			</p>
 		{/if}
 
 		{#if diff.entries.length === 0}
 			<p class="review-note" role="note">
-				The workspace matches its baseline; nothing to apply.
+				Nothing changed: there is nothing to apply.
 			</p>
 		{/if}
 
@@ -299,11 +295,10 @@
 			<div class="deletion-block">
 				<p class="deletion-title">
 					<Icon name="trash-2" />
-					Deletions require their own confirmation
+					These files are deleted too
 				</p>
 				<p class="review-warn" role="note">
-					Applying a confirmed deletion removes the file from your disk.
-					Deletions are never included in an approve-all.
+					A deletion you confirm removes the file from your folder.
 				</p>
 				<ul class="review-list" aria-label="Deleted files">
 					{#each deletedEntries as entry (entry.path)}
@@ -338,36 +333,38 @@
 			</div>
 		{/if}
 
-		{#if needsExplicitTarget}
+		{#if diff.entries.length === 0}
+			<!-- Nothing to write, no folder to choose. -->
+		{:else if needsExplicitTarget}
 			<Input
-				label="Target directory"
-				placeholder="Explicit host directory (inside the share roots)"
+				label="Folder to write to"
+				placeholder="An existing folder this server may write to"
 				bind:value={targetDir}
 				disabled={applying}
 			/>
 		{:else if diff.cloned_root}
 			<p class="review-note" role="note">
-				Apply target: the originally-cloned root {diff.cloned_root}
-				{#if diff.cloned_mount}(workspace subtree {diff.cloned_mount}/
-				round-trips onto it; other paths need an explicit target){/if}
+				Written back to {diff.cloned_root}{#if diff.cloned_mount}, from {diff.cloned_mount}/ in the workspace{/if}.
 			</p>
 		{/if}
 
+		{#if diff.entries.length > 0}
 		<Button
 			variant="primary"
 			iconLeft="upload"
 			loading={applying}
 			disabled={applying || disabled || !applyReady}
-			ariaLabel="Apply the approved changes to the host"
+			ariaLabel="Write the approved changes to the folder"
 			on:click={handleApply}
 		>
 			Apply approved changes
 		</Button>
+		{/if}
 		{#if !applyReady && diff.entries.length > 0}
 			<p class="review-note" role="note">
 				{needsExplicitTarget && targetDir.trim() === ''
-					? 'Choose an explicit target directory before applying.'
-					: 'Approve files or confirm deletions before applying.'}
+					? 'Choose the folder first.'
+					: 'Approve files or confirm deletions first.'}
 			</p>
 		{/if}
 	{/if}
@@ -375,10 +372,7 @@
 	{#if applyResult}
 		<div class="apply-result" role="status">
 			<p class="apply-line">
-				Applied to {applyResult.target}: {applyResult.applied.length}
-				write(s), {applyResult.deleted.length} deletion(s);
-				{applyResult.skipped_unapproved} unapproved and
-				{applyResult.skipped_unconfirmed} unconfirmed change(s) skipped.
+				In {applyResult.target}: {applyResult.applied.length} written, {applyResult.deleted.length} deleted. Left out: {applyResult.skipped_unapproved} not approved, {applyResult.skipped_unconfirmed} deletions not confirmed.
 			</p>
 			{#if applyResult.refused.length > 0}
 				<ul class="apply-refused" aria-label="Refused apply paths">

@@ -6,21 +6,44 @@
  * them into request fields through lib/chat/requestFields.ts, which builds
  * only fields of the server's ChatRequest.
  *
- * The quick sandbox and coding agent stores mirror server-wide defaults: they
- * are written only with the state the server confirmed (the composer's
- * server switches adopt it), never with the state a button asked for.
+ * The quick sandbox and the coding agent start from the server's defaults,
+ * read here and changed in the Workshop; the composer's pills choose for the
+ * messages sent from this tab, and never write the server's default.
  */
 
 import { writable, get } from 'svelte/store';
 import type { ModelInfo, PresetInfo } from '$lib/types';
 import { listModels, getEffectiveModel } from '$lib/api/models';
 import { listPresets } from '$lib/api/presets';
+import { getQuickSandboxStatus } from '$lib/api/sandbox';
+import { getChatCodingStatus } from '$lib/api/codingAgent';
+import { getSearchConfig } from '$lib/api/search';
 import { chatOptions, type ChatOptions } from '$lib/chat/requestFields';
+import { press, sent, UNKNOWN_MODES, type RunMode, type RunModes } from '$lib/chat/composerChoices';
 
 // -- The user's choices --
 
-/** Manually selected model (null = automatic). */
-export const selectedModel = writable<string | null>(null);
+const MODEL_KEY = 'oo-chat-model';
+
+function rememberedModel(): string | null {
+	try {
+		return localStorage.getItem(MODEL_KEY) || null;
+	} catch {
+		return null;
+	}
+}
+
+/** Manually selected model (null = automatic), kept in this browser: a reload does not hand the chat to another. */
+export const selectedModel = writable<string | null>(rememberedModel());
+
+selectedModel.subscribe((model) => {
+	try {
+		if (model) localStorage.setItem(MODEL_KEY, model);
+		else localStorage.removeItem(MODEL_KEY);
+	} catch {
+		// A browser may refuse its storage: the choice then lasts as long as the page.
+	}
+});
 
 /** Manually selected preset (null = automatic). */
 export const selectedPreset = writable<string | null>(null);
@@ -37,11 +60,11 @@ export const thinkingEnabled = writable<boolean>(false);
 /** Web search forced on for the next messages. */
 export const webSearchEnabled = writable<boolean>(false);
 
-/** The quick sandbox's server-wide default, as the server confirmed it. */
-export const quickSandboxEnabled = writable<boolean>(false);
+/** Whether the server can search the web; true until it says otherwise. */
+export const searchAvailable = writable<boolean>(true);
 
-/** The chat coding agent's server-wide default, as the server confirmed it. */
-export const chatCodingEnabled = writable<boolean>(false);
+/** The quick sandbox and the coding agent: the server's defaults and the choices made here. */
+export const runModes = writable<RunModes>(UNKNOWN_MODES);
 
 /** Selected execution pipeline. null = auto. */
 export const selectedExecPipeline = writable<string | null>(null);
@@ -76,7 +99,11 @@ export async function loadOptions(): Promise<void> {
 		]);
 
 		if (modelsResp.status === 'fulfilled') {
-			availableModels.set(modelsResp.value.models);
+			const models = modelsResp.value.models;
+			availableModels.set(models);
+			// A model removed since: the choice goes back to automatic. An empty list is an engine that did not answer.
+			const chosen = get(selectedModel);
+			if (chosen && models.length > 0 && !models.some((model) => model.name === chosen)) selectedModel.set(null);
 		}
 		if (presets.status === 'fulfilled') {
 			availablePresets.set(presets.value);
@@ -90,6 +117,37 @@ export async function loadOptions(): Promise<void> {
 	}
 }
 
+/** Takes a server default as the server confirmed it; null when it is no longer known. */
+export function adoptDefault(which: RunMode, fallback: boolean | null, available?: boolean): void {
+	runModes.update((modes) => ({
+		...modes,
+		[which]: { ...modes[which], fallback, available: available ?? modes[which].available },
+	}));
+}
+
+/** Reads what the composer's pills start from. A default that cannot be read stays unknown. */
+export async function loadComposerDefaults(): Promise<void> {
+	const [sandbox, coding, search] = await Promise.allSettled([
+		getQuickSandboxStatus(),
+		getChatCodingStatus(),
+		getSearchConfig(),
+	]);
+	if (sandbox.status === 'fulfilled') adoptDefault('sandbox', sandbox.value.enabled, sandbox.value.available);
+	else adoptDefault('sandbox', null);
+	if (coding.status === 'fulfilled') adoptDefault('coding', coding.value.enabled, coding.value.available);
+	else adoptDefault('coding', null);
+	if (search.status === 'fulfilled') {
+		const available = search.value.ddgs_available ?? true;
+		searchAvailable.set(available);
+		if (!available) webSearchEnabled.set(false);
+	}
+}
+
+/** Presses the Sandbox or the Code pill. */
+export function pressMode(which: RunMode): void {
+	runModes.update((modes) => press(modes, which));
+}
+
 /**
  * Reset the user's choices. The server-wide defaults are the server's and
  * are not touched here.
@@ -101,6 +159,10 @@ export function resetOptions(): void {
 	usePresets.set(true);
 	thinkingEnabled.set(false);
 	webSearchEnabled.set(false);
+	runModes.update((modes) => ({
+		sandbox: { ...modes.sandbox, choice: null },
+		coding: { ...modes.coding, choice: null },
+	}));
 	selectedExecPipeline.set(null);
 }
 
@@ -113,8 +175,8 @@ export function getChatOptions(): ChatOptions {
 		usePresets: get(usePresets),
 		think: get(thinkingEnabled),
 		webSearch: get(webSearchEnabled),
-		quickSandbox: get(quickSandboxEnabled),
-		chatCoding: get(chatCodingEnabled),
+		quickSandbox: sent(get(runModes).sandbox),
+		chatCoding: sent(get(runModes).coding),
 		execPipeline: get(selectedExecPipeline),
 	});
 }

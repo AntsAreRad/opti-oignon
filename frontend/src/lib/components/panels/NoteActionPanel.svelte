@@ -27,7 +27,8 @@
 	/** The currently selected text from the note body. */
 	export let selection = '';
 	/** Replace the current selection in the note body with the given text. */
-	export let onInsert: (text: string) => void = () => {};
+	/** `asked` is the passage the words answer: it may not be the one selected now. */
+	export let onInsert: (text: string, asked: string) => void = () => {};
 	/** Append the given text to the note body. */
 	export let onAppend: (text: string) => void = () => {};
 
@@ -55,13 +56,16 @@
 		}
 	});
 
+	let askedFor = '';
 	async function run(kind: NoteActionKind): Promise<void> {
 		if (!hasSelection || runningKind) return;
 		runningKind = kind;
+		const asked = selection;
 		result = null;
 		localError = null;
 		try {
-			result = await runNoteAction({ action: kind, selection, model });
+			result = await runNoteAction({ action: kind, selection: asked, model });
+			askedFor = asked;
 		} catch (err: unknown) {
 			localError = err instanceof Error ? err.message : 'Action failed';
 		} finally {
@@ -70,7 +74,7 @@
 	}
 
 	function insert(): void {
-		if (result?.ok && result.text) onInsert(result.text);
+		if (result?.ok && result.text) onInsert(result.text, askedFor);
 	}
 
 	function append(): void {

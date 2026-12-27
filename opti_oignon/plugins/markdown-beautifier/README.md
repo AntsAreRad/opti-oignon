@@ -34,7 +34,7 @@ rules to avoid breaking code formatting.
 
 ## Permissions
 
-None required. Pure text processing with no external dependencies.
+- `inference_content` -- reads your questions and the answers
 
 ## Example
 

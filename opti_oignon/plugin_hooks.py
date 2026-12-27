@@ -227,6 +227,7 @@ class HookManager:
         config: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         redact_sensitive: bool = False,
+        only: str | None = None,
     ) -> HookExecutionReport:
         """Execute all registered hooks for a hook point.
 
@@ -256,6 +257,8 @@ class HookManager:
             If True, redact sensitive fields (message, response,
             arguments, result) for plugins lacking inference_content
             permission. Default False for backward compatibility.
+        only : str, optional
+            The one plugin to call; the others' hooks are left alone.
 
         Returns
         -------
@@ -263,7 +266,7 @@ class HookManager:
             Aggregated results from all hook executions.
         """
         current_data = dict(data or {})
-        registrations = self._hooks.get(hook_name, [])
+        registrations = [reg for reg in self._hooks.get(hook_name, []) if only is None or reg.plugin_name == only]
 
         report = HookExecutionReport(
             hook_name=hook_name,
@@ -314,6 +317,10 @@ class HookManager:
 
                 # Merge returned data if any
                 if isinstance(returned, dict):
+                    # A plugin not allowed to read them has no word to put in
+                    # the place of the question or the answer.
+                    if redact_sensitive and not has_inference_content_permission(reg.plugin_name):
+                        returned = {k: v for k, v in returned.items() if k not in _SENSITIVE_FIELDS}
                     # HK-02: never merge the redaction placeholder back
                     # into the shared chain data.  A plugin that received
                     # redacted fields and echoes one (e.g. returns its
@@ -322,10 +329,11 @@ class HookManager:
                     # every downstream hook and for final_data -- at the
                     # pre_inference seam that silently replaces the user's
                     # prompt with the placeholder string.  No legitimate
-                    # hook ever writes this literal.
+                    # hook ever writes this literal, alone or with words of
+                    # its own around it.
                     merged = {
                         k: v for k, v in returned.items()
-                        if v != REDACTED_PLACEHOLDER
+                        if not (isinstance(v, str) and REDACTED_PLACEHOLDER in v)
                     }
                     current_data.update(merged)
                     result.modified_data = returned
