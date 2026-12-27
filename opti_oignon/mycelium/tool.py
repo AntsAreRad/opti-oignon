@@ -30,7 +30,7 @@ import logging
 import os
 import threading
 
-from . import gate, place
+from . import gate, pages, passage, place
 from . import map as mycelium_map
 
 # New-module safety rule: any change this module drives through the system
@@ -46,6 +46,7 @@ MAX_OPENED = 25         # files the agent says it opened, for the walk, at most
 ALLOW = ("public", "private")
 DEFAULT_K = 5
 MAX_K = 10
+MORE_LINES = 8          # lines a document's passage is moved out by, at each end, to hold its sentences whole
 MIN_LINES = 20          # a passage of 20 lines at least (myc5x, D8)
 MAX_BYTES = 14000       # the whole answer, under the agent loop's 16384 bytes of an observation (obs_max_bytes)
 MAX_LINES = 200         # the whole answer, under the agent loop's 256 lines of an observation (obs_max_lines)
@@ -200,6 +201,11 @@ def _not_found(root, refused):
     return NO_CORPUS.format(root=_said_path(root))
 
 
+def cited():
+    """How the agent is told to cite."""
+    return gate.CITE.format(where='[path:first-last] or [path:line]: "complete source sentence" [path:first-last]')
+
+
 def card(sandbox):
     """The lines the agent's tools section carries about what this run searches, or why nothing."""
     state, root = _workspace(sandbox)
@@ -222,10 +228,10 @@ def card(sandbox):
             lines.append(f"  - {source['name']} ({source['kind']}, {files} files"
                          + (f", indexed {last['at']})" if last else ")"))
     return ("Mycelium: mycelium_search searches what the owner indexed of this run's workspace, in the corpus `"
-            + corpus + "`, by symbols, full text and meaning; its passages are cited [path:first-last]. Cite "
-            "the lines you use as [path:first-last] (or [path:line]), in the sentence that says what they hold: "
-            "your final answer's citations are checked against the lines this search gave you (where they point, "
-            "not whether what you say of them is right), and the verdict is shown with it. A passage marked modified or gone no longer says what the file says now. "
+            + corpus + "`, by symbols, full text and meaning; its passages are cited [path:first-last]. "
+            + cited() + " Your final answer's citations are checked against the lines this search gave you, by rules (each "
+            "quoted sentence whole and word for word, each citation's lines; not whether your reasoning is right), "
+            "and the verdict is shown with it. A passage marked modified or gone no longer says what the file says now. "
             "mycelium_map walks the same corpus's map without reading any file: a folder's sub-folders and files, a "
             "file's parts (with their lines), what it defines, the settings it reads, its tests, docs and users -- "
             "to find where to search, not something to cite. "
@@ -271,18 +277,32 @@ def _count(value):
     return max(1, min(MAX_K, value))
 
 
+def _to_sentences(lines, path, first, last):
+    """``first``..``last`` moved out, MORE_LINES at most on each side, to hold whole the sentences a document's
+    passage starts and ends in: what a model is to quote whole, it must have been given whole."""
+    if not path.lower().endswith(passage.DOCUMENTS):
+        return first, last
+    above = max(0, first - 1 - MORE_LINES)
+    near = passage.paged("\n".join(lines[above:last + MORE_LINES]))
+    low = sum(len(line) + 1 for line in lines[above:first - 1])
+    high = low + sum(len(line) + 1 for line in lines[first - 1:last]) - 1
+    held = [(a, b) for a, b in passage.sentences(near) if a < high and b > low] if high - low <= MAX_BYTES else []
+    if not held:
+        return first, last
+    return (min(first, above + near.count("\n", 0, held[0][0]) + 1),
+            max(last, above + near.count("\n", 0, held[-1][1]) + 1))
+
+
 def widened(searcher, hits):
     """The passages, each widened to MIN_LINES lines at least around its part and held to the lines the file has now,
     those of one file -- one folder's file, whatever source of the store names it -- that meet or overlap merged until
     none do, in the order their first part came; each with the state of its lines read now."""
-    from .search import source_lines
-
     spans, lines_of = [], {}
     for hit in hits:
         root = searcher.held_root(hit)
         key = (os.path.realpath(root) if root and not root.startswith("documents:") else root, hit["path"])
         if key not in lines_of:
-            lines_of[key] = source_lines({"root": root, "path": hit["path"]}, searcher.readers) if root else None
+            lines_of[key] = searcher.source_lines(root, hit["path"]) if root else None
         lines = lines_of[key]
         total = len(lines) if lines is not None else hit["last"]
         first, last = hit["first"], hit["last"]
@@ -293,6 +313,8 @@ def widened(searcher, hits):
             first = max(1, min(first, last - MIN_LINES + 1))
         last = min(last, max(total, 1))
         first = min(first, last)
+        if lines and first <= total:
+            first, last = _to_sentences(lines, hit["path"], first, last)
         spans.append({"key": key, "path": hit["path"], "first": first, "last": last, "parts": [hit], "lines": lines})
     merged = True
     while merged:
@@ -311,7 +333,8 @@ def widened(searcher, hits):
     for span in spans:
         state = "fresh"
         if span["lines"] is None:
-            state = "gone"
+            state = searcher.verify(span["parts"][0])
+            state = "gone" if state == "fresh" else state
         elif any(searcher.verify(part) != "fresh" for part in span["parts"]):
             state = "modified"
         span["state"] = state
@@ -356,6 +379,8 @@ def render(searcher, found, judged, shown=None):
     named, cut, records = [], False, []
     for span in widened(searcher, found.hits):
         cite = f"{span['path']}:{span['first']}-{span['last']}"
+        page = pages.page_said(span["path"], span["lines"], span["first"], span["last"])
+        page = page and page + "; "
         if cut:
             named.append(cite)
             continue
@@ -372,11 +397,11 @@ def render(searcher, found, judged, shown=None):
             continue
         if len(given) < len(body):
             last = span["first"] + len(given) - 1
-            head = (f"[{span['path']}:{span['first']}-{last}] ({span['state']}; lines {last + 1}-{span['last']} of "
+            head = (f"[{span['path']}:{span['first']}-{last}] ({page}{span['state']}; lines {last + 1}-{span['last']} of "
                     "this passage left out: the answer's bound)")
             cut = True
         else:
-            head = f"[{cite}] ({span['state']})"
+            head = f"[{cite}] ({page}{span['state']})"
         block = head + ("\n" + "\n".join(given) if given else "")
         if given:
             # The lines as they were read, not as cut for the answer: the gate reads the file the same way. Each with

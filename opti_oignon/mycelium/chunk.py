@@ -9,9 +9,10 @@ resolved at cutting time and a changed file never leaves a stale link behind.
               between definitions, each function, each class head, each method; nothing of a file is left out.
   Markdown    by headings (a section's symbol is its heading path).
   YAML        by top-level key, WITH the comment block above it (oo's config files are commented in prose).
-  TS, JS, Svelte, Rust   by top-level declarations, braces counted.
+  TS, JS (.tsx, .jsx), Svelte, Rust   by top-level declarations, braces counted.
   anything else          windows of WINDOW lines overlapping by OVERLAP.
-A unit longer than MAX_LINES is cut into windows; its first window carries its definitions and references."""
+A unit longer than MAX_LINES is cut into windows, and prose or plain text into runs of at most MAX_CHARS too; its
+first window carries its definitions and references."""
 import ast
 import re
 from dataclasses import dataclass, field
@@ -26,7 +27,12 @@ WINDOW, OVERLAP, MAX_LINES = 40, 10, 60
 MIN_LINES = 6
 # Raised when what a part is or holds changes: a store cut by another version cuts its files again (its vectors stay
 # for every text that did not change).
-CHUNKER_VERSION = 6     # 6: the network's records (below); `import a.b` binds `a` to `a`
+# 7: no heading inside a fence, prose cut by its size too, .tsx and .jsx read as TypeScript, a file's byte order mark
+# and the older Western encoding read (``index.text_of``); 6: the network's records (below); `import a.b` binds `a` to `a`
+CHUNKER_VERSION = 7
+# The most characters a part of prose or plain text holds: an encoder reads 1 024 tokens and drops what follows, and a
+# document that keeps a paragraph on one line passes that long before MAX_LINES. Code is cut by its syntax alone.
+MAX_CHARS = 3200
 # The records the network resolves (``links.py``), besides those every reader joins by name: what an import brings
 # (``imodule``, ``ifrom``), a name read that an import bound (``bound``), a chain read on one (``dotted``), and the
 # module's own namespace (``binds``: its imports' bindings, ``assign``: its other names). Their names start with "="
@@ -54,8 +60,8 @@ class Part:
 def language(path):
     p = path.lower()
     for suffix, lang in ((".py", "python"), (".md", "markdown"), (".yaml", "yaml"), (".yml", "yaml"),
-                         (".ts", "ts"), (".js", "ts"), (".mjs", "ts"), (".cjs", "ts"), (".svelte", "svelte"),
-                         (".rs", "rust")):
+                         (".ts", "ts"), (".tsx", "ts"), (".js", "ts"), (".jsx", "ts"), (".mjs", "ts"), (".cjs", "ts"), (".svelte", "svelte"),
+                         (".rs", "rust"), (".docx", "markdown")):
         if p.endswith(suffix):
             return lang
     return "text"
@@ -441,8 +447,26 @@ def python_parts(path, lines):
     return out
 
 
+def fenced(lines):
+    """The lines (from 0) inside a Markdown code fence, its marks included; a fence never closed holds nothing."""
+    inside, start, mark = set(), None, ""
+    for i, line in enumerate(lines):
+        found = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if found is None:
+            continue
+        run, rest = found.group(1), found.group(2)
+        if start is None:
+            if run[0] == "~" or "`" not in rest:
+                start, mark = i, run
+        elif run[0] == mark[0] and len(run) >= len(mark) and not rest.strip():
+            inside.update(range(start, i + 1))
+            start = None
+    return inside
+
+
 def markdown_parts(path, lines):
-    heads = [i + 1 for i, line in enumerate(lines) if re.match(r"#{1,6} ", line)]
+    code = fenced(lines)
+    heads = [i + 1 for i, line in enumerate(lines) if i not in code and re.match(r"#{1,6} ", line)]
     bounds = ([1] if not heads or heads[0] > 1 else []) + heads
     out, trail = [], []
     for n, first in enumerate(bounds):
@@ -615,6 +639,18 @@ def _merge_small(parts):
     return out
 
 
+def _by_size(lines, first, last):
+    """``first``..``last`` in runs of whole lines of at most MAX_CHARS characters each; a longer line stands alone."""
+    out, start, size = [], first, 0
+    for n in range(first, last + 1):
+        here = len(lines[n - 1]) + 1
+        if size and size + here > MAX_CHARS:
+            out.append((start, n - 1))
+            start, size = n, 0
+        size += here
+    return out + [(start, last)]
+
+
 def cut(path, lines):
     """The parts of a file: by its syntax, then long units cut into windows, empty ones dropped."""
     lang = language(path)
@@ -638,6 +674,8 @@ def cut(path, lines):
             continue
         pieces = windows(unit.first, unit.last) if unit.last - unit.first + 1 > MAX_LINES else [(unit.first,
                                                                                                 unit.last)]
+        if lang in ("markdown", "text"):
+            pieces = [run for a, b in pieces for run in _by_size(lines, a, b)]
         for n, (a, b) in enumerate(pieces):
             if not any(line.strip() for line in lines[a - 1:b]):
                 continue

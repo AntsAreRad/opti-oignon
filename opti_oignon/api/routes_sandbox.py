@@ -173,6 +173,8 @@ _ALLOWED_EXPORT_ROOT = os.path.realpath(
 
 # Default export directory for copy-out: under the export root whatever the server's current directory (a path
 # relative to it was refused by the check below wherever the server was not started from the checkout's root)
+# The names a clone may be told to leave out.
+_LEFT_OUT_MOST = 20000
 _DEFAULT_EXPORT_DIR = os.path.join(_ALLOWED_EXPORT_ROOT, "sandbox_exports")
 
 
@@ -1360,6 +1362,8 @@ def clone_host_directory(
     """
     _require_sandbox()
     session = _require_owned_session(session_id, current_user)
+    if len(getattr(request, "left_out", None) or ()) > _LEFT_OUT_MOST:
+        raise HTTPException(status_code=422, detail=f"At most {_LEFT_OUT_MOST} names can be left out.")
 
     def _audit_refusal(detail: str) -> None:
         try:
@@ -1374,7 +1378,8 @@ def clone_host_directory(
 
     try:
         result = sandbox_manager.clone_directory(
-            session_id, request.src_path, dest_subdir=request.dest_subdir
+            session_id, request.src_path, dest_subdir=request.dest_subdir,
+            **({"left_out": request.left_out} if getattr(request, "left_out", None) else {}),
         )
     except PermissionError as exc:
         _audit_refusal(str(exc))

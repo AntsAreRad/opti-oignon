@@ -14,6 +14,7 @@
 	import StopAllButton from '$lib/components/layout/StopAllButton.svelte';
 	import ProjectChats from '$lib/components/projects/ProjectChats.svelte';
 	import ProjectComposer from '$lib/components/projects/ProjectComposer.svelte';
+	import ProjectDocuments from '$lib/components/projects/ProjectDocuments.svelte';
 	import ProjectOutputs from '$lib/components/projects/ProjectOutputs.svelte';
 	import ProjectQuestion from '$lib/components/projects/ProjectQuestion.svelte';
 	import ProjectSettings, { draftOf, type ProjectDraft } from '$lib/components/projects/ProjectSettings.svelte';
@@ -44,6 +45,7 @@
 	$: tabs = [
 		{ id: 'chats', label: `Chats (${detail?.conversations.length ?? 0})` },
 		{ id: 'files', label: `Files (${detail?.files.length ?? 0})` },
+		{ id: 'documents', label: 'Long documents' },
 		{ id: 'outputs', label: `Outputs (${detail?.outputs.length ?? 0})` },
 		{ id: 'settings', label: 'Settings' }
 	];
@@ -107,6 +109,10 @@
 				<FileManager projectId={detail.id} files={detail.files} autoIndex={indexesFiles(detail.settings)} />
 			</section>
 			{#if detail.files.length > 0}<div class="oo-project-part"><ProjectQuestion {detail} bind:question bind:found /></div>{/if}
+			<section class="oo-project-part" aria-labelledby="oo-project-documents">
+				<h2 id="oo-project-documents">Long documents</h2>
+				<ProjectDocuments projectId={detail.id} />
+			</section>
 			{#if detail.outputs.length > 0}
 				<section class="oo-project-part" aria-labelledby="oo-project-outputs">
 					<h2 id="oo-project-outputs">Outputs</h2>
@@ -131,6 +137,8 @@
 						{#if detail.files.length > 0}
 							<ProjectQuestion {detail} bind:question bind:found />
 						{/if}
+					{:else if tab === 'documents'}
+						<ProjectDocuments projectId={detail.id} />
 					{:else if tab === 'outputs'}
 						<ProjectOutputs {detail} />
 					{:else}

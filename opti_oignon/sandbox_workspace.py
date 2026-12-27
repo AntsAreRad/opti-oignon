@@ -439,6 +439,21 @@ class WorkspaceManifests:
         _keep_baseline(session_id, workspace, kept)
         return size
 
+    def written(self, session_id: str, workspace: str, changed: dict[str, str], gone: list[str]) -> None:
+        """The cloned folder now holds ``changed`` (path to hash) and no longer ``gone``: the next review
+        is against that. A file written, then removed or put back in the workspace, is a change again."""
+        key = (session_id, workspace)
+        with self._lock:
+            manifest = self._entries.get(key)
+            if manifest is None:
+                return
+            manifest.update(changed)
+            for path in gone:
+                manifest.pop(path, None)
+            kept = {"entries": dict(manifest), "cloned_root": self._cloned_roots.get(key),
+                    "cloned_mount": self._cloned_mounts.get(key)}
+        _keep_baseline(session_id, workspace, kept)
+
     def _drop_gone_locked(self, session_id: str, workspace: str) -> None:
         """Drop the entries of the id's other workspaces whose folder is gone
         (their sessions ended): never one that still stands, which may be
@@ -1298,6 +1313,15 @@ def _apply_reviewed(
         action = "created" if change.kind == "added" else "modified"
         applied.append({"path": rel, "action": action, "bytes": written})
         _audit_row("apply_write", [rel], f"{action} ({written} bytes)")
+
+    if under_cloned_root and (applied or deleted):
+        wrote = {one["path"] for one in applied}
+        get_workspace_manifests().written(
+            session_id, workspace, {change.path: change.current_hash for change in diff.entries if change.path in wrote},
+            [one["path"] for one in deleted])
+    spend = getattr(mgr, "spend_approvals", None)
+    if callable(spend):
+        spend(held, [one["path"] for one in applied], [one["path"] for one in deleted])
 
     try:
         mgr.touch_activity(session_id, held=held)

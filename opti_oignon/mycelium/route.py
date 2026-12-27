@@ -138,6 +138,18 @@ def index(corpus, folder, source=None, sensitivity=None, vectors=True):
         _say(f"[OK] mycelium: {name} indexed into {corpus}: {counts['added']} added, {counts['changed']} changed, "
              f"{counts['renamed']} renamed, {counts['removed']} removed, {counts['unchanged']} unchanged, "
              f"{_counted(counts['parts'], 'part')} written ({counts['seconds']} s)")
+        if counts.get("skipped"):
+            _say(f"[>] {_counted(counts['skipped'], 'file')} not indexed: too large, not text, a link, or holding a "
+                 f"private key")
+        if counts.get("no_words"):
+            _say(f"[>] {_counted(counts['no_words'], 'document')} of these with no text in it: a scan, which would need "
+                 f"character recognition")
+        if counts.get("unread"):
+            _say(f"[!] {_counted(counts['unread'], 'document')} of these could not be read (damaged, locked by a "
+                 f"password, or no reader installed: pdftotext, or pypdf)")
+        if counts.get("left_out"):
+            _say(f"[>] {_counted(counts['left_out'], 'file')} left out by name: a kind the Mycelium does not read (an "
+                 f"image, an archive), a secret's name, or a skipped folder (data, build, dist, target)")
         code = 0
         if counts.get("unreadable"):
             _say(f"[!] {_counted(counts['unreadable'], 'file')} could not be read: the next pass reads them again")

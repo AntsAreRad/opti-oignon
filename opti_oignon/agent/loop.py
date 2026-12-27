@@ -492,6 +492,7 @@ def _initial_messages(
     memory_provider: Callable[..., str] | None,
     memory_query: str | None,
     user_id: str | None,
+    documents: Any = None,
 ) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     if system_prompt:
@@ -504,6 +505,10 @@ def _initial_messages(
         )
         if mem is not None:
             messages.append(mem)
+    if documents:
+        read = untrusted_context.untrusted_message_many(documents)
+        if read is not None:
+            messages.append(read)
     messages.append({"role": "user", "content": task})
     return messages
 
@@ -603,6 +608,7 @@ def _capped_observations_message(
     sandbox: Any,
     spill_counter: dict[str, int],
     handlers: dict[str, Any] | None = None,
+    asked: str = "",
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """The 6.1 cap-and-spill transform, applied BEFORE untrusted wrapping.
 
@@ -615,9 +621,10 @@ def _capped_observations_message(
     has in the round's message -- clipped, its markers defanged as the
     untrusted wrapper writes its block, the very text the model is handed
     (the citation gate counts only the lines that text holds whole); a hook
-    that fails is logged, never raised. Returns ``(message_or_None, spill_paths)``.
+    that fails is logged, never raised. ``asked``, the round's calls in words,
+    opens the message when given. Returns ``(message_or_None, spill_paths)``.
     """
-    items: list[tuple[str, str]] = []
+    items: list[tuple[str, str]] = [("tool", asked)] if asked else []
     hooked: list[tuple[Any, str, str, str]] = []
     spills: list[str] = []
     remaining = int(round_budget)
@@ -977,6 +984,13 @@ def _child_task_surface() -> tuple[list[dict[str, Any]], str]:
     return ts.native_tools(), ts.system_prompt_section()
 
 
+def _say_thought(model_client: Any, emit: Callable[[str, dict[str, Any]], None]) -> None:
+    """Say that the last reply's thought was ended, when the client knows it was (``agent.thinking``)."""
+    thought = getattr(model_client, "thought", None)
+    if isinstance(thought, dict):
+        emit("thought_ended", dict(thought))
+
+
 def _run_task_child(
     description: str,
     prompt: str,
@@ -1027,6 +1041,9 @@ def _run_task_child(
         "You are a focused sub-task agent. Complete ONLY the task below and "
         "reply with your result as plain text.\n\n" + prompt_section
     )
+    told = getattr(model_client, "told", None)
+    if callable(told):
+        framing += f"\n\n{told()}"
     msgs: list[dict[str, Any]] = [
         {"role": "system", "content": framing},
         {"role": "user", "content": prompt},
@@ -1042,10 +1059,13 @@ def _run_task_child(
         try:
             content, native_calls = _consume_stream(_invoke_model(model_client, msgs, native))
         except Exception as exc:
+            if _halted(halt):
+                break
             final_text = f"[task model error] {exc}"
             child_emit("error", rounds, {"error": str(exc)})
             break
         msgs.append({"role": "assistant", "content": content})
+        _say_thought(model_client, lambda kind, data, rnd=rounds: child_emit(kind, rnd, data))
         child_emit("model_output", rounds, {"content": content})
         response = {"message": {"content": content, "tool_calls": native_calls}}
         try:
@@ -1306,6 +1326,7 @@ def _run_verifier(
             break
         msgs.append({"role": "assistant", "content": content})
         observations.append(content)
+        _say_thought(model_client, lambda kind, data, rnd=rounds: _emit(on_event, kind, rnd, data))
         _emit(on_event, "verifier_output", rounds, {"content": content})
         response = {"message": {"content": content, "tool_calls": native}}
         try:
@@ -1356,9 +1377,61 @@ def _run_stop(
     return stop
 
 
+def _final(on_final: Callable[[str, bool], tuple[str, str]] | None, text: str, more: bool) -> tuple[str, str]:
+    """The answer to keep, and what is asked of the model again ('' ends the run): ``on_final``'s word, asked only
+    while a round remains; the answer as it is without one, or when it fails."""
+    if on_final is None:
+        return text, ""
+    try:
+        kept, asked = on_final(text, more)
+    except Exception:
+        logger.debug("the final answer could not be read back", exc_info=True)
+        return text, ""
+    return kept, asked if more else ""
+
+
+def _second_answer(model_client: Any, messages: list[dict[str, Any]], tools: Any, on_final: Any, first: str,
+                   asked: str, on_event: Any, rnd: int) -> str:
+    """The answer kept once the model was asked again: one reply, its calls never run. The transcript ends with the
+    answer that is kept, for whoever reads it next."""
+    held = len(messages)
+    _emit(on_event, "asked_again", rnd, {})
+    _emit(on_event, "round_start", rnd, {})
+    try:
+        sent = [*messages, {"role": "user", "content": asked}]
+        content, native_calls = _consume_stream(_invoke_model(model_client, sent, tools))
+        _say_thought(model_client, lambda kind, data: _emit(on_event, kind, rnd, data))
+        calls, _path = dispatch.resolve_tool_calls({"message": {"content": content, "tool_calls": native_calls}})
+    except Exception as exc:
+        logger.debug("the second answer did not come: %s", exc)
+        return first
+    if calls or not content.strip():
+        return first
+    _emit(on_event, "model_output", rnd, {"content": content})
+    kept, _asked = _final(on_final, content, False)
+    if kept == content:
+        messages[held:] = [{"role": "user", "content": asked}, {"role": "assistant", "content": content}]
+    return kept
+
+
 def _halted(halt: Callable[[], str | None] | None) -> str:
     """The reason ``halt`` gives to end the run now, or "" to go on; a ``halt`` that fails lets the run go on."""
     return dispatch.halt_reason(halt)
+
+
+def _keeper(model_client: Any, sandbox: Any, tools: Any) -> Any:
+    """What keeps the run inside its model's window, or None when the client does not say what the window is."""
+    asked = getattr(model_client, "context_window", None)
+    try:
+        window = asked() if callable(asked) else None
+    except Exception:
+        logger.debug("the model's window could not be read", exc_info=True)
+        return None
+    if isinstance(window, bool) or not isinstance(window, int) or window <= 0:
+        return None
+    from . import compaction
+
+    return compaction.Keeper(window, sandbox=sandbox, tools=tools)
 
 
 def run(
@@ -1384,8 +1457,21 @@ def run(
     provenance: Any = None,
     halt: Callable[[], str | None] | None = None,
     on_call: Callable[[dict[str, Any]], None] | None = None,
+    documents: Any = None,
+    on_final: Callable[[str, bool], tuple[str, str]] | None = None,
 ) -> AgentRunResult:
     """Run the multi-turn streaming agent loop.
+
+    ``on_final`` reads a final answer before the run ends: called with its
+    text and whether a round remains, it gives the text to keep and what to
+    ask of the model once more, or ''. What it asks is one round of the run's
+    own, inside its cap, that acts on nothing: no call it makes is run, and
+    when no answer comes of it the first one stands.
+
+    ``documents`` is what the task comes with, as ``(source, text)`` pairs: a
+    project's instructions, what an earlier task gave, a check's output. It is
+    laid before the task inside the untrusted-data envelope: data the model
+    reads, never words the user typed, and it endorses nothing.
 
     ``provenance`` is the run's turn: the parts of the task its user typed,
     whole, and the run's way to ask the user. Every call the run makes -- its
@@ -1416,7 +1502,9 @@ def run(
     rounds remain (6.5). ``admitted_num_ctx`` is the 6.6 governor feed: when
     a caller passes the admitted value (or the thread holds an admission
     ticket), the round budget and prune thresholds derive from it, never
-    below the static floors; otherwise the static defaults hold.
+    below the static floors; otherwise the static defaults hold. A model
+    client that names its window (``context_window()``) has the run kept
+    inside it instead, small or large (``agent.compaction``).
 
     ``on_call`` observes every call the model emitted -- the run's, each
     subtask's, the verifier's -- once, in order, with its result (None for a
@@ -1426,8 +1514,11 @@ def run(
     """
     cap = _clamp_rounds(max_rounds)
     halt = _run_stop(halt, should_continue)
+    keeper = _keeper(model_client, sandbox, tools)
+    if keeper is not None:
+        documents = keeper.fitted(documents)
     messages = _initial_messages(
-        system_prompt, task, include_memory, memory_provider, memory_query, user_id
+        system_prompt, task, include_memory, memory_provider, memory_query, user_id, documents
     )
     tool_results_all: list[dispatch.DispatchResult] = []
     final_text = ""
@@ -1449,6 +1540,8 @@ def run(
     hardening_cfg = load_hardening_config()
     fed_num_ctx = admitted_num_ctx if admitted_num_ctx is not None else _ticket_num_ctx()
     round_budget, prune_trigger, prune_target = _derive_budgets(hardening_cfg, fed_num_ctx)
+    if keeper is not None:
+        hardening_cfg, round_budget = keeper.limits(hardening_cfg)
     doom_threshold = int(hardening_cfg["doom_loop_threshold"])
     doom_state = _new_doom_state()
     spill_counter: dict[str, int] = {"k": 0}
@@ -1483,19 +1576,30 @@ def run(
             reminder_sent = True
             messages.append({"role": "user", "content": MAX_STEPS_REMINDER})
         _emit(on_event, "round_start", rounds, {})
+        if keeper is not None:
+            keeper.opened(rounds, messages)
         context = _turn_context(messages) if on_call is not None else None
         try:
             content, native_calls = _consume_stream(_invoke_model(model_client, messages, tools))
         except Exception as exc:
             messages.append({"role": "assistant", "content": ""})
+            if should_continue is not None and _halted(halt) == STOP_CANCELLED:
+                # The request was closed by the run's own stop: nothing failed.
+                stop_reason = STOP_CANCELLED
+                final_text = final_text or _last_assistant_text(messages)
+                _emit(on_event, "aborted", rounds, {"reason": STOP_CANCELLED})
+                break
             messages.append(
                 untrusted_context.tool_output_message(f"[round {rounds} model error] {exc}")
             )
             _emit(on_event, "error", rounds, {"error": str(exc)})
             stop_reason = STOP_ERROR
             break
+        if keeper is not None:
+            keeper.measured(messages, getattr(model_client, "prompt_tokens", None))
 
         messages.append({"role": "assistant", "content": content})
+        _say_thought(model_client, lambda kind, data, rnd=rounds: _emit(on_event, kind, rnd, data))
         _emit(on_event, "model_output", rounds, {"content": content})
 
         response = {"message": {"content": content, "tool_calls": native_calls}}
@@ -1553,7 +1657,15 @@ def run(
             _observe(on_call, "run", rounds, pre_calls, None, context)
 
         if not results:
-            final_text = content
+            final_text, asked = _final(on_final, content, rounds < cap)
+            if asked:
+                rounds += 1
+                final_text = _second_answer(
+                    model_client, messages, tools, on_final, final_text, asked, on_event, rounds)
+                if should_continue is not None and _halted(halt) == STOP_CANCELLED:
+                    stop_reason = STOP_CANCELLED
+                    _emit(on_event, "aborted", rounds, {"reason": STOP_CANCELLED})
+                    break
             stop_reason = STOP_DONE
             _emit(on_event, "done", rounds, {"final_text": final_text})
             break
@@ -1568,7 +1680,10 @@ def run(
             sandbox=sandbox,
             spill_counter=spill_counter,
             handlers=effective_handlers,
+            **({"asked": keeper.shown(pre_calls)} if keeper is not None and native_calls else {}),
         )
+        if keeper is not None:
+            keeper.closed(content, pre_calls, results, len(messages) if obs_msg is not None else None)
         if obs_msg is not None:
             messages.append(obs_msg)
             prunable.append(
@@ -1601,6 +1716,12 @@ def run(
             stop_reason = STOP_DOOM_LOOP
             final_text = final_text or _last_assistant_text(messages)
             break
+        if keeper is not None:
+            # The window is known: it alone says when something gives way (agent.compaction).
+            compacted = keeper.fit(messages)
+            if compacted is not None:
+                _emit(on_event, "compaction", rounds, compacted)
+            continue
         _prune_transcript(
             messages,
             prunable,

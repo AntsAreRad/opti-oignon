@@ -50,6 +50,7 @@
 	import ChatInput from '$lib/components/chat/ChatInput.svelte';
 	import ComposerCompanion from '$lib/components/sheet/ComposerCompanion.svelte';
 	import ToolAsk from '$lib/components/chat/ToolAsk.svelte';
+	import CitingLine from '$lib/components/chat/CitingLine.svelte';
 	import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
 	import ReplyBeetle from '$lib/components/sheet/ReplyBeetle.svelte';
 	import MessageSkeleton from '$lib/components/chat/MessageSkeleton.svelte';
@@ -251,6 +252,7 @@
 							quietThinking={true}
 						/>
 					{/if}
+					{#if writing}<CitingLine {loader} />{/if}
 					{#if writing && !$isCodingStream}<ReplyBeetle {loader} />{/if}
 					<!-- What the reply waits on comes last, under the words a step has already written: where the thread scrolls to -->
 					{#if loader && writing && $streamingAsk}<ToolAsk request={$streamingAsk} />{/if}

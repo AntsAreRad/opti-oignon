@@ -12,7 +12,8 @@ indexing pass, and what it did), ``card`` (schema 3: a file's card for the map, 
 the store checked -- ``cards.py`` --, with the file's sha256 it was written from; it goes with its file, and with its
 text when the file changes).
 
-What the store keeps of a source, then, is not its text but: each file's first sentence (its module docstring's, or
+What the store keeps of a source, then, is not its text -- a PDF's or a Word file's aside, whose lines are nowhere else
+(``extract``, ``pages.py``: kept whole, under the store's own encryption, gone with the file) -- but: each file's first sentence (its module docstring's, or
 its heading's), a file's card when one was written (a model's two sentences on what the file does, each name they
 give found in the file), which file of a source links to which (two ids and a count, ``links.py``), a Markdown section's heading path, the names a part defines and names, and the index's tokens with
 their positions -- from which a part's stemmed words could be read again in order --, and each part's vector, from
@@ -30,7 +31,8 @@ A store written by a newer schema is refused by name, and so is a database of an
 table: never stamped); a store cut by another version of the cutter is cut again at the next pass, and so is a store
 of schema 1 (its parts had no embedded text yet). A store of schema 2 is read as it is (it holds no card) and moved to
 3 when opened to write, the ``card`` table added and nothing else touched; a store of schema 3 is read as it is (it
-holds no link) and moved to 4 when opened to write, the ``link`` table added and nothing else touched. The active encoder's card is kept in ``meta``: the dense stage
+holds no link) and moved to 4 when opened to write, the ``link`` table added and nothing else touched; one of 4, to 5
+in the same way, the ``extract`` table added. The active encoder's card is kept in ``meta``: the dense stage
 reads its vectors, and only its, until another encoder covers every part. An episode holds counts, the meta table
 its own keys: neither takes a source's words. One pass at a time writes: in this process under ``lock``, and across
 connections and processes by the write lock each pass takes at its start (``begin``), before it reads what it will
@@ -51,7 +53,7 @@ checkpoint_before_apply = True
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 # The oldest schema this code reads as it is: a store of 2 holds no card, and is read so (moved to 3 when written).
 READ_FROM = 2
 # A file's card for the map (``cards.py``): two sentences a model wrote, each name they give checked against the file,
@@ -64,6 +66,14 @@ CREATE TABLE IF NOT EXISTS link(
   src INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE, dst INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
   evidence INTEGER NOT NULL CHECK (evidence > 0), PRIMARY KEY(src, dst), CHECK (src != dst)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS link_dst ON link(dst);
+"""
+# A document's text as its reader gave it (``pages.py``), by the sha256 of its file: read once, then cut, embedded,
+# shown and checked from here; it goes with the last file that holds those bytes. A document refused (``why``: no word,
+# damaged, a private key in it) has a row with no text, so that it is not read again at each pass.
+EXTRACT_TABLE = """
+CREATE TABLE IF NOT EXISTS extract(
+  sha256 TEXT NOT NULL, kind TEXT NOT NULL, reader INTEGER NOT NULL, body TEXT NOT NULL,
+  why TEXT NOT NULL, PRIMARY KEY(sha256, kind));
 """
 CARD_TABLE = """
 CREATE TABLE IF NOT EXISTS card(
@@ -106,7 +116,7 @@ CREATE INDEX IF NOT EXISTS ref_name ON ref(name);
 CREATE INDEX IF NOT EXISTS ref_part ON ref(part);
 CREATE TABLE IF NOT EXISTS episode(
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, source INTEGER, detail TEXT NOT NULL);
-{CARD_TABLE}{LINK_TABLE}"""
+{CARD_TABLE}{LINK_TABLE}{EXTRACT_TABLE}"""
 
 
 class StoreError(RuntimeError):
@@ -127,13 +137,13 @@ def _safe_connect(path, read_only=False):
 
 # The tables a store makes, the full-text index's own included: a database holding any other is not a store.
 OWN_TABLES = {"meta", "source", "file", "part", "symbol", "ref", "episode", "vector", "fts", "fts_config",
-              "fts_data", "fts_docsize", "fts_idx", "card", "link"}
+              "fts_data", "fts_docsize", "fts_idx", "card", "link", "extract"}
 # The tables a store at this schema holds (the full-text index's own aside): one missing is made at the next opening.
-MADE = {"meta", "source", "file", "part", "vector", "fts", "symbol", "ref", "episode", "card", "link"}
+MADE = {"meta", "source", "file", "part", "vector", "fts", "symbol", "ref", "episode", "card", "link", "extract"}
 # The meta table's keys: the schema, the vectors' count of changes, the active encoder's card and a rewrite owed, and
-# per source the cutter that cut it, the header its texts are embedded with, when its last pass began and the version
-# of the resolution its links were computed by.
-META_KEY = re.compile(r"(schema|vectors|encoder|rewrite|cutter:\d+|header:\d+|pass:\d+|links:\d+)\Z")
+# per source the cutter that cut it, the header its texts are embedded with, when its last pass began, the version
+# of the resolution its links were computed by, and of the reader its documents were read by.
+META_KEY = re.compile(r"(schema|vectors|encoder|rewrite|cutter:\d+|header:\d+|pass:\d+|links:\d+|pages:\d+)\Z")
 # The longest value the meta table keeps: the active encoder's card, as stored (``encoder_value``), is the longest.
 MAX_VALUE = 4096
 
@@ -222,6 +232,14 @@ class Store:
                         self.db.execute(statement.strip())
                 self.db.execute("DELETE FROM meta WHERE key LIKE 'links:%'")
                 self.db.execute("UPDATE meta SET value = '4' WHERE key = 'schema'")
+            self.db.commit()
+        if held in (1, 2, 3, 4):
+            # Schema 4 kept no document's text: the table comes, nothing else is touched; in one transaction with the
+            # new stamp, the schema read again inside it, as from 3.
+            self.db.execute("BEGIN IMMEDIATE")
+            if self._version() == 4:
+                self.db.execute(EXTRACT_TABLE.strip())
+                self.db.execute("UPDATE meta SET value = '5' WHERE key = 'schema'")
             self.db.commit()
         if held == SCHEMA_VERSION and not MADE - tables:
             return      # a store at this schema holds its tables and its stamp: nothing to write
@@ -407,9 +425,10 @@ class Store:
                 self.db.executemany("DELETE FROM fts WHERE rowid = ?", [(i,) for i in parts])
                 self.db.execute("DELETE FROM source WHERE id = ?", (source,))
                 self.db.executemany("DELETE FROM meta WHERE key = ?",
-                                    [(f"{kind}:{source}",) for kind in ("cutter", "header", "pass", "links")])
+                                    [(f"{kind}:{source}",) for kind in ("cutter", "header", "pass", "links", "pages")])
                 self.db.execute("DELETE FROM episode WHERE source = ?", (source,))
                 vectors = self.orphan_vectors()
+                self.orphan_extracts(refused=True)
                 self.vectors_changed()
                 counts = {"files": files, "parts": len(parts), "vectors": vectors}
                 self.episode("forget", None, counts)
@@ -450,6 +469,41 @@ class Store:
         dropped = self.db.execute("DELETE FROM vector WHERE embed_sha NOT IN (SELECT embed_sha FROM part)").rowcount
         if dropped:
             self.vectors_changed()
+        return dropped
+
+    def _extract(self, column, sha, kind):
+        from .pages import READER
+
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extract'").fetchone():
+            return None         # a store of schema 4, read as it is
+        row = self.db.execute(f"SELECT {column} FROM extract WHERE sha256 = ? AND kind = ? AND reader = ?",
+                              (sha, kind, READER)).fetchone()
+        return None if row is None else row[0]
+
+    def extract_state(self, sha, kind):
+        """What is known of a document whose file has this sha256, its text left where it is: '' its text is kept, why
+        it was refused, or None -- never read, or by another version of the reader."""
+        return self._extract("why", sha, kind)
+
+    def extract(self, sha, kind):
+        """The text kept of a document whose file has this sha256, or None: refused or never read."""
+        return self._extract("body", sha, kind) if self.extract_state(sha, kind) == "" else None
+
+    def keep_extract(self, sha, kind, body, why=""):
+        from .pages import READER
+
+        self.db.execute("INSERT OR REPLACE INTO extract(sha256, kind, reader, body, why) VALUES (?, ?, ?, ?, ?)",
+                        (sha, kind, READER, "" if why else body, why))
+
+    def orphan_extracts(self, refused=False):
+        """The texts of documents no source holds any more: dropped, a rewrite owed for their words; with ``refused``,
+        the rows of refused documents too, which hold none."""
+        dropped = self.db.execute("DELETE FROM extract WHERE why = '' AND sha256 NOT IN (SELECT sha256 FROM file)"
+                                  ).rowcount
+        if refused:
+            self.db.execute("DELETE FROM extract WHERE why != ''")
+        if dropped:
+            self.meta("rewrite", owed_mark())
         return dropped
 
     def vectors_changed(self):

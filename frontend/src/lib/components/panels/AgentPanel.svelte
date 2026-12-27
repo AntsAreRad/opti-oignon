@@ -2,7 +2,9 @@
   AgentPanel.svelte (Theme 3 / Odysseus Core)
   The agent panel for the sandboxed agent loop, built on the lib/ds
   primitives. It takes the task and starts the run, one at a time, on the
-  model chosen and never under looser rules than the machine's. It shows the
+  model chosen and never under looser rules than the machine's, told how long
+  it may think and, when the user names one, the method to follow; a run that
+  only plans hands its plan back, to read and then have done. It shows the
   live tool-call stream (consuming the loop's AgentEvents over $lib/api/agent), a
   round / step display that says how a run ended ($lib/agentStop), a cancel
   control, and the approval prompts (approve / deny) -- every call that acts
@@ -21,6 +23,8 @@
 		cancelAgentRun,
 		getAgentStatus,
 		runAgent,
+		getAgentPlan,
+		getCodingSkills,
 		getPendingApprovals,
 		approveToolCall,
 		denyToolCall,
@@ -29,6 +33,10 @@
 		type PendingApproval
 	} from '$lib/api/agent';
 	import type { ReconnectingWebSocket } from '$lib/api/client';
+	import {
+		THINKING, THINKING_DEFAULT, agentSteps, methodHint, methodOptions, planDocuments, stepSentence,
+		type AgentStep, type CodingSkill
+	} from '$lib/agentRun';
 	import { endingReason, stopLabel, stopSentence } from '$lib/agentStop';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
 	import { parseApiError } from '$lib/api/errorHandler';
@@ -45,6 +53,7 @@
 
 	const MAX_EVENTS = 200;
 
+	type ReadPlan = { task: string; plan: string };
 	type StreamItem = { id: number; event: AgentEvent };
 
 	let items: StreamItem[] = [];
@@ -59,12 +68,25 @@
 	/** Whether the user stopped this run: the model's last words may still end it. */
 	let stoppedByUser = false;
 	let nextId = 0;
+	let gone = false;
 
 	let task = '';
 	let model = $selectedModel ?? '';
 	let verify = false;
 	let consult = true;
 	let strict = false;
+	let think = THINKING_DEFAULT;
+	let skills: CodingSkill[] = [];
+	let skill = '';
+	let planOnly = false;
+	/** The plan of this chat's last run, as the server keeps it. */
+	let planned: ReadPlan | null = null;
+	/** The plan the next start is to do. */
+	let following: ReadPlan | null = null;
+	/** The run answered or was stopped, and the server has not said it is over. */
+	let settling = false;
+	/** The run's own list of steps, as it last wrote it. */
+	let steps: AgentStep[] = [];
 	let starting = false;
 	let refused = '';
 
@@ -72,11 +94,22 @@
 		{ value: '', label: 'The default model' },
 		...$availableModels.filter((one) => one.writes_text !== false).map((one) => ({ value: one.name, label: one.name }))
 	];
+	$: void readPlan($activeConversationId);
 	$: unbound = !!$activeConversationId && $workspaceBinding.conversationId === $activeConversationId
 		&& !$workspaceBinding.loading && !$workspaceBinding.sessionId;
 
+	/** Has the plan that was read done, for the task it was made for. */
+	function doPlan() {
+		following = planned;
+		void start();
+	}
+
 	async function start() {
-		if (starting || running || !task.trim()) return;
+		const given = following;
+		following = null;
+		const asked = given ? given.task : task.trim();
+		if (starting || running || settling || !asked) return;
+		const plan = !given && planOnly;
 		starting = true;
 		refused = '';
 		const chat = $activeConversationId;
@@ -95,11 +128,16 @@
 				}
 			}
 			items = [];
+			steps = [];
 			stopReason = '';
 			stoppedByUser = false;
 			currentRound = 0;
 			await runAgent({
-				task: task.trim(),
+				task: asked,
+				think,
+				...(skill ? { skill } : {}),
+				...(plan ? { plan } : {}),
+				...(given ? { documents: planDocuments(given.plan) } : {}),
 				...(model ? { model } : {}),
 				...(strict ? { mode: 'bulbe' as const } : {}),
 				...(chat ? { conversation_id: chat } : {}),
@@ -120,6 +158,34 @@
 			}
 		} finally {
 			starting = false;
+			void readPlan();
+		}
+	}
+
+	/** Asks the server for this chat's plan; one of a chat left meanwhile is not shown. */
+	async function readPlan(id: string | null = $activeConversationId) {
+		const chat = id ?? '';
+		try {
+			const { plan } = await getAgentPlan(chat);
+			if (chat === ($activeConversationId ?? '')) planned = plan;
+		} catch {
+			// The server did not answer: what is shown stays.
+		}
+	}
+
+	/** Waits for the server to say the run is over: a second pass, or a stop, may still be at work. */
+	async function settle() {
+		if (settling) return;
+		settling = true;
+		try {
+			for (;;) {
+				const status = await getAgentStatus().catch(() => null);
+				if (gone || !status?.running) break;
+				await new Promise((next) => setTimeout(next, 700));
+			}
+			await readPlan();
+		} finally {
+			settling = false;
 		}
 	}
 
@@ -135,7 +201,10 @@
 		aborted: 'alert-octagon',
 		verifier_output: 'badge-check',
 		teacher_guidance: 'bulb',
-		teacher_draft: 'note'
+		teacher_draft: 'note',
+		thought_ended: 'brain',
+		compaction: 'activity',
+		asked_again: 'message-square'
 	};
 
 	const KIND_NAME: Record<string, string> = {
@@ -146,7 +215,23 @@
 		aborted: 'Stopped',
 		verifier_output: 'Check',
 		teacher_guidance: 'Advice',
-		teacher_draft: 'Skill drafted'
+		teacher_draft: 'Skill drafted',
+		thought_ended: 'Thought',
+		compaction: 'Memory',
+		asked_again: 'Citations'
+	};
+
+	const STEP_ICON: Record<string, IconName> = {
+		in_progress: 'activity',
+		completed: 'check-circle',
+		cancelled: 'x'
+	};
+
+	const STEP_NAME: Record<string, string> = {
+		pending: 'to do',
+		in_progress: 'now',
+		completed: 'done',
+		cancelled: 'dropped'
 	};
 
 	const TOOL_ICON: Record<string, IconName> = {
@@ -177,9 +262,8 @@
 			return String(event.data.content ?? '');
 		}
 		if (event.kind === 'error') return String(event.data.error ?? 'error');
-		if (event.kind === 'done') return String(event.data.final_text ?? 'Done.');
 		if (event.kind === 'aborted') return stopSentence(endingReason(event) ?? 'aborted');
-		return '';
+		return stepSentence(event);
 	}
 
 	function label(event: AgentEvent): string {
@@ -189,10 +273,17 @@
 	}
 
 	function pushEvent(event: AgentEvent) {
+		const listed = agentSteps(event);
+		if (listed) {
+			if (event.data.task === undefined && !settling) steps = listed;
+			return;
+		}
 		const item = { id: nextId++, event };
 		const next = [...items, item];
 		items = next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
 
+		// A run's first round, wherever it was started from: the list of the one before is not its own.
+		if (event.kind === 'round_start' && event.round === 1 && event.data.task === undefined) steps = [];
 		const ended = endingReason(event);
 		if (event.kind === 'round_start') {
 			currentRound = event.round;
@@ -202,6 +293,7 @@
 			stopReason = ended;
 		}
 		if (stoppedByUser && ended === 'done') stopReason = 'cancelled';
+		if (ended) void settle();
 	}
 
 	async function refreshPending() {
@@ -250,6 +342,7 @@
 				stoppedByUser = true;
 				running = false;
 				stopReason = 'cancelled';
+				void settle();
 				toastSuccess('Agent run cancelled');
 			} else {
 				running = false;
@@ -264,6 +357,11 @@
 
 	onMount(() => {
 		if ($availableModels.length === 0) void loadOptions();
+		getCodingSkills()
+			.then((found) => {
+				skills = found.skills;
+			})
+			.catch(() => {});
 		// A run started before this tab was opened goes on.
 		getAgentStatus()
 			.then((status) => {
@@ -289,6 +387,7 @@
 						running = false;
 						stopReason = 'lost';
 					}
+					void readPlan();
 				})
 				.catch(() => {});
 		};
@@ -297,6 +396,7 @@
 	});
 
 	onDestroy(() => {
+		gone = true;
 		if (socket) socket.close();
 		if (pollTimer) clearInterval(pollTimer);
 	});
@@ -305,16 +405,28 @@
 <section class="agent-panel">
 	<PanelHeader title="Agent" level={3} description="It works on a task alone, in the sandbox, and shows every step.">
 		<span slot="actions" class="agent-round" role="status" aria-live="polite">
-			{#if running}{currentRound > 0 ? `Round ${currentRound}` : 'Starting'}{:else if stopReason}{stopLabel(stopReason)}{:else}Idle{/if}
+			{#if running}{currentRound > 0 ? `Round ${currentRound}` : 'Starting'}{:else if settling}Finishing{:else if stopReason}{stopLabel(stopReason)}{:else}Idle{/if}
 		</span>
 	</PanelHeader>
 
-	{#if running}
+	{#if running || settling}
 		<div class="agent-running">
 			<PixelStrip strip={ONION_STRIP} inks={ONION_INKS} scale={2} moving={!cancelling} />
 			<Button variant="danger" iconLeft="stop" loading={cancelling} on:click={handleCancel}>Stop the agent</Button>
 		</div>
 	{:else}
+		<div aria-live="polite">
+		{#if planned}
+			<Card variant="raised" padding="md">
+				<div class="agent-plan">
+					<p class="agent-note">The plan for: {planned.task}</p>
+					<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+					<div class="agent-plan-text" role="region" aria-label="The plan" tabindex="0">{planned.plan}</div>
+					<div><Button variant="primary" iconLeft="check" loading={starting} on:click={doPlan}>Do this plan</Button></div>
+				</div>
+			</Card>
+		{/if}
+		</div>
 		<form class="agent-form" on:submit|preventDefault={start}>
 			<Input
 				type="textarea"
@@ -324,6 +436,9 @@
 				placeholder="Find why the import script skips the last line, fix it and show me the change."
 			/>
 			<Select label="Model" options={models} bind:value={model} />
+			<Select label="Thinking before each reply" options={THINKING} bind:value={think} />
+			<Select label="Method" options={methodOptions(skills)} hint={methodHint(skills, skill)} bind:value={skill} />
+			<Checkbox label="Only plan: it reads, changes nothing, and tells me what it would do" bind:checked={planOnly} />
 			<Checkbox label="Check the result with a second pass" bind:checked={verify} />
 			<Checkbox label="Read the published skills that fit" bind:checked={consult} />
 			<Checkbox label="Strictest rules, each outside call asks me" bind:checked={strict} />
@@ -382,6 +497,20 @@
 				</Card>
 			{/each}
 		</div>
+	{/if}
+
+	{#if steps.length > 0}
+		<Card variant="flat" padding="sm">
+			<ol class="agent-steps" aria-label="The agent's own list of steps">
+				{#each steps as step}
+					<li class="agent-step agent-step-{step.status}">
+						<Icon name={STEP_ICON[step.status] ?? 'circle-dot'} size="sm" />
+						<span>{step.content}</span>
+						<span class="agent-step-status">{step.status === 'in_progress' && !running ? 'left here' : (STEP_NAME[step.status] ?? step.status)}</span>
+					</li>
+				{/each}
+			</ol>
+		</Card>
 	{/if}
 
 	<div class="agent-stream" aria-live="polite" aria-label="Agent tool-call stream">
@@ -566,6 +695,54 @@
 		font-size: var(--oo-text-xs);
 		color: var(--oo-fg-faint);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.agent-plan {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-3);
+	}
+
+	.agent-plan-text {
+		margin: 0;
+		max-height: 40vh;
+		overflow-y: auto;
+		font-size: var(--oo-text-sm);
+		color: var(--oo-fg-primary);
+		line-height: 1.4;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.agent-steps {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.agent-step {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--oo-space-2);
+		font-size: var(--oo-text-sm);
+		color: var(--oo-fg-secondary);
+		overflow-wrap: anywhere;
+	}
+
+	.agent-step-in_progress {
+		color: var(--oo-fg-primary);
+		font-weight: 600;
+	}
+
+	.agent-step-status {
+		margin-left: auto;
+		flex-shrink: 0;
+		font-size: var(--oo-text-xs);
+		font-weight: 400;
+		color: var(--oo-fg-tertiary);
 	}
 
 	.agent-note {

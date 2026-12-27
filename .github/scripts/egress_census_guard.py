@@ -80,7 +80,8 @@ WHAT COUNTS AS A SINK. A call, resolved through the module's bindings, to:
 The Rust crates are read too: a ``Cargo.lock`` package in
 ``_NETWORK_CRATES``, ``tokio`` with its ``net`` or ``full`` feature in a
 ``Cargo.toml``, or a ``std::net`` path in a source file, outside comments and
-literals (read with the Rust lexer of the comment-only guard).
+literals (read with the Rust lexer of the comment-only guard), but for the
+clients of the platform's own API that ``CLIENT_CRATES`` declares.
 
 BINDINGS FOLLOWED: imports and aliases, star imports, ``import_module`` and
 ``__import__`` with a constant, a ``sys.modules`` lookup, ``getattr`` with a
@@ -286,6 +287,14 @@ EXEMPT = {
         "the command-line client talks only to the platform's own API, at the address its user "
         "configures, to drive the platform; it is the user's request, not one the platform makes"
     ),
+    "opti_oignon/cli/code.py": (
+        "`oo code` starts its own built program, beside the package and nowhere else; that program "
+        "is the client of the platform's API declared in CLIENT_CRATES"
+    ),
+    "opti_oignon/mycelium/pages.py": (
+        "a document's reader is handed the file's bytes by a pipe and gives text back by another: the system's "
+        "pdftotext in a namespace with no network, or page_reader.py, which opens no connection"
+    ),
     "opti_oignon/network_bind_guard.py": (
         "the bind guard's probe connects to 127.0.0.1 on the API's own port to learn whether the "
         "API is already bound there; it never leaves this machine"
@@ -293,6 +302,16 @@ EXEMPT = {
     "opti_oignon/sandbox_vaults.py": (
         "the encrypted workspaces start gocryptfs and fusermount from the system's own folders, on "
         "folders of this disk: neither opens a connection"
+    ),
+}
+
+# The Rust crates that are clients of the platform's own API, by folder: the network crates each may lock, the
+# sources of it that may spell std::net, and the reason. Anything else in the crate is refused as in any other, and
+# a declared crate or source that is no longer used is a finding too.
+CLIENT_CRATES = {
+    "rust/oo_code": (
+        frozenset({"ureq"}), frozenset({"rust/oo_code/src/api.rs"}),
+        "the command-line client talks only to the platform's own API, at the address its user configures",
     ),
 }
 
@@ -305,6 +324,8 @@ LIBRARIES = {
     "Crypto": ("offline", "symmetric ciphers and hashes, computed in process", ()),
     "argon2": ("offline", "password hashing, computed in process", ()),
     "bcrypt": ("offline", "password hashing, computed in process", ()),
+    "bpy": ("offline", "Blender's own module: the add-on runs inside Blender, and calls none of its operators that "
+                       "fetch; a script the person reads and allows there runs with their rights, network included", ()),
     "click": ("offline", "the command line's argument parser", ()),
     "cryptography": ("offline", "keys, signatures and ciphers, computed in process", ()),
     "ddgs": ("network", _CLIENT, ()),
@@ -1554,10 +1575,13 @@ def _dependency_tables(manifest):
 
 
 def find_network_crates(estate, census=None):
-    """A network crate in a Cargo.lock, tokio with net in a Cargo.toml, or std::net in code."""
+    """A network crate in a Cargo.lock, tokio with net in a Cargo.toml, or std::net in code, but for what
+    ``CLIENT_CRATES`` declares; and a declaration its crate does not use."""
     out = []
+    used = set()
     for rel, text in sorted(estate.rust.items()):
         name = rel.rsplit("/", 1)[-1]
+        client = CLIENT_CRATES.get("/".join(rel.split("/")[:2]), (frozenset(), frozenset(), ""))
         if name in ("Cargo.lock", "Cargo.toml"):
             try:
                 data = tomllib.loads(text)
@@ -1566,7 +1590,9 @@ def find_network_crates(estate, census=None):
                 continue
             if name == "Cargo.lock":
                 for package in data.get("package", []):
-                    if package.get("name") in _NETWORK_CRATES:
+                    if package.get("name") in client[0]:
+                        used.add(package["name"])
+                    elif package.get("name") in _NETWORK_CRATES:
                         out.append(f"{rel}: the crate {package['name']} can reach the network")
             else:
                 for table in _dependency_tables(data):
@@ -1584,7 +1610,13 @@ def find_network_crates(estate, census=None):
                 continue
             for number, line in enumerate(code.splitlines(), 1):
                 if _STD_NET.search(line):
-                    out.append(f"{rel}:{number}: a std::net path")
+                    if rel in client[1]:
+                        used.add(rel)
+                    else:
+                        out.append(f"{rel}:{number}: a std::net path")
+    for folder, (crates, sources, _reason) in sorted(CLIENT_CRATES.items()):
+        if f"{folder}/Cargo.lock" in estate.rust:
+            out += [f"{folder}: declares {item}, and does not use it" for item in sorted((crates | sources) - used)]
     return out
 
 

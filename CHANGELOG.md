@@ -11,6 +11,94 @@ package costs.
 
 ### Added
 
+- The agent page offers how long the model may think, the coding skills by plain
+  names, and a plan alone, shown to be read and then done for the task and the
+  chat it was made for: the server keeps it until then (contracts AR1-AR9). The
+  run's own list of steps stays in view, and a run that ends without a word is
+  said so. A run's model that lists or searches
+  skills is told of those that come with the program (contract CS6).
+- A command run in the sandbox no longer leaves Python's caches among the
+  changes offered to be written back (contract IM11).
+- A run's model is told how long it may think before each reply (contracts
+  TB1-TB8): `--think` and `/think`, off, low, medium or high, never more than
+  an eighth of its context. A thought past it is ended at the end of a
+  paragraph, given back to the model whole, and acted on. A run's stop now
+  closes the request at the model's next word instead of waiting for its end.
+- Coding skills come with the program (contracts CS1-CS5): fix a bug, add a
+  feature, write a large project, refactor, review, prove the tests.
+  `/skill NAME TASK` gives one to a task in `oo code`, and the agent can open
+  them itself. Every run that can write is told briefly how code is written
+  here: a test seen red first, small steps, the whole suite at the end.
+- `oo code` says what a check that passes saw of the work (contracts IM1-IM10).
+  The check is run again without the change, then without each file of it: a
+  check that passes all the same is said not to show the work. So is one that
+  passes only because the task changed its tests, its settings or its script,
+  and a task with no check.
+  `--keep PATH` names what must stay as it is; an attempt that moves it fails.
+  `--no-contract` turns the second look off.
+- Long documents in a project (contracts WD1-WD10, WK1-WK11): a report or a
+  review as a plan and its sections, written one at a time by a local model
+  from the project's files. Each sentence is tied to the complete source
+  sentence that justifies it, or marked as having none; one that states
+  another figure than its source is marked to check. The sources can be looked
+  for again when the files change. A paragraph can be changed by hand, a
+  section written again, the last changes undone and done again, the whole
+  downloaded in Markdown. The documents are kept in the projects' encrypted database,
+  exported and erased with their project.
+  `docs/architecture/long-writing.md` describes it.
+- A section is written from its proofs (contracts PF1-PF6). The sentences of
+  the project's files are chosen first, by the questions of the plan; each one
+  is then restated alone, so its source is known without the model naming it.
+  A restated sentence that says more than its source is replaced by the
+  source's own words, between quotation marks. A question the files do not
+  answer is left empty, and a word none of them holds is named.
+- A long document reads itself (contracts SX1-SX5). Before each section, the
+  paragraphs already written that bear on it are found anywhere in the document
+  and given to the model, to keep the same names and figures; they are never a
+  source. Two sentences of nearly the same words, with another figure or a
+  denial, are shown side by side.
+- A model that cites without its complete sentence is asked for it once more
+  (contracts WA1-WA9), in the project chat, with tools or not, and in an agent
+  run. The chat's answer keeps its words; only a sentence found in the
+  passages is added under it. An agent run keeps the better of its two
+  answers. A switch in the conversation defaults turns it off. `oo code` now
+  prints the citation check, which it did not show.
+- What an answer states is set beside the sentence it quotes (contracts
+  VX1-VX8). Rules, with no model, name a number the sentence does not hold, a
+  denial or a "may" one has and the other has not, a rise for a fall, a cause
+  for a link. The project chat shows both sides under the answer; the agent's
+  citation gate says them after its answer. Nothing found is never said to be
+  support. `docs/architecture/fact-check.md` gives the false alarms measured.
+- `oo code` gives the agent tasks on a copy of a folder, from the terminal
+  (contracts CO1-CO18). The change is shown and written back on a yes, a check
+  of yours runs after each task and gives it again while it fails, `/plan`
+  reads without being able to write, and `/undo` puts the copy back. A yes
+  serves once: a file the sandbox changed after it was written waits for a yes
+  of its own, in the app too, and what was written is no longer listed. A
+  writing that fails, or Ctrl+C, loses nothing. The
+  project's instructions and the earlier tasks reach the model as untrusted
+  data, apart from the task. The command is a Rust program (`rust/oo_code`),
+  with its Python version where it is not built.
+
+- **A terminal and Blender the user can share with the agent.** `oo terminal`
+  shares one window: each command is examined, shown, and run only on an
+  answer typed there; deletions, downloads and unknown programs need a code,
+  and what cannot be examined is refused. The Blender add-on asks in Blender's
+  own sidebar. Daily mode only, by a socket file, never a port (contracts
+  LK1-LK7, TM1-TM11).
+- An agent run knows its harness and stays inside its model's window
+  (contracts BF1-BF5, CP1-CP11). A card built from the run itself tells the
+  model when each tool is the right one, the rounds it has, what its results
+  are held to, the programs its workspace holds, what waits for the user and
+  whether learned procedures exist. The run asks the engine for a context, the
+  model's own up to 32768 tokens as the memory governor grants it, where it
+  took the engine's default. When that window is nearly full by the engine's
+  own count, the oldest tool results give way first, then the oldest rounds
+  become a record of files changed, commands and refusals, written from the
+  calls and never by a model. All of it stays readable in the workspace, and
+  the record is untrusted data: no text a tool read can come out of it as the
+  user's word.
+
 - A pipeline's work stays with its answer (contracts QE1-QE23). The
   conversation gets one exchange, the message and the last answer, where each
   step used to save its own; the answer keeps what every step wrote, encrypted
@@ -3090,6 +3178,58 @@ package costs.
   what persists of it is what the tests pin; that surface is its own block.
 
 ### Changed
+
+- **The Mycelium's search, repaired where ordinary files and questions met it**
+  (contracts MR1-MR14).
+  - A French question is asked of the names and the words in both languages, the
+    English one and the one typed, so a French document is found by its own
+    words. Measured on 60 French questions about an English repository, the file
+    is in the first five as often as before with the encoder and the trained
+    head (0.867), slightly less often with the encoder alone (0.800 for 0.817),
+    and less often with no encoder at all (0.600 for 0.650).
+  - In a project of notes and PDFs, a passage of the knowledge base comes after
+    every two of the store's, instead of after them all, where the budget cut it.
+  - A vector pass that waits says so and is taken up again by itself. A
+    turn that meets a project's store being written says to ask again, not that
+    the store is broken.
+  - The turn index reads accented words whole, and finds them typed without
+    their accents.
+  - Prose is cut by its size too, a heading inside a fenced block is no section,
+    `.tsx` and `.jsx` files have their symbols, and a byte order mark or a
+    cp1252 document is read. Stores cut the old way are cut again at their next
+    pass, and what changed is encoded again.
+  - A file that holds a private key is never indexed, whatever its name, nor are
+    `*.env` files and service accounts' keys. The index command says how many
+    files it left out.
+  - PDFs and Word files are in the Mycelium: read apart from the application, with
+    memory and time bounded, by `pdftotext` held in bubblewrap (no network, none
+    of the user's files), or by `pypdf` where the system lacks one of the two; cited to the page and the lines; their text kept in the
+    encrypted store, so that a search never reads the file again. On 60 articles
+    held against their publisher's XML, 0.99 of the words and 0.62 of the
+    paragraphs come out whole, where the reader before gave 0.39. A scan with no
+    text is said, and stays with the knowledge base (contracts PG1-PG13; the
+    store moves to schema 5 by itself).
+  - Among documents, the word search puts first the one that speaks of the
+    question throughout and in its opening, its best passage alone raised. On 600
+    sentences that cite one article among 13,077, the article is met in the
+    first ten passages 0.81 of the time, against 0.74 (contracts FS1-FS5). The
+    order of code does not change.
+  - Words an agent's answer puts between quotation marks are looked for in the
+    lines it cites, word for word but for typography: a quotation they do not hold
+    is named after the answer (contracts QT1-QT5).
+  - Whatever is taken from a source is to be quoted: the agent, and the model that
+    answers in a project's conversation, are told to give the complete source
+    sentence that justifies it, word for word, and where it is. Rules, never a
+    model, then look for it: a complete sentence, only a part of one (the
+    complete one is given), words that are not there, a file cited with nothing
+    quoted. In a conversation the sentences found are listed under the answer with
+    their file, page and lines, and kept encrypted with it. A document's passage
+    is given with its first and last sentences whole. The answers given with
+    tools, thought first or corrected are read back as the others are, and a line
+    of a file that imitates another file's label is never taken for one
+    (contracts PR1-PR11 and AQ1-AQ11).
+  - A pass writes each file as it reads it, instead of holding a new source's
+    whole text in memory.
 
 - The app opens on Home, "Today" (`routes/(app)/(use)/+page.svelte`;
   contracts HM1-HM8), in place of the chats index: the composer, the model

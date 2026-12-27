@@ -48,6 +48,18 @@ except ImportError:
     _summary_message = None
     _wrap_untrusted = None
 
+# How a model given a project's passages is told to cite them.
+try:
+    from . import quotations as _quotations
+except ImportError:
+    _quotations = None
+
+
+def _passage_labels(text: str, starts: Any) -> list | None:
+    """Where the passages of a project's context begin, None when it is not known."""
+    return _quotations.labels(text, starts) if _quotations is not None and starts else None
+
+
 # The labels the messages carry to the point where the request is sent, which
 # for this pipeline is its own result. Without them the result carries no
 # label, and the caller reads the request legacy.
@@ -149,6 +161,8 @@ class ZoneReport:
         passages: The project zone's passages kept (0 when its text was
             withheld), and ``said`` what its turn said of them: what the
             executor's status lines say, never in the API's report.
+        labels: Where those passages begin (``quotations.labels``), None when
+            it is not known; never in the API's report either.
     """
     zone: str
     budgeted_tokens: int = 0
@@ -158,6 +172,7 @@ class ZoneReport:
     detail: str = ""
     passages: int = 0
     said: str = ""
+    labels: list | None = None
 
     @property
     def within_budget(self) -> bool:
@@ -635,6 +650,9 @@ class ContextOptimizer:
                 wrapped_project = _wrap_untrusted(project_text, source=_SOURCE_FILE)
             if wrapped_project:
                 volatile_tail = volatile_tail + "\n\n" + wrapped_project
+                told = _quotations.told(project_text) if _quotations is not None else ""
+                if told:
+                    volatile_tail = volatile_tail + "\n\n" + told
                 digest = hashlib.sha256(project_text.encode("utf-8")).hexdigest()
                 tail_labels.append(([project_kind], [f"{project_kind}:{digest}"]))
             else:
@@ -994,6 +1012,7 @@ class ContextOptimizer:
             else:
                 zone.strategy = source if source in ("mycelium", "mycelium+rag") else "rag"
             zone.passages, zone.said = (ctx.chunks_used if text else 0), said
+            zone.labels = _passage_labels(text, getattr(ctx, "passage_starts", None))
             zone.detail = (
                 f"{ctx.chunks_used} chunks, ~{ctx.total_tokens_estimate}t" + (f"; {said}" if said else "")
             )

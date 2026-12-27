@@ -29,6 +29,7 @@ import errno
 import io
 import logging
 import os
+import re
 import stat
 
 logger = logging.getLogger(__name__)
@@ -792,6 +793,25 @@ def _attempt_recovery(rewrite, content: str, old_str: str, new_str: str):
     return f"Replaced (matched via {strategy} normalization)."
 
 
+_NUMBERED = re.compile(r" *(\d+)\t(.*)", re.DOTALL)
+
+
+def _without_numbers(text: str) -> str | None:
+    """``text`` without the line numbers ``view`` shows, or None when its lines are not numbered in a row."""
+    lines = text.split("\n")
+    last = lines.pop() if len(lines) > 1 and not lines[-1] else None
+    found = [_NUMBERED.fullmatch(line) for line in lines]
+    if not all(found):
+        return None
+    numbers = [int(one.group(1)) for one in found]
+    if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+        return None
+    return "\n".join([one.group(2) for one in found] + ([""] if last is not None else []))
+
+
+_LIKE_NUMBERED = re.compile(r"^ *\d+(?:\t| {2,}\S)", re.MULTILINE)
+
+
 def _miss_hint(content_lines, old_str: str) -> str:
     """Up to three closest lines by difflib similarity, with line numbers.
 
@@ -920,6 +940,19 @@ def _replace_in(
 
     # Count occurrences
     count = content.count(old_str)
+    if count == 0:
+        # The numbers ``view`` lays before each line, copied with them: taken off when every line carries one and
+        # they follow each other, and the text without them is looked for as any other.
+        bare = _without_numbers(old_str)
+        if bare is not None:
+            plain = _without_numbers(new_str)
+            if plain is None and _LIKE_NUMBERED.search(new_str):
+                return (
+                    "Error: old_str carries the line numbers view shows, and new_str carries some of them too: "
+                    "nothing was written. Give both without line numbers."
+                )
+            old_str, new_str = bare, new_str if plain is None else plain
+            count = content.count(old_str)
     if count == 0:
         # Exact match failed -- run the conservative
         # recovery chain; on a clean miss, append the structured hint to the

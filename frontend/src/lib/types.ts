@@ -79,6 +79,7 @@ export interface MessageItem {
 	duration_ms?: number;  // The reply's duration, as the server measured it
 	project_context?: ProjectContextFacts | null;  // Where its project's context came from (never a name)
 	web_sources?: WebSource[] | null;  // The pages its web search gave it, by the numbers it cites
+	quotations?: Quotation[] | null;  // What it quotes of its project's files, found again in its passages
 	plugin_text?: PluginText | null;  // The answer as the plugins changed it
 	pipeline_run?: PipelineRunRecord | null;  // The pipeline that wrote it, each step with its text
 }
@@ -122,6 +123,22 @@ export interface WebSource {
 	n: number;
 	title: string;
 	url: string;
+}
+
+/** What an answer quotes of its project's files (the server's `quotations`), found again by rules. */
+export interface Quotation {
+	state: 'whole' | 'cut' | 'absent' | 'unquoted';
+	name: string;
+	said: string;
+	first: number;
+	last: number;
+	page: string;
+	moved: boolean;
+	/** What the answer's statement and this sentence do not both say, by rules; absent when no rule found any. */
+	differs?: { kind: string; statement: string; sentence: string }[];
+	stated?: string;
+	/** The sentence was given when the model was asked once more: the answer itself does not quote it. */
+	asked?: boolean;
 }
 
 /** What an answer kept of its project's context (the server's `project_facts`): closed forms, never a name. */
@@ -335,6 +352,8 @@ export interface ChatResponse {
 	project_context?: ProjectContextFacts;
 	// The pages of its web search, when it had one
 	web_sources?: WebSource[];
+	// What it quotes of its project's files, when its turn was given passages
+	quotations?: Quotation[];
 	// The answer as the enabled plugins changed it
 	plugin_text?: PluginText;
 	// The pipeline that wrote it, each step with its text

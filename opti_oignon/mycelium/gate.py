@@ -12,7 +12,14 @@ it was given, spaces and brackets included. Each citation gets one verdict, on i
 * ``empty``: the cited lines hold no word;
 * ``shown`` otherwise: the citation points to lines the run was shown, unchanged.
 
-The gate never says a claim is right. Beside the verdict it gives an ALERT: the identifiers and numbers of the
+The gate never says a claim is right. Words the claim puts between quotation marks, three at least, are looked for in
+its lines word for word (``passage.holds``): a quotation they do not hold is named, with the lines of the file that
+do when some do. Each citation is owed its PROOF, the complete sentence of the source it stands on (a complete line in
+code), quoted: ``whole`` when a quotation of its claim is one, word for word; ``cut`` when it is only words of one,
+the complete sentence then given; ``none`` when nothing is quoted. A claim and the sentences it
+quotes are set side by side (``factcheck.compare``): a denial, a rise, a cause or a certainty one has and not the other
+is named. Beside the verdict it gives an
+ALERT: the identifiers and numbers of the
 citing claim that are in none of the lines its claim cites (a word the gate does not read is not compared, so a
 missing alert proves nothing). The claim of a citation is the whole sentence that holds it (an abbreviation's period
 does not end one), the citations of that sentence checked together against all their lines; a citation that stands
@@ -30,12 +37,17 @@ than the tool's MAX_LINE_CHARS is given cut, its cut said, and counts as given. 
 longer than its context is not seen."""
 import bisect
 import hashlib
+import logging
 import re
 import threading
+
+from . import passage
 
 # New-module safety rule: any change this module drives through the system
 # must checkpoint first. Hardcoded, never overridable.
 checkpoint_before_apply = True
+
+logger = logging.getLogger(__name__)
 
 MAX_TEXT = 200_000          # characters of an answer read for citations
 MAX_CHECKED = 50            # citations checked; the others counted
@@ -45,6 +57,7 @@ MAX_PENDING = 64            # answers a run's search gave that wait for the loop
 MAX_BODY = 200_000          # characters of a claim's cited lines read for its words
 MAX_CLAIM = 2_000           # characters around a citation read for its sentence, on each side
 MAX_NAMED_WORDS = 5         # missing words named in a verdict
+MAX_SAID_QUOTE = 120        # characters of a quotation named in a verdict
 MAX_SAID = 4000             # characters of the verdict paragraph
 
 CITATION = re.compile(r"\[([^\[\]\s:]{1,300}):(\d{1,7})(?:-(\d{1,7}))?\]")
@@ -64,8 +77,24 @@ ABBREVIATIONS = frozenset({"i.e", "e.g", "etc", "cf", "vs", "resp", "approx", "i
 # A dotted name that is a file's name is no word to find in its lines: the closed list of the suffixes the tool
 # shows.
 FILE_SUFFIXES = (".py", ".md", ".ts", ".js", ".json", ".yaml", ".yml", ".toml", ".txt", ".rs", ".svelte", ".sh",
-                 ".html", ".css", ".cfg", ".ini", ".rst", ".tsx", ".jsx", ".sql")
+                 ".html", ".css", ".cfg", ".ini", ".rst", ".tsx", ".jsx", ".sql", ".pdf", ".docx")
 FENCE = "```"
+# What an answer puts between quotation marks: the typographic pairs, the straight ones on one line. Written by code,
+# as this file is ASCII: a pair's marks, and neither inside.
+MARKS = (chr(0x201C) + chr(0x201D), chr(0xAB) + chr(0xBB), chr(0x201E) + chr(0x201C), '""')
+MAX_SENTENCE = 400          # characters of a source's sentence given back in a verdict
+QUOTED = re.compile(chr(0x201C) + "([^" + chr(0x201C) + chr(0x201D) + "]{1,2000})" + chr(0x201D) + "|"
+                    + chr(0xAB) + "([^" + chr(0xAB) + chr(0xBB) + "]{1,2000})" + chr(0xBB) + "|"
+                    + chr(0x201E) + "([^" + chr(0x201E) + chr(0x201C) + "]{1,2000})" + chr(0x201C)
+                    + r'|(?<!\w)"([^"\n]{1,2000})"(?!\w)')
+AROUND_LINES = 60           # lines read around the cited ones for the sentence that holds a quotation
+MAX_QUOTED = 20             # quotations of a claim looked for
+
+# What a model is told, wherever it is given passages: the agent's card and the turn of a project's conversation.
+CITE = ("For everything you take from a source, quote the complete source sentence that justifies it, word for word, "
+        "between double quotation marks, right after your statement, then where it is, as {where}. For code, quote the "
+        "complete line. Never shorten, merge or reword a quoted sentence; when no sentence of the passages justifies a "
+        "statement, say that the sources do not say it.")
 
 NO_CITATION = ("This answer gives no citation in the form [path:first-last]: nothing of it was checked against the "
                "passages this run's Mycelium search gave it.")
@@ -77,9 +106,28 @@ REASONS = {
     "modified": "the lines changed since they were shown",
     "empty": "the cited lines hold no word",
 }
+# What a citation that points to its lines may still lack, as it is asked for again.
+LACKS = {"cut": "the sentence is quoted in part only", "none": "no complete sentence is quoted"}
+MAX_ASKED = 12              # citations asked for again
 # Top-level domains: a dotted word ending with one is an address, not a name of the code.
 DOMAINS = frozenset({"com", "org", "net", "io", "dev", "fr", "de", "uk", "eu", "ai", "app", "edu", "gov"})
 THOUSANDS = re.compile(r"(?<![\d.,])(\d{1,3})((?:[ ,]\d{3})+)(?![\d,])")
+
+
+def _compare():
+    """The rules that set a claim beside its sentence, asked for by an answer that quotes one."""
+    from ..factcheck import compare
+
+    return compare
+
+
+def _differences(stated, proved, code):
+    """What the comparison finds; nothing when it cannot load or fails, the citations' verdicts standing without it."""
+    try:
+        return _compare().differences(stated, proved, code=code)
+    except Exception:  # noqa: BLE001 - the verdicts are given all the same
+        logger.warning("an answer's statements could not be compared with their sentences", exc_info=True)
+        return []
 
 
 def _hash(line):
@@ -283,6 +331,93 @@ def _number(word):
     return word.replace("_", "")
 
 
+def _quotations(claim):
+    """What ``claim`` puts between quotation marks, of three words at least (a shorter one names more than it quotes),
+    out of its backquoted code."""
+    found = ("".join(filter(None, match.groups())) for match in QUOTED.finditer(BACKQUOTED.sub(" ", claim)))
+    return [said for said in found if len(re.findall(r"\w+", said)) >= 3][:MAX_QUOTED]
+
+
+def quoted_before(text, at, low=0):
+    """The places ``(start, end)``, inside their marks, of what may be quoted just before ``at`` (a citation's start):
+    the sentence a citation stands on may hold marks and sentence ends of its own, so each opening mark before is a
+    candidate, the nearest first."""
+    head = text[max(low, at - MAX_CLAIM):at]
+    floor = at - len(head)
+    body = head.rstrip(" \t\n(,.;:")
+    for pair in MARKS:
+        if body.endswith(pair[1]):
+            end = len(body) - 1
+            found, start = [], body.rfind(pair[0], 0, end)
+            while start != -1 and len(found) < MAX_QUOTED:
+                if start == 0 or not body[start - 1].isalnum():
+                    found.append((floor + start + 1, floor + end))
+                start = body.rfind(pair[0], 0, start)
+            return found
+    return []
+
+
+def _proofs(text, low, start, claim, code):
+    """What is quoted for the citation at ``start``: the candidates just before it, the quotations of its claim, and,
+    for a file of code, what its claim gives between backquotes or as a block."""
+    out = [text[a:b] for a, b in quoted_before(text, start, low)] + _quotations(claim)
+    if code:
+        out += [match.group(1) for match in BACKQUOTED.finditer(claim)]
+        if claim and claim in text and FENCE in text[:text.find(claim)][-20:]:
+            body = claim.split("\n", 1)
+            out.append(body[1] if len(body) == 2 else claim)
+    return list(dict.fromkeys(words for words in out if re.search(r"\w", words)))
+
+
+def prove(path, lines, first, last, quotes):
+    """The proof ``quotes`` give for lines ``first``..``last`` of a file whose lines are ``lines``: ``{"proof": whole
+    | cut | none}``, with the ``sentence`` and the lines ``at`` where it stands (``first-last``) when one was found.
+    A quotation counts where the cited lines hold a part of it."""
+    best = {"proof": "none"}
+    if not quotes:
+        return best
+    above = max(0, first - 1 - AROUND_LINES)
+    lines = lines[above:last + AROUND_LINES]
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    document = _document(path)
+    # The cited lines are read whole up to MAX_BODY, those before them as far as a sentence can start.
+    low = max(0, starts[first - 1 - above] - passage.AROUND)
+    near = passage.paged("\n".join(lines))[low:low + passage.AROUND + MAX_BODY]
+    for words in quotes:
+        found = passage.judged(near, words, document)
+        if found is None or found[1] is None:
+            if found is not None and found[0] == "cut" and best["proof"] == "none":
+                best = {"proof": "cut"}
+            continue
+        state, start, end = found
+        a = above + bisect.bisect_right(starts, low + start)
+        b = above + bisect.bisect_right(starts, low + end - 1)
+        if b < first or a > last:
+            continue
+        item = {"proof": state, "sentence": passage.said(near[start:end])[:MAX_SENTENCE],
+                "at": f"{a}-{b}" if b != a else str(a)}
+        if state == "whole":
+            return item
+        if "sentence" not in best:
+            best = item
+    return best
+
+
+def _document(path):
+    return path.lower().endswith(passage.DOCUMENTS)
+
+
+def _lines_of(lines, words, document):
+    """Where ``words`` first stand in a file, as ``first-last``; '' when nowhere."""
+    text = passage.paged("\n".join(lines))
+    for start, end in passage.locate(text, words, document) or ():
+        first, last = text.count("\n", 0, start) + 1, text.count("\n", 0, end) + 1
+        return f"{first}-{last}" if last != first else str(first)
+    return ""
+
+
 def _tokens(body):
     names = set(BODY_NAME.findall(body))
     # Both readings of a body: its numbers as written (a list's "100,200") and with thousands joined ("4,096").
@@ -322,6 +457,11 @@ def _claims(text, found):
         claim = " ".join(pieces)
         if not re.search(r"[A-Za-z0-9]", claim):
             claim = _before(text, low, found)
+        elif not re.search(r"[A-Za-z0-9]", QUOTED.sub("", claim)):
+            # A quotation alone: the statement it justifies is the sentence before its opening mark.
+            first = found[indexes[0]][0]
+            opened = min([a for a, _b in quoted_before(text, first, first - MAX_CLAIM)] + [low + 1])
+            claim = _before(text, opened - 1, found) + "\n" + claim
         out.append((indexes, claim))
     return out
 
@@ -349,7 +489,7 @@ def check(text, shown, read_lines):
     text = text if isinstance(text, str) else ""
     found = citations(text, shown.paths())
     kept = found[:MAX_CHECKED]
-    items, bodies = [], {}
+    items, bodies, files = [], {}, {}
     for _start, _end, path, first, last in kept:
         item = {"citation": f"{path}:{first}-{last}" if last != first else f"{path}:{first}"}
         held = shown.find(path, first, last)
@@ -368,7 +508,8 @@ def check(text, shown, read_lines):
                     item["verdict"] = "empty"
                 else:
                     item["verdict"] = "shown"
-                    bodies[len(items)] = "\n".join(cited)[:MAX_BODY]
+                    bodies[len(items)] = passage.paged("\n".join(cited))[:MAX_BODY]
+                    files[len(items)] = lines
         items.append(item)
     for indexes, claim in _claims(text, kept):
         open_ = [i for i in indexes if i in bodies]
@@ -385,11 +526,70 @@ def check(text, shown, read_lines):
             cited_numbers |= {str(kept[i][3]), str(kept[i][4])}      # a range's own ends, not the numbers inside it
         words = [w for w in _words_of(claim) if not (w[0].isdigit() and _number(w) in cited_numbers)]
         missing = [w for w in words if not _found(w, names, numbers, path_words)]
+        # Every citation of the sentence read, or a quotation not found may be in the lines of the one that is not.
+        said_so = _quotations(claim) if len(open_) == len(indexes) else []
+        misquoted = [words for words in said_so
+                     if all(passage.holds(bodies[i], words, _document(kept[i][2])) is False
+                            and "sentence" not in prove(kept[i][2], files[i], *kept[i][3:], [words]) for i in open_)]
         for i in open_:
+            _start, _end, path, first, last = kept[i]
+            floor = kept[indexes[0] - 1][1] if indexes[0] else 0        # past the citations of the claims before
+            code = not _document(path)
+            quotes = [words for n in indexes if n <= i for words in _proofs(text, floor, kept[n][0], claim, code)]
+            items[i].update(prove(path, files[i], first, last, quotes))
+            if misquoted:
+                items[i]["misquoted"] = [words[:MAX_SAID_QUOTE] for words in misquoted]
+                items[i]["elsewhere"] = [_lines_of(files[i], words, not code) for words in misquoted]
             items[i]["compared"] = len(words)
             if missing:
                 items[i]["missing"] = missing[:MAX_NAMED_WORDS]
+        # The sentences quoted for one claim are read together; its numbers are the alert's.
+        proved = [items[i].get("sentence", "") for i in open_]
+        if len(open_) == len(indexes) and all(0 < len(text) < MAX_SENTENCE for text in proved):
+            stated = LINE_WORDS.sub(" ", QUOTED.sub(" ", claim))
+            differs = [one for one in _differences(stated, "\n".join(dict.fromkeys(proved)),
+                                                   not all(_document(kept[i][2]) for i in open_))
+                       if one["kind"] != "number"]
+            if differs:
+                items[open_[0]]["differs"] = differs
     return {"checked": items, "more": max(0, len(found) - MAX_CHECKED), "full": shown.full}
+
+
+def _lack(item):
+    """What a citation lacks, '' when nothing: one no search gave (``unseen``) may be of lines read another way, and is
+    none."""
+    if item["verdict"] != "shown":
+        return "" if item["verdict"] == "unseen" else REASONS[item["verdict"]]
+    if item.get("misquoted"):
+        return "the words between quotation marks are not in these lines"
+    return LACKS.get(item.get("proof"), "")
+
+
+def ask(result, shown_any=False):
+    """What a run's model is asked, once, when citations of its answer do not hold; '' when each does. It names the
+    citations and what each lacks, never a word of the files: those are data, and this is the application's."""
+    lines = [f"- your citation number {number}, lines {item['citation'].rpartition(':')[2]}: {_lack(item)}"
+             for number, item in enumerate(result["checked"], 1) if _lack(item)]
+    if not lines:
+        if result["checked"] or not shown_any:
+            return ""
+        lines = ["- the answer cites nothing"]
+    return ("Your answer was read back by rules, against the lines your searches gave you. These citations do not hold:\n"
+            + "\n".join(lines[:MAX_ASKED]) + "\n\nGive your whole answer once more, the same except for these. "
+            + CITE.format(where="[path:first-last]"))
+
+
+def better(first, second):
+    """Whether the ``second`` answer's citations hold better than the ``first``'s: one more is proved, fewer lack
+    something, and each that lacked nothing is still there and still lacks nothing. An answer that only dropped what
+    did not hold is no better."""
+    def read(result):
+        checked = result["checked"]
+        return ({item["citation"] for item in checked if not _lack(item)}, sum(1 for item in checked if _lack(item)),
+                sum(1 for item in checked if item["verdict"] == "shown" and not _lack(item)))
+
+    (held, wrong, proved), (held_now, wrong_now, proved_now) = read(first), read(second)
+    return held <= held_now and proved_now > proved and (wrong_now < wrong or not first["checked"])
 
 
 def said(result, shown_any=False):
@@ -407,6 +607,30 @@ def said(result, shown_any=False):
     for item in checked:
         if item["verdict"] != "shown":
             out.append(f"- {item['citation']}: {REASONS[item['verdict']]}")
+    good = [item for item in checked if item["verdict"] == "shown"]
+    if good:
+        proved = sum(1 for item in good if item.get("proof") == "whole")
+        out.append(f"{proved} of {len(good)} quote the complete sentence they stand on, word for word (a complete line "
+                   "in code).")
+    bare = [item["citation"] for item in good if item.get("proof") == "none" and not item.get("misquoted")]
+    if bare:
+        out.append("No sentence quoted: " + ", ".join(bare) + ".")
+    cut = [item for item in good if item.get("proof") == "cut"]
+    if cut:
+        out.append("Quoted, but not to the end of the sentence:")
+        out += [f"- {item['citation']}" + (f": the complete sentence, line {item['at']}, is \"{item['sentence']}\""
+                                           if item.get("sentence") else "") for item in cut]
+    misquoted = {}
+    for item in checked:
+        for words, at in zip(item.get("misquoted", ()), item.get("elsewhere", ())):
+            misquoted.setdefault(words, []).append(item["citation"] + (f" (they stand at line {at})" if at else ""))
+    if misquoted:
+        out.append("Between quotation marks, but not word for word in the cited lines:")
+        out += [f'- {", ".join(cited)}: "{words}"' for words, cited in misquoted.items()]
+    differ = [(item["citation"], one) for item in checked for one in item.get("differs", ())]
+    if differ:
+        out.append("The answer and the sentence it quotes do not say the same (a mechanical alert):")
+        out += [f"- {cited}: {_compare().told(one)}" for cited, one in differ]
     alerts = [item for item in checked if item.get("missing")]
     if alerts:
         out.append("Words of a citing sentence that its cited lines do not hold (a mechanical alert; a word not "

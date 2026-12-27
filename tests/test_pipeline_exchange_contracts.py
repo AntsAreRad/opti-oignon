@@ -386,8 +386,11 @@ def test_qe15_the_runs_are_listed_newest_first_without_their_texts(tmp_path, mon
     from fastapi.testclient import TestClient
 
     import opti_oignon.conversation as conversation
+    import opti_oignon.conversation_branches as branches
     from opti_oignon.api import routes_exec_pipelines as routes
 
+    # A deleted chat is forgotten by its branches too: a store of this test's own, whatever ran before it.
+    monkeypatch.setattr(branches, "branch_manager", branches.ConversationBranchManager(db_path=tmp_path / "b.db"))
     store = conversation.ConversationManager(db_path=tmp_path / "c.db")
     steps = [{"index": 0, "label": "Plan", "step_type": "direct", "state": "done", "model": "m", "reason": None,
               "duration_ms": 12, "output": "A plan."}]

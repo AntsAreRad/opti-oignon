@@ -325,7 +325,8 @@ def _default_sources(
             turn = _project_turn(project_id, query)
             if turn is not None and turn.state in ("ok", "both"):
                 mycelium = [RetrievedItem(source="rag", content=p["text"], score=1.0 / (1 + place),
-                                          origin=f"{p['name']} (lines {p['first']}-{p['last']}"
+                                          origin=f"{p['name']} (" + (f"{p['page']}, " if p.get("page") else "")
+                                          + f"lines {p['first']}-{p['last']}"
                                           + ("" if p["state"] == "fresh" else f", {p['state']}") + ")",
                                           metadata={"store": "mycelium", "state": p["state"]})
                             for place, p in enumerate(turn.passages[:limit])]

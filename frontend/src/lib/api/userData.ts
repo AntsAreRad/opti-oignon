@@ -21,7 +21,7 @@ export interface WipePreview {
 	on_request: Record<string, string[]>;
 	counts?: {
 		notes?: { notes: number; attachments: number; disputed: number | null; deleted_notes: number; code: string };
-		projects?: { projects: number; files: number; outputs: number; code: string };
+		projects?: { projects: number; files: number; outputs: number; documents?: number; code: string };
 		knowledge?: { collections: number; documents: number; chunks: number; code: string };
 		skills?: { skills: number; published: number; drafts: number; versions: number; code: string };
 	};

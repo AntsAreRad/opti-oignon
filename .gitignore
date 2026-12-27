@@ -141,6 +141,9 @@ data/sandbox_exports/
 
 # The native core's artefact and build tree: rebuilt from the pinned crate, never tracked
 opti_oignon/native/*.so
+opti_oignon/native/oo-code
+opti_oignon/native/.oo-code-*
+rust/oo_code/target/
 rust/oo_core/target/
 rust/allium/target/
 

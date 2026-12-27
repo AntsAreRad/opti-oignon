@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""The thought a run's model may spend before each reply: told before, and ended gently when it is passed.
+
+A model that thinks without a limit can spend its whole context before its first act, and one cut in the middle of
+a thought acts on half of it. So the budget is told in the run's card before the first word; past it, the thought
+is let run to the end of its paragraph, then handed back whole with the request to act on it.
+"""
+
+from typing import Any
+
+# What a level lets a reply think, in tokens; a thought never takes more than this part of the context.
+LEVELS = {"off": 0, "low": 600, "medium": 1500, "high": 4000}
+DEFAULT = "medium"
+_PART = 8
+# A token is about this many characters, and this many words: what is counted here is what the model wrote.
+_CHARS = 4
+_WORDS = 0.75
+# Past its budget a thought is ended at a paragraph's end; past these parts of it, at a line's end, then anywhere.
+_TO_A_LINE, _ANYWHERE = 1.25, 1.5
+ACT = ("That is enough thought for this reply. Do now what was asked, with what you have: the next small step, or the "
+       "answer. What is still open can be settled later.")
+
+
+def budget(level: str, window: int | None) -> int:
+    """The tokens a reply may think at ``level``, in a context of ``window`` tokens."""
+    if level not in LEVELS:
+        raise ValueError(f"the thinking level is one of {', '.join(LEVELS)}")
+    return min(LEVELS[level], window // _PART) if window else LEVELS[level]
+
+
+def told(level: str, window: int | None) -> str:
+    """What the card says of it, or nothing when no thought is allowed."""
+    words = int(budget(level, window) * _WORDS) // 100 * 100
+    if words <= 0:
+        return ""
+    return (f"- If you think before you reply, take at most about {words} words, each time. Settle one step, not the "
+            "whole work: note what you decided, then act. What you cannot settle by thought, settle by running "
+            "something. Past that length you will be asked to act on what you have.")
+
+
+class Budget:
+    """One reply's budget: handed each piece of the thought, it says when the thought is to end. ``text`` is all it
+    was handed, nothing left out."""
+
+    def __init__(self, tokens: int) -> None:
+        self.tokens = tokens
+        self.text = ""
+        self.ended = self.cut = False
+        self._spent = 0.0
+
+    def __call__(self, piece: str) -> bool:
+        # A sign of a script written without spaces is a token of its own.
+        dense = sum(sign > "\u2e7f" for sign in piece)
+        before, past = len(self.text), self._spent
+        self.text += piece
+        self._spent += dense + (len(piece) - dense) / _CHARS
+        if self._spent < self.tokens:
+            return False
+        # Only a break past the budget ends it; the first piece past it may hold earlier ones.
+        within = int(len(piece) * max(0.0, self.tokens - past) / (self._spent - past)) if self._spent > past else 0
+        at = max(before + within - 1, 0)
+        self.ended = "\n\n" in self.text[at:] or (
+            self._spent >= self.tokens * _TO_A_LINE and "\n" in self.text[max(at, before):])
+        if not self.ended and self._spent >= self.tokens * _ANYWHERE:
+            self.ended = self.cut = True
+        return self.ended
+
+    def report(self) -> dict[str, Any]:
+        return {"tokens": int(self._spent), "chars": len(self.text), "cut": self.cut}
+
+
+def handed_back(thought: str) -> dict[str, str]:
+    """The message that gives the model its thought back, whole, and asks it to act."""
+    return {"role": "user", "content": f"Your thoughts on this step so far:\n\n{thought.strip()}\n\n{ACT}"}

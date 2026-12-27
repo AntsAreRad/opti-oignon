@@ -790,11 +790,11 @@ class CallStoppedError(RuntimeError):
 class _TurnCall:
     """What a turn says of the model calls its tools make, which are asked whole and carry no word of it."""
 
-    __slots__ = ("think", "stopped", "draft")
+    __slots__ = ("think", "stopped", "draft", "enough")
 
     def __init__(self, think: bool | None, stopped: Callable[[], bool] | None,
-                 draft: Callable[[str, bool], None] | None) -> None:
-        self.think, self.stopped, self.draft = think, stopped, draft
+                 draft: Callable[[str, bool], None] | None, enough: Callable[[str], bool] | None = None) -> None:
+        self.think, self.stopped, self.draft, self.enough = think, stopped, draft, enough
 
 
 _TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=None)
@@ -802,7 +802,8 @@ _TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=No
 
 @contextmanager
 def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = None,
-              draft: Callable[[str, bool], None] | None = None) -> Iterator[None]:
+              draft: Callable[[str, bool], None] | None = None,
+              enough: Callable[[str], bool] | None = None) -> Iterator[None]:
     """The model calls made inside, by this thread, are a turn's. Ollama's backend alone hears it: the others ask
     and answer as they did.
 
@@ -810,8 +811,10 @@ def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = No
     against the reader's choice. ``stopped`` closes the request at the first piece that comes after the turn is
     stopped, so the engine stops writing; while the model loads or reads, no piece comes. ``draft`` is handed each piece of a free answer as it is written, and whether it is the first of its
     request: the answer itself still comes whole, once the caller has read whether the model called a tool.
+    ``enough`` is handed each piece of the thinking that comes before any answer; the request is closed once it
+    says yes, and what was thought so far is the response's.
     """
-    token = _TURN_CALL.set(_TurnCall(think, stopped, draft))
+    token = _TURN_CALL.set(_TurnCall(think, stopped, draft, enough))
     try:
         yield
     finally:
@@ -848,8 +851,11 @@ def _said_as_written(pieces: Any, turn: _TurnCall, drafted: bool, within: float 
                 turn.draft(text, not content)
             if text:
                 content.append(text)
-            thinking.append(_field(message, "thinking") or "")
+            thought = _field(message, "thinking") or ""
+            thinking.append(thought)
             calls.extend(_field(message, "tool_calls") or [])
+            if thought and turn.enough is not None and not content and not calls and turn.enough(thought):
+                break
             ended.update(_reported(piece))
             if _field(piece, "total_duration") is not None:
                 ended["total_duration"] = _field(piece, "total_duration")
@@ -1667,7 +1673,7 @@ class OllamaBackend(InferenceBackend):
 
         transport = self._transport(timeout)
         # A turn's answer is read as it is written, any other one whole.
-        streamed = turn is not None and turn.stopped is not None
+        streamed = turn is not None and (turn.stopped is not None or turn.enough is not None)
         response: Any = transport.chat(**kwargs, **({"stream": True} if streamed else {}))
         if streamed:
             try:

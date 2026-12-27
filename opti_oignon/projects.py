@@ -50,6 +50,13 @@ _DEFAULT_DB_PATH = _DATA_DIR / "projects.db"
 _DEFAULT_CONFIG_PATH = _CONFIG_DIR / "projects.yaml"
 _DEFAULT_STORAGE_BASE = _DATA_DIR / "projects"
 
+# A project's long documents: how many, and the bytes one takes at most.
+MAX_DOCUMENTS = 100
+MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
+# The versions kept to undo its changes, and the bytes they take together.
+MAX_VERSIONS = 30
+VERSIONS_BYTES = 4 * MAX_DOCUMENT_BYTES
+
 # File type detection by extension
 _FILE_TYPE_MAP: dict[str, str] = {}
 
@@ -661,6 +668,35 @@ class ProjectStore:
                     conversation_id TEXT NOT NULL,
                     linked_at TEXT DEFAULT (datetime('now')),
                     PRIMARY KEY (project_id, conversation_id)
+                )
+            """)
+
+            # The long documents written from the project's files (``writing``),
+            # and the texts their changes replaced, by place: before the
+            # document's own to undo, after it to redo.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS long_documents (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    place INTEGER NOT NULL DEFAULT 0,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_long_documents_project
+                ON long_documents(project_id)
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS long_document_versions (
+                    document_id TEXT NOT NULL REFERENCES long_documents(id) ON DELETE CASCADE,
+                    place INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    PRIMARY KEY (document_id, place)
                 )
             """)
 
@@ -1279,6 +1315,152 @@ class ProjectStore:
         return True, left
 
     # =========================================================================
+    # LONG DOCUMENTS
+    # =========================================================================
+
+    _LISTED = ("id, project_id, title, revision, created_at, updated_at, "
+               "EXISTS (SELECT 1 FROM long_document_versions WHERE document_id = id AND place < d.place) AS undo, "
+               "EXISTS (SELECT 1 FROM long_document_versions WHERE document_id = id AND place > d.place) AS redo")
+
+    @staticmethod
+    def _listed(row: Any) -> dict[str, Any]:
+        return {**dict(row), "undo": bool(row["undo"]), "redo": bool(row["redo"])}
+
+    @staticmethod
+    def _document_bytes(body: str) -> None:
+        if len(body.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+            raise ValueError(f"The document is larger than {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB")
+
+    def add_document(self, project_id: str, title: str, body: str) -> dict[str, Any]:
+        """A new long document of the project, as ``get_document`` gives it. ``body`` is its text as ``writing``
+        shapes it, which this store does not read. ``ValueError`` for no such project, one document too many, or one
+        too large."""
+        self._document_bytes(body)
+        with _WRITES:
+            if self.get_project(project_id) is None:
+                raise ValueError(f"No project {project_id}")
+            if len(self.list_documents(project_id)) >= MAX_DOCUMENTS:
+                raise ValueError(f"A project holds {MAX_DOCUMENTS} documents at most")
+            document_id, now = uuid.uuid4().hex, _iso_now()
+            conn = self._get_conn()
+            try:
+                conn.execute("INSERT INTO long_documents (id, project_id, title, body, created_at, updated_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?)", (document_id, project_id, title, body, now, now))
+                conn.commit()
+            finally:
+                conn.close()
+            self._touch_project(project_id)
+        return self.get_document(document_id)
+
+    def get_document(self, document_id: str) -> dict[str, Any] | None:
+        """``{id, project_id, title, revision, created_at, updated_at, undo, redo, body}``; ``undo`` and ``redo``
+        say whether there is a version to put back. None when it is not there."""
+        conn = self._get_conn()
+        try:
+            row = conn.execute(f"SELECT {self._LISTED}, body FROM long_documents d WHERE id = ?",
+                               (document_id,)).fetchone()
+        finally:
+            conn.close()
+        return self._listed(row) if row is not None else None
+
+    def list_documents(self, project_id: str) -> list[dict[str, Any]]:
+        """The project's long documents without their text, the last changed first."""
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(f"SELECT {self._LISTED} FROM long_documents d WHERE project_id = ? "
+                                "ORDER BY updated_at DESC, id", (project_id,)).fetchall()
+        finally:
+            conn.close()
+        return [self._listed(row) for row in rows]
+
+    def _change_document(self, document_id: str, revision: int, title: str, body: str, by: int, *,
+                         fresh: bool = False) -> int | None:
+        """The document at ``revision`` given these words, ``by`` places from its own, which keeps those it had; 0
+        keeps none. ``fresh``: what stood after its place is no longer put back."""
+        self._document_bytes(body)
+        with _WRITES:
+            conn = self._get_conn()
+            try:
+                found = conn.execute("SELECT place FROM long_documents WHERE id = ? AND revision = ?",
+                                     (document_id, revision)).fetchone()
+                if found is None:
+                    return None
+                if fresh:
+                    conn.execute("DELETE FROM long_document_versions WHERE document_id = ? AND place > ?",
+                                 (document_id, found["place"]))
+                if by:
+                    conn.execute("INSERT OR REPLACE INTO long_document_versions (document_id, place, title, body) "
+                                 "SELECT id, place, title, body FROM long_documents WHERE id = ?", (document_id,))
+                conn.execute("UPDATE long_documents SET title = ?, body = ?, place = place + ?, revision = revision + 1, "
+                             "updated_at = ? WHERE id = ?", (title, body, by, _iso_now(), document_id))
+                conn.commit()
+                return revision + 1
+            finally:
+                conn.close()
+
+    def save_document(self, document_id: str, revision: int, title: str, body: str, *, change: bool = True) -> int | None:
+        """The document's new revision, its text before kept to be put back; None, and nothing written, when it is not
+        there or is no longer at ``revision``, the one the caller read. ``change`` False: what is written beside the
+        words moved, not the words, and there is nothing to put back."""
+        with _WRITES:
+            done = self._change_document(document_id, revision, title, body, int(change), fresh=change)
+            if done is not None and change:
+                self._prune_versions(document_id)
+        return done
+
+    def _prune_versions(self, document_id: str) -> None:
+        """The oldest versions past MAX_VERSIONS or VERSIONS_BYTES gone."""
+        conn = self._get_conn()
+        try:
+            place = conn.execute("SELECT place FROM long_documents WHERE id = ?", (document_id,)).fetchone()["place"]
+            kept, size, oldest = 0, 0, place
+            for row in conn.execute("SELECT place, LENGTH(CAST(body AS BLOB)) AS size FROM long_document_versions "
+                                    "WHERE document_id = ? AND place < ? ORDER BY place DESC", (document_id, place)):
+                kept, size = kept + 1, size + row["size"]
+                if kept > MAX_VERSIONS or (size > VERSIONS_BYTES and kept > 1):
+                    break
+                oldest = row["place"]
+            conn.execute("DELETE FROM long_document_versions WHERE document_id = ? AND place < ?",
+                         (document_id, oldest))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def document_version(self, document_id: str, by: int) -> dict[str, Any] | None:
+        """``{title, body}`` of the text before the document's (``by`` -1) or the one put back since (1); None."""
+        conn = self._get_conn()
+        try:
+            row = conn.execute("SELECT v.title, v.body FROM long_document_versions v JOIN long_documents d "
+                               "ON v.document_id = d.id WHERE d.id = ? AND v.place = d.place + ?",
+                               (document_id, by)).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row is not None else None
+
+    def step_document(self, document_id: str, revision: int, by: int, title: str, body: str) -> int | None:
+        """The version ``by`` (-1 or 1) put in the document's place, in the words given, and the document's kept in its
+        own; None as ``save_document``."""
+        if by not in (-1, 1) or self.document_version(document_id, by) is None:
+            return None
+        return self._change_document(document_id, revision, title, body, by)
+
+    def forget_document(self, document_id: str) -> tuple[bool, list[str]]:
+        """Remove a long document, its text and its versions overwritten, the log emptied. Whether it existed,
+        and what could not be removed, named."""
+        with _WRITES:
+            found = self.get_document(document_id)
+            if found is None:
+                return False, []
+            conn = self._get_conn()
+            try:
+                conn.execute("DELETE FROM long_documents WHERE id = ?", (document_id,))
+                conn.commit()
+            finally:
+                conn.close()
+            self._touch_project(found["project_id"])
+            return True, self.empty_logs(index=False)
+
+    # =========================================================================
     # FORGETTING
     # =========================================================================
 
@@ -1309,15 +1491,25 @@ class ProjectStore:
         finally:
             conn.close()
 
+    def document_count(self) -> int:
+        """How many long documents the store holds; 0, and nothing made, when it is not there."""
+        if not self.present:
+            return 0
+        conn = self._get_conn()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM long_documents").fetchone()[0]
+        finally:
+            conn.close()
+
     def fingerprint(self) -> str:
-        """Four hex characters drawn from every project, file and output id: a project, file or output that came
+        """Four hex characters drawn from every project, file, output and long document id: one that came
         while another went, the counts unchanged, changes them. Empty when the store holds nothing."""
         if not self.present:
             return ""
         conn = self._get_conn()
         try:
             ids = [f"{kind}:{row[0]}" for kind, table in (("p", "projects"), ("f", "project_files"),
-                                                         ("o", "project_outputs"))
+                                                         ("o", "project_outputs"), ("d", "long_documents"))
                    for row in conn.execute(f"SELECT id FROM {table} ORDER BY id")]
         finally:
             conn.close()

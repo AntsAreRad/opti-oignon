@@ -745,3 +745,31 @@ output's.
 
 **Errors:** 404 if the file is not this project's, or its bytes are not
 there.
+
+### /api/projects/{project_id}/documents
+
+A project's long documents (`docs/architecture/long-writing.md`). Every change
+names the `revision` it was made from and answers with the document as `GET`
+gives it.
+
+| Method and path | Body | What it does |
+|---|---|---|
+| `GET` | | the documents, without their text |
+| `POST` | `title`, `brief` | a new one (201) |
+| `GET /{id}` | | the document: `document`, `numbers`, `order`, `counts`, `states` of its sentences, `undo`, `redo`, `job` |
+| `DELETE /{id}` | | the document and the texts kept for its undo, overwritten; `failed` names what could not be |
+| `POST /{id}/change` | `revision`, `operations` | operations on named elements, all or none |
+| `POST /{id}/text` | `revision`, `text`, and `block` or `section` | a paragraph in the person's words (no text removes it), or a new one at a section's end |
+| `POST /{id}/own` | `revision`, `block`, `at`, `own` | a sentence with no source said to need none, or to need one |
+| `POST /{id}/undo` | `revision`, `redo` | the text before the last change, or with `redo` the change undone last |
+| `POST /{id}/plan` | `model` | asks a model for a plan (202); its operations are the job's |
+| `POST /{id}/write` | `model`, `section` or none | writes a section, or each empty one (202) |
+| `GET /{id}/job` | | `revision` and the last `job` |
+| `POST /{id}/stop` | | ends the job; what was written stays |
+| `GET /{id}/clashes` | | `clashes`: the sentences that say one thing two ways, each as `[paragraph, place]`, with what `differs`; `whole` is false when only a part was compared |
+| `POST /{id}/sources` | | looks for every source sentence in the project's files; `found`: how many were `checked`, are `gone` now, `moved`, newly `lost` or `found` again, the files `absent` or `unread`, the `sections` that hold a newly lost one and those `above` |
+| `GET /{id}/page` | | the document in Markdown |
+
+**Errors:** 404 if the document is not this project's; 409 if it is no longer
+at the revision named, or a job is running; 422 for a change or a shape that
+is refused, with the reason; 503 after an emergency stop, for a job.

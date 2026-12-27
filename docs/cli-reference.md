@@ -161,6 +161,101 @@ was. It is off when stderr is not a terminal, with `NO_COLOR` or
 `--no-color`, with `TERM=dumb`, on a terminal of 32 columns or fewer, and
 with `animations: false`. `/quit` answers with a one-line goodbye.
 
+### oo code
+
+Give the agent tasks on a copy of a folder, from the terminal. The server does
+the work, in its sandbox; nothing is written back to the folder without your
+yes to the change you were shown, and deletions are asked for apart. A yes
+serves once: a file changed again after it was written waits for another.
+
+```bash
+oo code                                   # the current folder
+oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
+```
+
+| Option | Description |
+|--------|-------------|
+| `-d, --dir FOLDER` | The project's folder (default: the current one) |
+| `-m, --model MODEL` | The model that works; it must be able to call tools |
+| `--check COMMAND` | A command that must pass after each task; when it fails the task is given again with its output, three times at most |
+| `--tries N` | With `--check`: start over from the copy as it was, up to N times in all, until an attempt passes (default: 1) |
+| `--keep PATH` | A file or folder that must stay as it is, or a pattern such as `*.lock`; may be given several times |
+| `--no-contract` | Do not try the check again without the change (see below) |
+| `--verify` | Check each result with a second pass |
+| `--think LEVEL` | How long the model may think before each reply: `off`, `low`, `medium` (default) or `high` |
+| `--all` | Copy the files git ignores too; they are left out otherwise, and said to be |
+
+| Command | Description |
+|---------|-------------|
+| `/diff` | Show what changed since the folder was copied, or last written |
+| `/apply` | Show it, then write it to your folder if you say yes |
+| `/plan TASK` | Read and propose how to do the task; nothing can be written or run |
+| `/go` | Do the last plan |
+| `/undo` | Put the copy back as it was before the last task |
+| `/check COMMAND` | Set the check; `/check off` removes it |
+| `/keep PATH` | Add a file or folder that must stay as it is; `/keep off` removes them all |
+| `/contract` | Turn on or off the look at what the check saw |
+| `/verify` | Turn the second pass on or off |
+| `/think LEVEL` | How long the model may think before each reply; `/think` alone says the level |
+| `/skill NAME TASK` | Give a task with a skill to follow; `/skill` alone lists those that come with the program |
+| `/new` | Forget the earlier tasks of this session; the copy stays |
+| `/quit` | End the session; changes not written are asked about, and a writing that fails does not end it |
+
+A check that passes does not always show the work. Once it passes, it is run
+again in a second copy, first as the task left it, then with what the task
+changed put back as it was: all of it, then each of the first twelve files
+alone, for 80 seconds at most. The command then says what held and what nothing
+observed:
+
+- `Held:` the check fails without the change, and passes again with it; it also
+  passes with its own files (tests, their settings, the scripts it names) as
+  they were before the task; the files to keep did not move.
+- `Not observed:` the check passes without the change, without one of its
+  files, or in an empty folder; it passes only because the task changed the
+  check's own files; only the tests the task wrote see its work; it is too
+  slow, does not pass in a second copy or does not say the same thing twice; or
+  no check is set. It does not mean that something is wrong: nothing here shows
+  that it is right.
+
+A row under `Held` is what these runs saw, not a judgement of the work. The next
+tasks of the session are told these lines. A check that acts outside the copy
+is better used with `--no-contract`, since it is run several times.
+
+The model is told how long it may think before it starts: about 400 words at
+`low`, 1100 at `medium`, 3000 at `high`, and never more than an eighth of its
+context. A thought that goes past is not dropped: it is let run to the end of
+its paragraph, given back to the model whole, and the model is asked to act on
+it. A line says so. One with no line break at all is ended where it is once it
+is half as long again, and the line says that too.
+This holds for a thought the engine hands over apart from the answer; a model
+that writes its thoughts inside its answer is only told.
+
+A skill is a short procedure the model follows for one task: `fix-bug`,
+`new-feature`, `large-project`, `refactor`, `review`, `prove-tests`. A skill of
+your own is named the same way, once it is published and accepted here, and
+comes before one of the same name.
+
+What `--keep` names is read when it is given: its files, their modes and
+its folders. When any of it moved, by the agent or by the check, the attempt
+fails and the task is given again with the names, three times at most, with or
+without a check. The names are read from the project's folder: `src/api.py`,
+`docs`, `*.lock` for that folder alone, `**/*.lock` for every one under it. A
+name that holds nothing is said, and not held.
+
+Ctrl+C stops the run, a check or a question, not the session; at a question it
+is a no. The built program hears it at the end of a check, or of the look that
+follows one. At the last one, on leaving, the copy stays on the server with its
+changes. The first of `AGENTS.md` and `OO.md`
+found in the folder is given to the agent as the project's
+conventions, and the last tasks of the session with their answers; both are
+handed over as data and grant no permission. The folder is copied without what
+git ignores in it, and files whose name says they may hold a secret are
+listed before the copy. The home folder is refused.
+
+The command runs a small program of its own when it is built
+(`scripts/build_oo_code.sh`, which needs cargo), and its Python version where
+it is not.
+
 ### oo models
 
 List all models available in the connected Ollama instance.
@@ -422,3 +517,32 @@ they are, and an unreadable `animations` is off.
 | `reset` | Reset all settings to defaults |
 
 Configuration is stored in `~/.config/opti-oignon/cli.yaml`.
+
+## Programs you share with the agent
+
+Two windows of your own machine can be shared with a run whose task you typed.
+Neither is offered in Bulbe mode or in a plan, and closing the window ends it.
+Both use a socket file of your user, never a port.
+
+**`oo terminal [-d FOLDER] [--window]`** shares one terminal (`--window` opens
+it in Alacritty). It needs the built program (`scripts/build_oo_code.sh`).
+Each command is read before it is shown to you:
+
+| What it is | What it needs |
+|------------|---------------|
+| Known readers only, such as `ls` or `cat` | `y` |
+| Deletes, writes, may reach the network, may read a secret or outside the folder (through a link too), or is not known | The code of four digits shown beside its reasons and targets |
+| Deletes by pattern or outside the folder, runs a download, asks for the machine's rights, would outlive the command, or cannot be read as written | Refused; you can type it yourself elsewhere |
+
+What a command wrote goes to the model only on a second yes. A command has no
+terminal to ask a password on, and ends after two minutes, with whatever it
+started. The examination
+reads the command, not the inside of a program or script it starts: that is
+why those always need the code.
+
+**Blender**: install `opti_oignon/bridges/blender_oo.py` as an add-on, then
+press "Share with the agent" in the sidebar (N). Simple actions are shown in
+words; a script is opened whole in the text editor, since it can do anything
+you can. "Allow every simple action" never covers a script or a deletion. An
+answer is to the request shown: one that took its place, or a script changed
+in the editor, is shown again first.

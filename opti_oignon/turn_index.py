@@ -9,7 +9,7 @@ midnight. The header is part of the text scored and encoded, the day bounds a se
 said again where the excerpt changes day. Documents are not indexed.
 
 The search is the rule the index was measured with, ported to the bit (the harness's ``locomo_index.py``): the BM25
-of the words ``[a-z0-9]+`` in lower case (k1 1.2, b 0.75), the exact cosine of the J3 v4 vectors, fused by
+of the words in lower case, accents folded (on plain ASCII, the runs ``[a-z0-9]+`` measured; k1 1.2, b 0.75), the exact cosine of the J3 v4 vectors, fused by
 reciprocal ranks (1 / (60 + 1 + r)); the librarian takes the first 20 seeds and their two neighbours on each side
 within their day, in time order (``peels.index_window``), its only difference the cap, counted in tokens by the
 onion's counter. The question is encoded on the processor within ``query_deadline_s``; past it, or with no encoder,
@@ -26,6 +26,7 @@ import math
 import re
 import threading
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,7 +40,8 @@ logger = logging.getLogger(__name__)
 
 FILE = "turn_index.db"
 SEEDS, NEIGHBOURS, RRF = 20, 2, 60
-WORD = re.compile(r"[a-z0-9]+")
+# A run of letters and digits of any script, "_" aside: on plain ASCII, the runs of [a-z0-9] the rule was measured on.
+WORD = re.compile(r"[^\W_]+")
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
 ROLES = ("user", "assistant")
@@ -166,13 +168,21 @@ def part_sha(text):
 
 # -- The rule measured, ported to the bit (locomo_index.py: bm25_rank, dense_rank, fuse) ------------------------------
 
+def words_of(text):
+    """The words of ``text`` in lower case, their accents folded: a word typed without its accents meets the same one."""
+    text = text.lower()
+    if not text.isascii():
+        text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return WORD.findall(text)
+
+
 def bm25_rank(question, docs, k1=1.2, b=0.75):
     """Indices of docs by decreasing BM25 score for the question's words (ties by index)."""
-    toks = [WORD.findall(d.lower()) for d in docs]
+    toks = [words_of(d) for d in docs]
     n = len(docs)
     avg = sum(len(t) for t in toks) / max(n, 1)
     df = Counter(w for t in toks for w in set(t))
-    q = WORD.findall(question.lower())
+    q = words_of(question)
     scores = []
     for t in toks:
         tf = Counter(t)

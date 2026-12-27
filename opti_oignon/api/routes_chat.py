@@ -1225,7 +1225,9 @@ async def _stream_turn(
                 )
             _stopped_seen = False
             for chunk in gen:
-                if turn.stop.is_set():
+                # Stopped while the sentences of a whole answer were asked for
+                # (``answer_whole``), the turn ends as it would have.
+                if turn.stop.is_set() and not turn.results.get("answer_whole"):
                     # The executors hold this turn's stop themselves. The
                     # runner is left at this chunk, so its open steps are
                     # closed here, before the cancellation.
@@ -1276,7 +1278,7 @@ async def _stream_turn(
                         chunks.append(("chunk", chunk))
 
             # A stage that yields nothing returns on a stop: say so.
-            if turn.stop.is_set() and not _stopped_seen:
+            if turn.stop.is_set() and not _stopped_seen and not turn.results.get("answer_whole"):
                 _close_turn_steps(turn, "stop")
                 chunks.append(("cancel", None))
 
@@ -1684,6 +1686,9 @@ async def _stream_turn(
     _pages = turn.results.get("web_sources") or turn.results.get("run_web_sources")
     if _pages:
         done_metadata["web_sources"] = _pages
+    # What it quotes of its project's files, found again in its passages.
+    if turn.results.get("quotations"):
+        done_metadata["quotations"] = turn.results["quotations"]
     # Add the agentic information: this turn's own results
     if use_agentic and _agentic_executor is not None:
         done_metadata["pipeline"] = turn.results.get("pipeline") or PIPELINE_DIRECT

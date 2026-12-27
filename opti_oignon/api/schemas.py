@@ -93,6 +93,9 @@ class MessageItem(BaseModel):
     # The pages an answer's web search gave it (``web_sources``): number,
     # title and address; None for an answer without one.
     web_sources: list[dict] | None = None
+    # What an answer quotes of its project's files (``quotations``), each
+    # found again in the passages its turn was given; None without one.
+    quotations: list[dict] | None = None
     # The answer as the enabled plugins changed it, and their names
     # (``plugin_answers``); ``content`` stays the model's words.
     plugin_text: dict | None = None
@@ -1613,6 +1616,8 @@ class SandboxCloneRequest(BaseModel):
     """Request to clone an allowlisted host directory."""
     src_path: str
     dest_subdir: str = ""
+    # Files and folders of the source left where they are, by their path in it.
+    left_out: list[str] = Field(default_factory=list)
 
 
 class SandboxCloneResponse(BaseModel):

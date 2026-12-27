@@ -57,6 +57,7 @@ export const WORDS: Record<string, string> = {
 	speculative: 'Drafting and verifying the reply',
 	reasoning: 'Reasoning',
 	writing: 'Writing the reply',
+	citing: 'Asking for the sentences the reply cites',
 	tool_used: 'Used {tool}, {s} s',
 	tool_failed: '{tool} did not work',
 	tool_refused: '{tool} was refused',
@@ -312,6 +313,7 @@ const STATUSES: readonly [RegExp, string, ((match: RegExpMatchArray) => Values)?
 	],
 	[/^Analyzing image with (.+?)\.{3}$/, 'vision', (m) => ({ model: m[1] })],
 	[/^Running self-correction/, 'self_correct'],
+	[/^\[>\] Asking for the sentences the answer cites$/, 'citing'],
 	[/^\[>\] Running cascading inference/, 'cascade'],
 	[/^\[>\] Running speculative generation/, 'speculative'],
 ];

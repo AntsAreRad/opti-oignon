@@ -126,6 +126,9 @@ TOOL_EFFECTS: Mapping[str, str] = MappingProxyType({
     "mycelium_search": NONE,
     # Its map: reads the store's index on this machine, never a file, nothing changed.
     "mycelium_map": NONE,
+    # A program of this machine the person shares: each request is answered at its own window.
+    "use_terminal": APPROVED,
+    "use_blender": APPROVED,
     # The chat: the four built-ins that run only in a sandbox session, and
     # the sandbox session's own four.
     "execute_code": SANDBOX,

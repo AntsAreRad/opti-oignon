@@ -515,7 +515,8 @@ def index_project_file(project_id: str, file_id: str) -> dict:
         raise HTTPException(
             status_code=422,
             detail=f"Indexation failed: {result.error}"
-            + (f"; the project's Mycelium store could not be given: {'; '.join(left)}" if left else ""),
+            + (f"; the project's Mycelium store could not be given: {'; '.join(left)}" if left
+               else "; the search of the project's own index has the file, if it is one it reads"),
         )
 
     return {

@@ -208,6 +208,7 @@ function endOf(response: ChatResponse): Partial<MessageItem> {
 	// reload would lay them under the answer before it).
 	if (response.project_context && !end.stopped) end.project_context = response.project_context;
 	if (response.web_sources && !end.stopped) end.web_sources = response.web_sources;
+	if (response.quotations && !end.stopped) end.quotations = response.quotations;
 	if (response.plugin_text && !end.stopped) end.plugin_text = response.plugin_text;
 	if (response.pipeline_run && !end.stopped) end.pipeline_run = response.pipeline_run;
 	return end;

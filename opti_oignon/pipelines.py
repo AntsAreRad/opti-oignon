@@ -813,25 +813,25 @@ class PipelineRunner:
 
             # Construire le prompt pour this etape
             if step.instructions.strip():
-                step_prompt = self._instructed(
+                parts = self._instructed(
                     step, message, accumulated_output if step.pass_previous_output else "",
                     last=step_idx == total - 1 and total > 1,
                 )
             elif step_idx > 0 and step.pass_previous_output and accumulated_output:
-                step_prompt = (
-                    f"Based on the following previous analysis:\n\n"
-                    f"---\n{accumulated_output}\n---\n\n"
-                    f"Original question: {message}\n\n"
-                    f"Now continue with: {step.label}"
-                )
+                parts = [
+                    ("Based on the following previous analysis:\n\n---\n", None), (accumulated_output, "step"),
+                    ("\n---\n\nOriginal question: ", None), (message, "user"),
+                    (f"\n\nNow continue with: {step.label}", None),
+                ]
             elif step_idx > 0 and not step.pass_previous_output:
                 # pass_previous_output=False means the step
                 # runs on the original message. current_input carries the
                 # previous step output here and would silently drop the
                 # original question.
-                step_prompt = message
+                parts = [(message, "user")]
             else:
-                step_prompt = current_input
+                parts = [(current_input, "user" if current_input == message else "step")]
+            step_prompt = "".join(text for text, _who in parts)
 
             # Executer l'etape via l'agentic executor
             step_output = ""
@@ -945,7 +945,7 @@ class PipelineRunner:
                     on_correction_step=on_correction_step,
                     # The per-request approval gate holds at every step
                     approval_fn=approval_fn,
-                    **({"run": run} if run is not None else {}),
+                    **({"run": self._run_of(run, parts, executor, conversation_id)} if run is not None else {}),
                 ):
                     # Collecter la sortie texte
                     if isinstance(chunk, str):
@@ -1022,15 +1022,36 @@ class PipelineRunner:
                 current_input = step_output
 
     @staticmethod
-    def _instructed(step: ExecutionStep, message: str, before: str, last: bool) -> str:
-        """The prompt of a step that carries instructions: the request, what the step before gave, then the task."""
-        parts = [f"The user's request:\n\n{message}"]
+    def _run_of(run: Any, parts: list[tuple[str, str | None]], executor: Any, conversation_id: str | None) -> Any:
+        """The run a step's call gets: the turn's own, or, where the onion lays the window, one that says which words
+        of the step's prompt are the user's and which the step before wrote. The window then holds that work as a
+        document, with a document's room, and not under the cap of the words a user types."""
+        if not any(who == "step" for _text, who in parts) or not _journal_lays(executor, conversation_id):
+            return run
+        try:
+            from .executor import step_turn
+
+            turn = step_turn(getattr(run, "user_turn", None), parts)
+            if turn is None:
+                return run
+            own = copy.copy(run)
+            own.user_turn = turn
+        except (ImportError, AttributeError, TypeError) as exc:
+            logger.debug("PipelineRunner: the step's prompt says nothing of its parts: %s", exc)
+            return run
+        return own
+
+    @staticmethod
+    def _instructed(step: ExecutionStep, message: str, before: str, last: bool) -> list[tuple[str, str | None]]:
+        """The prompt of a step that carries instructions, in parts: the request, what the step before gave, then the
+        task; each part with who wrote it (``step_turn``)."""
+        parts = [("The user's request:\n\n", None), (message, "user")]
         if before.strip():
-            parts.append(f"What the step before gave:\n\n---\n{before}\n---")
-        parts.append(f"Your task now ({step.label}):\n\n{step.instructions.strip()}")
+            parts += [("\n\nWhat the step before gave:\n\n---\n", None), (before, "step"), ("\n---", None)]
+        parts.append((f"\n\nYour task now ({step.label}):\n\n{step.instructions.strip()}", None))
         if last:
-            parts.append("The user reads this answer alone, not the steps before it: give it whole.")
-        return "\n\n".join(parts)
+            parts.append(("\n\nThe user reads this answer alone, not the steps before it: give it whole.", None))
+        return parts
 
     def _evaluate_condition(
         self, condition: str, current_input: str, prev_output: str

@@ -9,8 +9,8 @@ is "not enough evidence" with a closed reason, or "out of scope" with its
 reason. Every verdict is a record that replays.
 
 The package imports the standard library alone at module level, reads its
-YAML lazily, and imports nothing from the application; nothing in the
-application imports it yet. ``docs/architecture/fact-check.md`` says what it
+YAML lazily, and imports nothing from the application. The application reads
+its ``compare`` alone, from ``quotations`` and ``mycelium/gate``. ``docs/architecture/fact-check.md`` says what it
 decides and why, what it will never say, and what it cannot see.
 
 Modules: ``vocabulary`` (every closed code, and the verdict type), ``markup``
@@ -18,7 +18,8 @@ Modules: ``vocabulary`` (every closed code, and the verdict type), ``markup``
 windows), ``scope`` (claims, wrappers, owner normalisation and lexicons),
 ``sources`` (items, chunks, admission, validity), ``decide`` (the check),
 ``record`` (canonical JSON, digest, replay), ``render`` (the templates),
-``canary`` (the planted errors) and ``checker`` (the entry point).
+``canary`` (the planted errors), ``checker`` (the entry point) and ``compare``
+(what a statement and the sentence it quotes do not both say).
 """
 
 checkpoint_before_apply = True

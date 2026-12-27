@@ -94,9 +94,9 @@ deep:
 
 # The reranker: the first passages of a search judged "yes" or "no" by a local
 # model (one token), those it says answer the question put first, each group
-# in the order the search gave it. Off for the search before every turn;
-# asked by the model's own search tool, where it also says when no passage
-# answers.
+# in the order the search gave it. Asked by the search before a project's
+# turn, within its deadline, and by the model's own search tool, where it
+# also says when no passage answers.
 # depth is at most 100, parallel at most 16, max_chars at most 20000.
 rerank:
   model: qwen3.5:4b

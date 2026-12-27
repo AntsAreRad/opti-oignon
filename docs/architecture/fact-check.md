@@ -4,10 +4,11 @@
 it is handed. "Supported" means supported by this passage of this source,
 read on this date; it never means true. The core reaches no model, no store
 and no network: it imports the standard library alone at module level, reads
-its YAML lazily, and imports nothing from the application. Nothing in the
-application calls it yet; retrieval of the owner's notes, ledger and library,
-an entailment model and a surface in the interface are later work, each with
-its own conditions.
+its YAML lazily, and imports nothing from the application. The application
+reads one module of it, `compare` (below), under an answer's quotations; it
+does not call the checker yet: retrieval of the owner's notes, ledger and
+library, an entailment model and a surface for the verdicts are later work,
+each with its own conditions.
 
 ```python
 from opti_oignon.factcheck.checker import FactChecker
@@ -314,3 +315,48 @@ characters took 0.30 s on plain text and 0.88 s on markdown
 notes; 0.79 s and 1.31 s when every sentence
 of them restated the claim; 0.40 s and 0.89 s when
 every sentence was one number away from it (a load average near 3, other work running). The machine's figures are owed.
+
+## A statement and the sentence it quotes
+
+`compare.differences(statement, sentence)` sets what an answer says beside the
+complete source sentence quoted for it, and names what one has and the other
+has not. It gives no verdict: an empty list says that no rule found a
+difference, never that the sentence supports the statement.
+
+| Kind | Named when |
+|---|---|
+| number | the sentence holds no such number, however either writes it: digit groups, dates, units, percent, words. A rounding within five parts in a hundred, a bound the sentence's number respects ("more than 50" for 54) and a title's number ("Part 2") are none |
+| negation | two sentences of the same words, one of which denies |
+| direction | one says a rise where the other says a fall |
+| cause | the statement says a cause where the sentence says an association |
+| hedged | two sentences of the same words, and the statement drops the sentence's "may" or "suggests" |
+
+The kinds were kept or dropped on a rule written before any measure, read once
+on public pairs never used for tuning (VitaminC, SciFact, French XNLI): a
+difference is named for 1.0 to 4.5 % of the statements their sentence supports,
+and for 5 to 16 % of those it contradicts. These rules catch a changed number,
+not a changed meaning. The false alarms of the number rule stood at 2.0, 3.0
+and 0.7 % on the three sets; counts of a year's size ("of 1500 patients") were
+added to it after that reading. Two kinds the rule dropped are not read: "all" for
+"some", and a finding in animals told as general.
+
+The project chat shows them under the answer's quotations, each side in its own
+words; the agent's citation gate says them after its answer.
+
+## Asking once more for a sentence
+
+An answer that cites a file with no sentence, or with words of no passage, is
+followed by one short request to the same model, in the same context: the
+numbered list of what lacks its sentence. The answer keeps its words. Of the
+reply, only a complete sentence found in the passages the turn was given is
+kept, under the answer, said to come from the second request: it shows where
+the statement can be checked, not where the model took it from. Nothing is
+sent when the context has no room, and a stop, a failure or two minutes end
+it. A model that works with tools, or thinks first, is asked the same way once
+its answer is whole; a call it makes instead of replying is not run. Words the
+answer quoted that no passage holds stay said. In an agent run
+the request is one more round, inside the run's cap, in which no call is run;
+the second answer replaces the first only when one more citation is proved,
+fewer lack something, and none that held is gone. Lines read with another tool
+are not asked for. "Ask again for missing quotations", in the conversation
+defaults, turns both off.

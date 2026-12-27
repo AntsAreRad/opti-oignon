@@ -2,7 +2,7 @@
 
 A pass reads, as the one source ``files`` of the project's store, private, the files the project's rows name in its
 files folder (``<projects folder>/<id>/files``) -- never the folder's other entries: a file an interrupted removal left
-on the disk with no row never enters the store --, and none the indexer does not read (a PDF, a docx, an image, a name
+on the disk with no row never enters the store --, and none the indexer does not read (a sheet, an image, a scan with no text, a name
 a secret's file bears, read without the id the projects put before it: those stay with the knowledge base's index of
 the project). What the store held of a file the
 rows no longer name leaves it at that pass, and the store is rewritten so that its words leave the pages
@@ -13,7 +13,7 @@ project's store, the files its rows no longer name, and runs a rewrite a store s
 (``PROJECT_ID``, the projects' own rule) is a project's: the owner's route refuses those names, and the sweep never
 touches another. After an index pass comes the vector pass, as the owner's route runs it: one at a time on the
 install (``place.one_vector_pass``, never waited for), each request admitted by the resource governor as background
-work; vectors held are left to a later pass.
+work; vectors held are said, and taken up again (``resume_later``).
 
 Nothing here raises into its caller: each function returns what it could not do, named, each line starting with the
 inventory's label of the project indexes (never a file's words), and says it in the log. A deletion's caller names
@@ -21,6 +21,7 @@ those lines and its next sweep takes them up again."""
 import contextlib
 import logging
 import re
+import threading
 from pathlib import Path
 
 from . import place
@@ -38,6 +39,11 @@ SOURCE = "files"
 PROJECT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{3}\Z")
 # The inventory's label of the project indexes (store_inventory), which every line said here starts with.
 LABEL = "project indexes (chunks of the project files)"
+# What a vector pass that waits says, and how it is taken up again: every RESUME_S seconds, RESUME_TRIES times (a day).
+WAITING = "its search by meaning waits, its search by words works"
+RESUME_S, RESUME_TRIES = 300.0, 288
+_lock = threading.Lock()
+_resuming = set()       # the projects whose waiting pass has a timer
 
 
 def corpus_of(project_id):
@@ -114,6 +120,8 @@ def index(project_id, paths, vectors=True):
             return _left(project_id, f"not indexed, nothing of the pass kept ({type(exc).__name__})")
         if counts.get("unreadable"):
             left += _left(project_id, f"{counts['unreadable']} file(s) not read, the next pass reads them again")
+        if counts.get("keys"):
+            left += _left(project_id, f"{counts['keys']} file(s) hold a private key: never indexed")
         left += _rewritten(store, project_id)
         if vectors and settings.enabled:
             left += _vectors(indexer, settings, project_id)
@@ -124,7 +132,7 @@ def index(project_id, paths, vectors=True):
 
 def vectors(project_id, holding=contextlib.nullcontext):
     """The vector pass of the project's existing store (none is made), as the owner's route runs it; what was not
-    done, named. Vectors held are left to a later pass. The store is opened under ``holding`` (the project's own lock,
+    done, named (``waits``: vectors held). The store is opened under ``holding`` (the project's own lock,
     ``projects.holding_project``), so a deletion never meets the opening and makes it again; it is embedded outside
     it."""
     from . import vectors as encoder
@@ -171,12 +179,40 @@ def _vectors(indexer, settings, project_id):
             counts = indexer.embed(encoder.Embedder(settings.encoder, settings.timeout_s), settings.batch,
                                    settings.processor_texts)
     except place.AnotherVectorPass:
-        return []
+        return _left(project_id, f"{WAITING} (another vector pass is under way)")
     except Exception as exc:  # noqa: BLE001 - what the pass wrote is kept; the next one takes up the rest
         return _left(project_id, f"its vector pass failed ({type(exc).__name__})")
     if counts["missing"]:
         return _left(project_id, "its vector pass stopped, the encoder is missing")
+    if counts["held"]:
+        return _left(project_id, f"{WAITING} (the engine or the store is busy, {counts['embedded']} text(s) done)")
     return []
+
+
+def waits(left):
+    """Whether what a pass left (``index``, ``vectors``) is a vector pass that waits, and nothing it failed."""
+    return any(WAITING in line for line in left)
+
+
+def resume_later(project_id, holding=contextlib.nullcontext, tries=RESUME_TRIES):
+    """The project's waiting vector pass run again in ``RESUME_S`` seconds, on a thread of its own, up to ``tries``
+    times while it waits; one at a time for a project. The process that ends takes its retries with it: the next
+    index pass takes up the rest."""
+    with _lock:
+        if tries <= 0 or project_id in _resuming:
+            return False
+        _resuming.add(project_id)
+
+    def again():
+        with _lock:
+            _resuming.discard(project_id)
+        if waits(vectors(project_id, holding)):
+            resume_later(project_id, holding, tries - 1)
+
+    timer = threading.Timer(RESUME_S, again)
+    timer.daemon = True
+    timer.start()
+    return True
 
 
 def drop(project_id, paths):

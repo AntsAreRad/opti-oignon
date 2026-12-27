@@ -334,6 +334,7 @@ def get_messages(conv_id: str) -> list:
             token_estimate=m.token_estimate,
             project_context=_project_context_of(m),
             web_sources=_web_sources_of(m),
+            quotations=_quotations_of(m),
             plugin_text=_plugin_text_of(m),
             pipeline_run=_pipeline_run_of(m),
         ).model_dump()
@@ -360,6 +361,16 @@ def _web_sources_of(message) -> list[dict] | None:
     from opti_oignon import web_sources
 
     return web_sources.clean(metadata.get(web_sources.KEY))
+
+
+def _quotations_of(message) -> list[dict] | None:
+    """What an answer quotes of its project's files, in its closed shape only."""
+    metadata = getattr(message, "metadata", None)
+    if not isinstance(metadata, dict) or not metadata.get("quotations"):
+        return None
+    from opti_oignon import quotations
+
+    return quotations.clean(metadata.get(quotations.KEY))
 
 
 def _plugin_text_of(message) -> dict | None:

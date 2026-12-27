@@ -4,8 +4,8 @@ Three lists, fused by their reciprocal ranks (K = 60): the identifiers of the qu
 table (exact, free); the full-text index (FTS5, bm25 over the path, the text, the words inside its identifiers and
 what the code says to a person -- raised, logged, printed), a part of the tests keeping a share of its bm25 only (a
 test's name is a sentence that holds the words of any question); and the vectors of the active encoder (exact
-cosine over the matrix, held while the store's generation holds). With a bridge, the first two are asked the
-question in English when it is French, and -- when its settings say ``rewrite`` (off as shipped) -- the full text is
+cosine over the matrix, held while the store's generation holds). With a bridge, the first two are asked a French
+question's words in English and as typed, together (a French document holds the words typed alone), and -- when its settings say ``rewrite`` (off as shipped) -- the full text is
 asked a second time with the words the question's code would use (a fourth list, ``rewritten``); without one,
 ``lexical_query`` is what the first two are asked; the vectors are asked the question as it was typed. With a value
 head (``value.Shipped``, the one ``mycelium.yaml`` turns on), the files of the fused list's first parts are ordered by
@@ -29,9 +29,12 @@ sha256 of its text: ``Searcher.verify`` says whether the source still says that,
 (``Searcher.lines``) -- never through the root or the path it carries, which a model may have written."""
 import hashlib
 import itertools
+import os
 import threading
 from collections import namedtuple
+from pathlib import Path
 
+from . import pages
 from .lexis import identifiers, match_expression, question_terms
 from .vectors import Embedder, Encoder, VectorError, from_blobs
 
@@ -95,6 +98,14 @@ class Searcher:
     WEIGHTS = (1.0, 1.0, 1.0, 1.0)
     # The share of its bm25 a part of the tests keeps in the full text's ranking (1.0: no discount).
     TESTS_KEEP = 0.7
+    # What a document's best part gains from its own second and third best parts, and from the best of its first three
+    # (a title, a summary). Its best part alone: raised whole, a document would fill the list. Measured on 600 sentences
+    # that cite one article among 13,077: the article met in the first ten passages 0.74 -> 0.81 of the time. Documents
+    # only: on a repository's code the fused list lost by it.
+    REST, OPENING = 0.3, 0.3
+    READ_THROUGH = (".pdf", ".docx", ".txt")
+    # The matches read before that ranking.
+    MATCHES = 1000
 
     def __init__(self, store, allow=("public", "private"), lexical_query=None, timeout_s=120.0, bridge=None,
                  reranker=None, readers=None, sources=None, stop=None, head=None, deep=None):
@@ -114,6 +125,7 @@ class Searcher:
         self.lexical_query = lexical_query
         self.timeout_s = timeout_s
         self.bridge, self.reranker, self.readers = bridge, reranker, readers
+        self._documents = {}    # the lines of the documents this searcher read (``source_lines``)
         self.stop = stop
         self.head = head
         self.deep = deep
@@ -137,17 +149,35 @@ class Searcher:
         weights = ", ".join(str(float(w)) for w in self.WEIGHTS)
         allowed, values = self._filter()
         rows = self.store.db.execute(
-            f"SELECT fts.rowid, bm25(fts, {weights}) AS r FROM fts JOIN part p ON p.id = fts.rowid "
+            f"SELECT fts.rowid, bm25(fts, {weights}) AS r, p.file, f.path FROM fts JOIN part p ON p.id = fts.rowid "
             f"JOIN file f ON f.id = p.file JOIN source s ON s.id = f.source WHERE fts MATCH ? AND {allowed} "
-            f"ORDER BY r LIMIT ?", (match_expression(terms), *values, n * 2)).fetchall()
-        found = [(r[0], -r[1]) for r in rows]
-        if self.TESTS_KEEP != 1.0 and found:
-            marks = ",".join("?" * len(found))
-            tests = {r[0] for r in self.store.db.execute(
-                f"SELECT p.id FROM part p JOIN file f ON f.id = p.file WHERE p.id IN ({marks}) AND "
-                f"(f.path LIKE 'tests/%' OR f.path LIKE '%/tests/%')", [i for i, _s in found])}
-            found = sorted(((i, s * self.TESTS_KEEP if i in tests else s) for i, s in found), key=lambda x: -x[1])
-        return found[:n]
+            f"ORDER BY r LIMIT ?", (match_expression(terms), *values, max(n * 2, self.MATCHES))).fetchall()
+        kept = [(part_id, -score * (self.TESTS_KEEP if path.startswith("tests/") or "/tests/" in path else 1.0), file_id)
+                for part_id, score, file_id, path in rows]
+        kept.sort(key=lambda x: -x[1])
+        return self._documents_by_whole(kept, {row[2] for row in rows if row[3].lower().endswith(self.READ_THROUGH)})[:n]
+
+    def _documents_by_whole(self, found, documents):
+        """``[(part, score)]`` of ``found`` (part, score, file; the best first): the parts of ``documents`` ordered
+        again among the places they hold, each document's best part raised by what else of it matched (``REST``,
+        ``OPENING``); every other part keeps its place, and each place its score."""
+        of_file = {}
+        for part_id, score, file_id in found:
+            if file_id in documents:
+                of_file.setdefault(file_id, []).append((part_id, score))
+        opening, files = {}, list(of_file)
+        for at in range(0, len(files), 500):
+            asked = files[at:at + 500]
+            opening.update(self.store.db.execute(
+                f"SELECT file, MIN(id) FROM part WHERE file IN ({','.join('?' * len(asked))}) GROUP BY file", asked))
+        raised = []
+        for file_id, parts in of_file.items():
+            said = max((score for part_id, score in parts if part_id < opening[file_id] + 3), default=0.0)
+            best, score = parts[0]
+            raised.append((best, score + self.REST * sum(score for _i, score in parts[1:3]) + self.OPENING * said))
+            raised.extend(parts[1:])
+        order = iter(sorted(raised, key=lambda x: -x[1]))
+        return [(next(order)[0] if file_id in documents else part_id, score) for part_id, score, file_id in found]
 
     def symbols(self, query, n=20):
         found = []
@@ -260,11 +290,14 @@ class Searcher:
             worded = self.bridge.english(query, silent)
         elif self.lexical_query:
             worded = self.lexical_query(query)
+        # A question the bridge put into English is asked in both: a source written in the question's own language holds
+        # the words typed, never their translation.
+        both = self.bridge is not None and worded != query
         lists = {}
         if "symbols" in stages:
-            lists["symbols"] = self.symbols(worded)
+            lists["symbols"] = self.symbols(f"{query}\n{worded}" if both else worded)
         if "lexical" in stages:
-            lists["lexical"] = self.lexical(worded)
+            lists["lexical"] = self.lexical(f"{worded}\n{query}" if both else worded)
             said = self.bridge.rewritten(query, silent) if self.bridge is not None else ""
             if said and said != worded:
                 lists["rewritten"] = self.lexical(said)
@@ -452,7 +485,23 @@ class Searcher:
         """The lines of a citation's file, read through the store (``held_root``) as the index read them; None for a
         citation the store does not hold, or a file that cannot be read now."""
         root = self.held_root(citation)
-        return None if root is None else source_lines({"root": root, "path": citation["path"]}, self.readers)
+        return None if root is None else self.source_lines(root, citation["path"])
+
+    def source_lines(self, root, path):
+        """``source_lines`` of a file of the store, a document's text read from what the store keeps of it
+        (``index.held_lines``), once for each state of the file this searcher meets."""
+        if root.startswith(DOCUMENTS) or pages.kind_of(path) is None:
+            return source_lines({"root": root, "path": path}, self.readers)
+        from .index import held_lines
+
+        try:
+            st = os.stat(os.path.join(root, path))
+        except OSError:
+            return None
+        key = (root, path, st.st_size, st.st_mtime_ns)
+        if key not in self._documents:
+            self._documents[key] = held_lines(self.store, root, path)
+        return self._documents[key]
 
     def read(self, citation):
         """The text of a citation's lines while its source still says it, read through the store (``lines``), else
@@ -468,12 +517,19 @@ class Searcher:
         this searcher may read, or its lines are not whole numbers in order, or it carries no sha256 (``held_root``);
         'modified' when the file holds fewer lines than it cites; else 'fresh', 'modified', 'gone' or 'unchecked',
         read under the store's root."""
+        from .index import inside
+
         root = self.held_root(citation)
         if root is None:
             return "unknown"
         lines = self.lines(citation)
         if lines is not None and citation["last"] > len(lines):
             return "modified"
+        if pages.kind_of(citation["path"]) is not None and not root.startswith(DOCUMENTS):
+            if lines is None:   # its text is known by the index pass alone: a file still there has changed since
+                return "modified" if inside(root, Path(root) / citation["path"]) and os.path.isfile(
+                    os.path.join(root, citation["path"])) else "gone"
+            return _state(citation, lines)
         return verify(dict(citation, root=root), self.readers)
 
     def cite(self, part_id, score, why):
@@ -503,6 +559,10 @@ def verify(citation, readers=None):
     lines = source_lines(citation, readers)
     if lines is None:
         return "gone"
+    return _state(citation, lines)
+
+
+def _state(citation, lines):
     body = "\n".join(lines[citation["first"] - 1:citation["last"]])
     return "fresh" if hashlib.sha256(body.encode("utf-8")).hexdigest() == citation["sha256"] else "modified"
 

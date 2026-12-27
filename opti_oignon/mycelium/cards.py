@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 
 from . import gate, vectors
 from .bridge import MAX_TIMEOUT_S, Asker, AskError, answer_of
-from .index import file_bytes
+from .index import file_bytes, held_lines
 
 logger = logging.getLogger(__name__)
 
@@ -115,9 +115,9 @@ def checked(text, body, path):
     return (card if len(card) <= MAX_CARD else card[:MAX_CARD - 3].rstrip() + "..."), dropped
 
 
-def _wanted(store, source, limit):
+def _wanted(store, source):
     """The files of the folders of the public and private sources (``source`` alone when named) that have no card
-    of their sha256: ``[(file id, root, path, sha256)]``, by path; ``limit`` at most. A source of documents is never
+    of their sha256: ``[(file id, root, path, sha256)]``, by path. A source of documents is never
     carded (its texts are no files to read again)."""
     query = ("SELECT f.id, s.root, f.path, f.sha256 FROM file f JOIN source s ON s.id = f.source "
              "LEFT JOIN card c ON c.file = f.id WHERE s.sensitivity IN ('public', 'private') AND s.kind = 'folder' "
@@ -126,8 +126,7 @@ def _wanted(store, source, limit):
     if source is not None:
         query += " AND s.name = ?"
         args.append(source)
-    query += " ORDER BY f.path LIMIT ?"
-    args.append(limit)
+    query += " ORDER BY f.path"
     return list(store.db.execute(query, args))
 
 
@@ -157,22 +156,25 @@ def write(store, settings, *, source=None, limit=None, asker=None):
     limit = settings.per_pass if limit is None else max(0, min(int(limit), MAX_PER_PASS))
     counts = {"written": 0, "replaced": 0, "empty": 0, "dropped": 0, "passed": 0, "stopped": ""}
     with store.lock:
-        wanted = _wanted(store, source, limit)
+        wanted = _wanted(store, source)
+    tried = 0
     for file_id, root, path, sha in wanted:
+        if tried >= limit:
+            break               # files passed over do not count: they would hold the others back for good
         with store.lock:
             if not _readable(store, file_id):
                 counts["passed"] += 1       # marked secret, or gone, since the pass was planned: never read
                 continue
         data = file_bytes(root, path)
-        body = None
-        if data is not None and b"\0" not in data[:8192]:
-            try:
-                body = data.decode("utf-8")
-            except UnicodeDecodeError:
-                body = None
-        if body is None or hashlib.sha256(data).hexdigest() != sha:
+        lines = None
+        if data is not None and hashlib.sha256(data).hexdigest() == sha:
+            with store.lock:
+                lines = held_lines(store, root, path)
+        if lines is None:
             counts["passed"] += 1       # unreadable, or changed since its index: the next index pass comes first
             continue
+        body = "\n".join(lines)
+        tried += 1
         with store.lock:
             prompt = _prompt(store, file_id, path, body)
         try:

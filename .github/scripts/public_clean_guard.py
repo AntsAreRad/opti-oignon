@@ -115,6 +115,8 @@ _PUBLIC_DOCS = frozenset({
     "MOBILE_SYNC_CONTRACT.md", "DESIGN_NOTE_EX01_FAIL_SECURE_TOOL_GATE.md",
     # The file of the skill format, and the notes the release workflow writes.
     "SKILL.md", "RELEASE_CHANGELOG.md",
+    # The project's conventions, a name many tools share: `oo code` reads it in the folder it is given.
+    "AGENTS.md",
     # Names the release-document contracts write as fixtures.
     "PRIVATE.md", "MOBILE_NOTES.md",
 })

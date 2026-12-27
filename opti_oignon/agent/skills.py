@@ -2178,6 +2178,17 @@ def _format_index(idx: dict[str, list[dict[str, Any]]]) -> str:
     return "\n".join(lines)
 
 
+def _shipped() -> str:
+    """The skills that come with the program, and when each is the right one: named after every list and search, so
+    that a model looking for a method finds them whatever words it used."""
+    try:
+        from . import coding
+    except ImportError:
+        return ""
+    return "\nCoding skills that come with the program; 'view' reads one by its name:\n" + "\n".join(
+        f"- {name}: {coding.when(name)}" for name in coding.NAMES)
+
+
 def _format_search(results: list[ScoredSkill]) -> str:
     if not results:
         return "No matching skills."
@@ -2264,6 +2275,7 @@ def make_manage_skills_handler(
     conversation_id: str = "",
     manager: Any = None,
     gate: Any = None,
+    shipped: bool = False,
 ) -> Any:
     """Build the ``manage_skills`` handler.
 
@@ -2280,7 +2292,8 @@ def make_manage_skills_handler(
     and accepts it by that digest, later. A body that carries verification
     steps is sandbox-tested first, on that exact text (refused when bwrap is
     unavailable). ``publish`` publishes nothing: publishing is the person's.
-    No one is asked during the run: ``approval_fn`` and ``manager`` are
+    ``shipped`` names the program's own skills after a list or a search: a
+    run's model may open them. No one is asked during the run: ``approval_fn`` and ``manager`` are
     accepted from callers built for a gate that asked, and never called. The
     handler returns an observation string and never raises.
     """
@@ -2295,7 +2308,7 @@ def make_manage_skills_handler(
             category = _as_str(args.get("category")).strip() or "general"
 
             if action in {"list", "index"}:
-                return _format_index(reg.index())
+                return _format_index(reg.index()) + (_shipped() if shipped else "")
             # The agent's own reading is a consultation: only text that may
             # enter a prompt here is handed to it (:meth:`SkillRegistry.admits`).
             if action in ("view", "view_ref"):
@@ -2303,6 +2316,12 @@ def make_manage_skills_handler(
                     return f"Draft '{name}' ({category}) is not read here: a draft waits for the user."
                 skill = reg.get(name, category)
                 if skill is None:
+                    try:
+                        from . import coding
+                    except ImportError:
+                        coding = None
+                    if coding is not None and name in coding.NAMES:
+                        return coding.named(name, reg) if action == "view" else coding.when(name)
                     return f"No skill '{name}' ({category})."
                 if not reg.admits(skill):
                     return (f"Skill '{skill.name}' ({skill.category}) is not adopted on this device: its text is not "
@@ -2311,7 +2330,7 @@ def make_manage_skills_handler(
             if action == "search":
                 return _format_search(
                     reg.search(_as_str(args.get("query")), limit=_as_int(args.get("limit"), 5), admitted_only=True)
-                )
+                ) + (_shipped() if shipped else "")
 
             if action not in _WRITE_ACTIONS:
                 return "manage_skills 'action' must be one of: " + ", ".join(sorted(_ALL_ACTIONS)) + "."

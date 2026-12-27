@@ -278,3 +278,32 @@ class OOClient:
             raise CLIClientError(f"WebSocket error: {exc}") from exc
 
         return full_text
+
+    # -- The agent's events -------------------------------------------------
+
+    def follow_agent(self, on_event: Callable[[dict], None], ready: Any, closing: Any) -> None:
+        """Hand each event of the agent's stream to ``on_event`` until ``closing`` is set; ``ready`` is set once the
+        stream is open, or cannot be. Run in a thread of its own. A stream that breaks ends in silence: the run's
+        state is read apart, and its changes with it."""
+        try:
+            asyncio.run(self._follow_agent(on_event, ready, closing))
+        except Exception:  # noqa: BLE001 - the steps are a view of the run, never the run
+            pass
+        finally:
+            ready.set()
+
+    async def _follow_agent(self, on_event: Callable[[dict], None], ready: Any, closing: Any) -> None:
+        import websockets
+
+        from .code import parse_event
+
+        async with websockets.connect(self._ws_url("/api/agent/stream"), max_size=None) as ws:
+            ready.set()
+            while not closing.is_set():
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+                event = parse_event(raw)
+                if event is not None:
+                    on_event(event)

@@ -89,8 +89,9 @@ def _refuse_while_encryption_refuses() -> None:
 # What a message's metadata holds in the store encrypted, as its words are:
 # the addresses of the pages a web search gave say what was looked for, and
 # the plugins' text is the answer's own words, changed; a pipeline's record
-# holds what each of its steps wrote.
-_SEALED_METADATA = ("web_sources", "plugin_text", "pipeline_run")
+# holds what each of its steps wrote; the quotations are sentences of the
+# person's files.
+_SEALED_METADATA = ("web_sources", "plugin_text", "pipeline_run", "quotations")
 
 
 def _sealed_metadata(metadata: dict[str, Any] | None) -> str:

@@ -25,7 +25,7 @@ import type {
 	ReasoningStepInfo,
 	ToolCallInfo,
 	VerificationInfo,
-	PluginText, WebSource,
+	PluginText, Quotation, WebSource,
 } from '$lib/types';
 
 export const MAX_RETRIES = 3;
@@ -97,6 +97,7 @@ export function responseOf(data: ChatToken, conversationId: string): ChatRespons
 				? (meta.project_context as ProjectContextFacts)
 				: undefined,
 		web_sources: Array.isArray(meta.web_sources) ? (meta.web_sources as WebSource[]) : undefined,
+		quotations: Array.isArray(meta.quotations) ? (meta.quotations as Quotation[]) : undefined,
 		pipeline_run: meta.pipeline_run && typeof meta.pipeline_run === 'object' ? (meta.pipeline_run as PipelineRunRecord) : undefined,
 		plugin_text: meta.plugin_text && typeof meta.plugin_text === 'object' ? (meta.plugin_text as PluginText) : undefined,
 		// Quick sandbox metadata

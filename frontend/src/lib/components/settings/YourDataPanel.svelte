@@ -183,9 +183,10 @@
 				checked={removeProjects}
 				disabled={previewing || wiping}
 				description={projectsCounted
-					? `${counted(projectsCounted.projects, 'project')}, ${counted(projectsCounted.files, 'file')} and ` +
-						counted(projectsCounted.outputs, 'output')
-					: 'Your projects, their files, outputs and index'}
+					? `${counted(projectsCounted.projects, 'project')}, ${counted(projectsCounted.files, 'file')}, ` +
+						`${counted(projectsCounted.outputs, 'output')} and ` +
+						counted(projectsCounted.documents ?? 0, 'long document')
+					: 'Your projects, their files, outputs, long documents and index'}
 				on:change={toggleProjects}
 			/>
 		{/if}

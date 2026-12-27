@@ -129,17 +129,26 @@ class ModelStreamClient:
 
     A turn is one ``generate`` with the tool schemas as an engine option,
     handed back as ``{"message": {"content", "tool_calls"}}`` -- the client
-    shape the loop reads, tool calls as the backend delivered them.
+    shape the loop reads, tool calls as the backend delivered them. With
+    ``num_ctx`` the turn asks for that context. ``prompt_tokens`` is what the
+    engine counted for the last turn's prompt, or None when it did not say.
     """
 
-    def __init__(self, model, *, host=None):
+    def __init__(self, model, *, host=None, num_ctx=None):
         self._model = model
         self._host = host
+        self._num_ctx = num_ctx
+        self.prompt_tokens = None
 
     def stream(self, messages, tools=None):
         backend = _require_backend(self._model)
         options = {"tools": list(tools)} if tools else None
+        if self._num_ctx:
+            options = {**(options or {}), "num_ctx": int(self._num_ctx)}
+        self.prompt_tokens = None
         response = backend.generate(model=self._model, messages=list(messages), options=options)
+        extra = getattr(response, "extra", None)
+        self.prompt_tokens = extra.get("prompt_eval_count") if isinstance(extra, dict) else None
         to_dict = getattr(response, "to_dict", None)
         if callable(to_dict):
             yield to_dict()

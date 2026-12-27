@@ -562,9 +562,18 @@ try:
 except ImportError:
     _web_sources = None
 
+# What an answer quotes of its project's files, found again by rules.
+try:
+    from . import quotations as _quotations
+except ImportError:
+    _quotations = None
+
 # What a call leaves in its run's results for the answer to keep, each under
 # the name the answer's metadata gives it.
-_ANSWER_KEEPS = ("project_context", "web_sources")
+# Where the passages of a turn's project context begin (``quotations.labels``):
+# the run's own, never kept with an answer.
+_PASSAGE_LABELS = "passage_labels"
+_ANSWER_KEEPS = ("project_context", "web_sources", "quotations")
 
 # Where a project's passages came from (``ProjectContext.source``), as the
 # passages' status line says it; the chat loader's table maps these words.
@@ -649,6 +658,84 @@ def _project_of(conversation_id: str | None) -> str | None:
         return None
 
 
+def _project_citation(text: Any) -> str:
+    """How the turn's model is told to cite its project's passages, the
+    platform's own words after their envelope; nothing for a text that holds
+    no passage, or when the quotations' module cannot load."""
+    return _quotations.told(text) if _quotations is not None else ""
+
+
+def _keep_labels(results: dict, held: list | None) -> None:
+    """The places of the passages this call was given, or nothing: an
+    earlier call's never stay."""
+    results.pop(_PASSAGE_LABELS, None)
+    if held:
+        results[_PASSAGE_LABELS] = held
+
+
+def passages_read(results: dict, messages: Any, into: Any = None) -> list:
+    """The project's passages ``messages`` hold, as the turn's ``results``
+    know them; none when the turn was given none. A list handed as ``into``,
+    what a turn of several calls has read, takes those it lacks and is what
+    is returned. It never breaks a turn."""
+    held = results.get(_PASSAGE_LABELS)
+    found = []
+    if _quotations is not None and (results.get("project_context") or {}).get("passages"):
+        try:
+            found = _quotations.given(messages, held)
+        except Exception:  # noqa: BLE001 - an answer is given whatever its quotations are
+            logger.warning("the turn's passages could not be read back", exc_info=True)
+    if not isinstance(into, list):
+        return found
+    into += [one for one in found if one not in into]
+    return into
+
+
+def keep_quotations(results: dict, passages: list, answer: str, told: list | None = None) -> list:
+    """What ``answer`` quotes of ``passages``, kept with the turn's results and
+    returned; nothing for a turn that was given none. ``told`` takes what the
+    answer states before each. It never breaks a turn."""
+    results.pop("quotations", None)
+    if _quotations is None or not passages:
+        return []
+    try:
+        found = _quotations.check(answer, passages, told)
+    except Exception:  # noqa: BLE001 - an answer is given whatever its quotations are
+        logger.warning("the answer's quotations could not be read", exc_info=True)
+        return []
+    if found:
+        results["quotations"] = found
+    return found
+
+
+def cite_again(
+    results: dict, passages: list, found: list, told: list, say: Callable[[str], Any],
+) -> Generator[str, None, None]:
+    """What an answer lacks of its sentences (``found`` and ``told``, as
+    ``keep_quotations`` gave them), asked of its model once more by ``say``:
+    a call that takes the request and yields, "" while it waits, the reply's
+    pieces. Only complete sentences found in ``passages`` are kept,
+    with the turn's results; the answer's words are not touched. Nothing is
+    asked when nothing lacks, or when the preference says no. It yields ""
+    alone, for its caller's stream, and never breaks a turn."""
+    if _quotations is None or not passages:
+        return
+    try:
+        request = _quotations.ask(found, told)
+        if not request or not _quotations.asks_again():
+            return
+        reply = ""
+        for piece in say(request):
+            reply += piece
+            if not piece:
+                yield ""
+        kept = _quotations.completed(found, told, reply, passages)
+        if kept is not found:
+            results["quotations"] = kept
+    except Exception:  # noqa: BLE001 - the answer is whole without it
+        logger.warning("the sentences an answer lacked could not be asked for", exc_info=True)
+
+
 def _wrapped_project_part(
     text: str, on_status: Callable[[str], None] | None = None,
 ) -> tuple[str, tuple] | None:
@@ -671,7 +758,9 @@ def _wrapped_project_part(
         if on_status is not None:
             on_status("[!] Project context withheld: the untrusted-data wrapper is unavailable")
         return None
-    return "\n\n" + wrapped, (["file"], ["file:" + hashlib.sha256(text.encode("utf-8")).hexdigest()])
+    told = _project_citation(text)
+    return "\n\n" + wrapped + (f"\n\n{told}" if told else ""), (
+        ["file"], ["file:" + hashlib.sha256(text.encode("utf-8")).hexdigest()])
 
 # Prompt optimization (v1.6.4)
 try:
@@ -1033,6 +1122,7 @@ class _ToolRounds:
         self.reserved = 0
         self.sent_label, self._last_label = ([], []), label
         self.engine, self.first, self.room_sent, self.stops = {}, None, None, []
+        self.offered = None
 
     @property
     def result_cap(self) -> int:
@@ -1078,6 +1168,7 @@ class _ToolRounds:
             * (1 + float(self.window.margin)))
         options = dict(base)
         options.update(self._options)
+        self.offered = base.get("tools")
         options["num_ctx"] = int(self.window.num_ctx)
         options["num_predict"] = room
         if self._llama:
@@ -1101,6 +1192,10 @@ class _ToolRounds:
             else:
                 out.append({"role": "user", "content": instruction})
         return out
+
+    def given(self) -> list[dict]:
+        """The window's messages and the transcript past them, as the last request held them; nothing is counted."""
+        return [dict(message) for message in [*self._base, *self.transcript]]
 
     def least(self, name: str, place: int) -> str:
         return _onion_lay_tool_result(name, place, "", wrap=_wrap_untrusted, count=self.count, cap=0)[3]
@@ -1345,6 +1440,39 @@ class UserTurn:
         return UserTurn(text, "legacy")
 
 
+@dataclass(frozen=True)
+class StepTurn(UserTurn):
+    """The turn of a pipeline's later step: ``asked``, the user's own turn, beside what the step before wrote.
+
+    Its segments are ``asked``'s, moved to where its words lie in the
+    prompt, and one document, the earlier step's answer; the words the
+    pipeline writes around them belong to no one. It vouches for no word
+    ``asked`` does not vouch for.
+    """
+
+    asked: UserTurn | None = None
+
+
+def step_turn(asked: Any, parts: Sequence[tuple[str, str | None]]) -> StepTurn | None:
+    """The turn of a prompt a pipeline composed of ``parts``, each ``(text, who)``: ``"user"``, the user's whole
+    message; ``"step"``, what the step before wrote; None, the pipeline's own words. None when ``asked`` is not that
+    message's turn, or is one no one vouches for: the step's prompt is then no one's, as it always was."""
+    message = "".join(text for text, who in parts if who == "user")
+    if not isinstance(asked, UserTurn) or not message or asked.content != message:
+        return None
+    if asked.origin not in ("typed", "refined", "document"):
+        return None
+    segments, at = [], 0
+    for text, who in parts:
+        if who == "user":
+            own = asked.segments or ((0, len(text), asked.origin),)
+            segments += [(start + at, end + at, label) for start, end, label in own]
+        elif who == "step" and text:
+            segments.append((at, at + len(text), "document"))
+        at += len(text)
+    return StepTurn("".join(text for text, _who in parts), asked.origin, tuple(segments), asked=asked)
+
+
 def user_turn(typed: str, sent: str, documents: Sequence[tuple[str | None, str]] = (),
               pasted: Sequence = ()) -> UserTurn:
     """The turn the words a user typed make once sent, with the documents attached after them.
@@ -1371,8 +1499,10 @@ def _claim_words(claim: Any) -> str:
     The message is the run of parts that starts the turn with no character
     between them; a file follows it past the line the executor writes before
     it, and is never part of it. A legacy turn -- from before origins, or a
-    hook's rewrite of words that held a paste -- has none.
+    hook's rewrite of words that held a paste -- has none. A pipeline step's
+    are its user's own.
     """
+    claim = getattr(claim, "asked", None) or claim
     content = str(getattr(claim, "content", "") or "")
     segments = getattr(claim, "segments", ()) or ()
     if not segments:
@@ -1802,6 +1932,11 @@ Return ONLY the improved question, nothing else."""
 _STOP_POLL_S = 0.1
 _KEEPALIVE_S = 2.0
 
+# The room, and the time, of the request that asks an answer's citations for
+# their sentences.
+_AGAIN_TOKENS = 700
+_AGAIN_S = 120.0
+
 # The budget argument's "not given" marker: None is a real value (a call
 # whose own budget is unknown) and must not fall back to another call's.
 _UNSET = object()
@@ -2171,6 +2306,101 @@ class Executor:
     # Context window management thresholds for history
     CONTEXT_SOFT_LIMIT = 0.70   # 70%: start of sliding window
     CONTEXT_HARD_LIMIT = 0.90   # 90%: warning + forced truncation
+
+    @staticmethod
+    def _asked_again(messages: list, answer: str, request: str) -> list[dict]:
+        """The messages of a turn's second request: its own, its answer, then what is asked."""
+        return [*messages, {"role": "assistant", "content": answer}, {"role": "user", "content": request}]
+
+    def _again_needs(self, model: str, asked: list, options: dict) -> int:
+        """The context a second request takes: its messages, their calls, the tools it is offered, and its reply."""
+        beside = [one for one in (options.get("tools"), *(m.get("tool_calls") for m in asked)) if one]
+        return _AGAIN_TOKENS + sum(self._estimate_tokens(text, model) for text in (
+            *(str(m.get("content") or "") for m in asked), *(json.dumps(one, default=str) for one in beside)))
+
+    def ask_sentences(
+        self, results: dict, passages: list, found: list, told: list, *, model: str, messages: list, answer: str,
+        stop: threading.Event, on_status: Callable[[str], Any],
+    ) -> None:
+        """What an answer another pipeline saves lacks of its sentences, asked of ``model`` once more
+        (``cite_again``) over the ``messages`` that held its passages, under an admission of its own; it returns once
+        the reply is read, the turn stopped or the time over. It never breaks a turn."""
+
+        def say(request: str) -> Generator[str, None, None]:
+            needed = self._again_needs(model, self._asked_again(messages, answer, request), {})
+            admission = _governor_admit(model, needed, caller="chat")
+            if admission is None or not admission.admitted or not admission.num_ctx or admission.num_ctx < needed:
+                _onion_forgo(admission)
+                return
+            sent = {"options": {"num_ctx": int(admission.num_ctx)}, "keep_alive": admission.keep_alive or (
+                _model_warmup.keep_alive if MODEL_WARMUP_AVAILABLE and _model_warmup else "30m")}
+            yield from self._say_again(model, messages, answer, request, sent, admission, stop, on_status, _AGAIN_S)
+
+        for _ in cite_again(results, passages, found, told, say):
+            pass
+
+    def _say_again(
+        self, model: str, messages: list, answer: str, request: str, sent: dict, admission: Any,
+        stop: threading.Event, status: Callable[[str], Any], timeout: float,
+    ) -> Generator[str, None, None]:
+        """A short second request of a turn, after its answer: the same
+        messages, the answer and ``request``, under the same admission and in
+        the same context, so nothing is loaded again. It yields the reply's
+        pieces, and "" every few seconds to keep the caller's stream alive.
+        Nothing is sent without a backend, or when the context is not known
+        to hold it; a stop, ``timeout`` or ``_AGAIN_S`` seconds end it.
+        """
+        options = dict(sent.get("options") or {})
+        window = options.get("num_ctx")
+        if not (INFERENCE_BACKEND_AVAILABLE and get_backend_registry and get_backend_registry().active is not None):
+            return
+        asked = self._asked_again(messages, answer, request)
+        if type(window) is not int or self._again_needs(model, asked, options) > window:
+            return
+        status("[>] Asking for the sentences the answer cites")
+        options.update(temperature=0.0, num_predict=_AGAIN_TOKENS)
+        backend = get_backend_registry().resolve_backend(model)
+        if getattr(backend, "name", "") == "llama_server":
+            options["max_tokens"] = _AGAIN_TOKENS
+        pieces: queue.Queue = queue.Queue()
+        left = threading.Event()
+        until = time.time() + min(timeout or _AGAIN_S, _AGAIN_S)
+
+        def over() -> bool:
+            return stop.is_set() or left.is_set() or time.time() > until
+
+        def ask() -> None:
+            _governor_hold_ticket(admission)
+            try:
+                with _turn_call(think=False, stopped=over) if _turn_call is not None else nullcontext():
+                    for chunk in backend.stream(model=model, messages=asked, options=options,
+                                                keep_alive=sent.get("keep_alive"), think=False, images=None):
+                        if over():
+                            break
+                        if chunk.content:
+                            pieces.put(chunk.content)
+            except Exception as exc:  # noqa: BLE001 - the answer is whole without it
+                logger.debug(f"the second request failed: {exc}")
+            finally:
+                _governor_release_ticket()
+                pieces.put(None)
+
+        threading.Thread(target=copy_context().run, args=(ask,), daemon=True).start()
+        said = time.time()
+        try:
+            while not over():
+                if time.time() - said >= _KEEPALIVE_S:
+                    said = time.time()
+                    yield ""
+                try:
+                    piece = pieces.get(timeout=_STOP_POLL_S)
+                except queue.Empty:
+                    continue
+                if piece is None:
+                    return
+                yield piece
+        finally:
+            left.set()
 
     def _estimate_tokens(self, text: str, model: str = "") -> int:
         """Estimate token count for text, with fallback.
@@ -2695,6 +2925,8 @@ class Executor:
                     "cut" if text and cut else kept if kept in _PROJECT_SOURCES else "none",
                     passages if text else 0, getattr(ctx, "said", "") or None,
                 ))
+                if text and _quotations is not None and getattr(ctx, "passage_starts", None):
+                    facts[_PASSAGE_LABELS] = _quotations.labels(text, ctx.passage_starts)
             if text:
                 return text
 
@@ -2717,6 +2949,7 @@ class Executor:
             text = self._compose_project_context(question, conversation_id, on_status=on_status, facts=facts,
                                                  **({"always": True} if always else {}))
         part = _wrapped_project_part(text, on_status)
+        _keep_labels(results, facts.pop(_PASSAGE_LABELS, None))
         if facts:
             if text and part is None and _project_facts is not None:
                 facts = _project_facts.facts("withheld", 0, facts.get("said"))
@@ -3321,6 +3554,7 @@ class Executor:
         # none of an earlier step's -- unless this call's request never
         # leaves, which hands them back.
         _entry_kept = {key: _run_results.pop(key, None) for key in _ANSWER_KEEPS}
+        _run_results.pop(_PASSAGE_LABELS, None)
         # The question as this call received it: the vision step may rewrite
         # it, and the saved turn is measured against these words.
         _entry_question = question
@@ -3723,6 +3957,7 @@ class Executor:
         # than fits.
         _onion_tail: list[dict] = []
         _onion_web_items: list[tuple] = []
+        _rag_text = ""
         _onion_bound: tuple = (None, None, True, None)
         if _journal:
             _onion_bound = self._onion_model_window(routing.model)
@@ -3748,6 +3983,7 @@ class Executor:
                     question, conversation_id, on_status=status, budget_tokens=_rag_room, fit=_rag_fit,
                     facts=_rag_facts,
                 )
+            _keep_labels(_run_results, _rag_facts.pop(_PASSAGE_LABELS, None))
             if _rag_facts:
                 _run_results["project_context"] = _rag_facts
             if _rag_text:
@@ -3870,8 +4106,12 @@ class Executor:
                         status(f"[!] Web search failed: {e}")
                         logger.warning(f"Web search error: {e}")
 
-        if _journal and _onion_web_items:
-            _onion_tail.append({"kind": "web", "items": _onion_web_items, "suffix": _WEB_CITATION})
+        # The journal lays one bare line after the sources a turn brings: how
+        # to cite the project's passages, the web's pages, or both.
+        _told = _project_citation(_rag_text) if _journal else ""
+        if _journal and (_onion_web_items or _told):
+            _onion_tail.append({"kind": "web", "items": _onion_web_items or [], "suffix": "\n\n".join(
+                line for line in (_told, _WEB_CITATION if _onion_web_items else "") if line)})
         # A tool turn's earlier calls ride its tail as the journal's tool kind,
         # data among the sources the turn brings: never replayed as calls of
         # this turn.
@@ -4161,6 +4401,8 @@ class Executor:
                     _zone_facts = _project_zone_facts(rpt) if _active_project_id is not None else None
                     if _zone_facts is not None:
                         _run_results["project_context"] = _zone_facts
+                        _keep_labels(_run_results, next(
+                            (getattr(z, "labels", None) for z in rpt.zones if z.zone == "project"), None))
                 except Exception as e:
                     # The optimizer's request is given up: its label leaves
                     # with it, and the fallback's is read where it is sent.
@@ -4444,6 +4686,8 @@ class Executor:
                 hit_type = "SEMANTIC" if semantic_hit else "CACHE"
                 status(f"[{hit_type}] Hit for {routing.model} (key={cache_key[:8]}...)")
                 yield cached.response
+                keep_quotations(_run_results, passages_read(_run_results, messages, getattr(run, "passages", None)),
+                                cached.response)
 
                 # Save multi-turn even on cache hit
                 if use_conversation and persist and cached.response:
@@ -4597,6 +4841,8 @@ class Executor:
         # Use queue and thread for keepalive (prevents Gradio timeout during model loading)
         chunk_queue = queue.Queue()
         thread_result = {"error": None, "done": False}
+        _sent: dict = {}
+        _parted: BaseException | None = None
         # What the engine reports on its last chunk, read for the journal.
         _onion_engine: dict = {}
         # A tool turn's rounds, run by the stream's thread under the window and
@@ -4643,6 +4889,10 @@ class Executor:
                     options["num_ctx"] = int(_onion_win.num_ctx)
                     options["num_predict"] = int(_onion_win.num_predict)
                 _vision_images = images or getattr(routing, "images", None)
+
+                # What this request was sent with, for the one that may ask
+                # its citations' sentences again.
+                _sent.update(options=options, keep_alive=ka)
 
                 # Use backend abstraction when available
                 _use_backend = (
@@ -4969,6 +5219,38 @@ class Executor:
             if _tool_rounds.sent_results:
                 _answer_flags = sorted({*_answer_flags, "tool"})
 
+        if full_response and not _thread_error and _answered:
+            _held = passages_read(_run_results, messages, getattr(run, "passages", None))
+            _told: list = []
+            _found = keep_quotations(_run_results, _held, full_response, _told)
+            # What the answer was given: the window, and its rounds' results
+            # after it, with the tools it was offered, whose calls never run.
+            _given, _again = messages, _sent
+            if _tool_rounds is not None:
+                _given = _tool_rounds.given()
+                if _tool_rounds.offered:
+                    _again = {**_sent, "options": {**_sent["options"], "tools": _tool_rounds.offered}}
+            # An answer that cites without its sentences is asked for them
+            # once, in the same context; one another pipeline saves is that
+            # pipeline's to ask for (``run.laid``), and one whose caller has
+            # no line to say it waits is not asked. The answer is whole (``answer_whole``): a stop from here on ends
+            # the request alone, and a caller that leaves has it saved.
+            if (_found and persist and on_status is not None and _ledger_outcome == "completed"
+                    and not stop.is_set()):
+                _run_results["answer_whole"] = True
+                try:
+                    yield from cite_again(
+                        _run_results, _held, _found, _told,
+                        lambda request: self._say_again(routing.model, _given, full_response, request, _again,
+                                                        _gov_decision, stop, status, routing.timeout),
+                    )
+                except (GeneratorExit, KeyboardInterrupt) as left:
+                    _parted = left
+                if not stop.is_set():
+                    _run_results.pop("answer_whole", None)
+            elif _held and not persist and hasattr(run, "laid"):
+                run.laid = (routing.model, _given)
+
         # Step 5: Multi-turn save (NEW: v1.3.0)
         # Save messages to conversation after full reception
         if use_conversation and persist and full_response and not _thread_error and _answered:
@@ -5025,6 +5307,9 @@ class Executor:
             else:
                 # The run offers the conversation itself, once it has saved its exchange.
                 _rows.once_saved(lambda: _offer_to_memory(conversation_manager, conversation_id))
+
+        if _parted is not None:
+            raise _parted
 
         # Step 6: Cache storage (exact + multi-turn)
         # Store the response in cache for successful requests (single AND multi-turn)

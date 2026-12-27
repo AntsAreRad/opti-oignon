@@ -112,6 +112,8 @@ export interface LoaderState {
 	writing: boolean;
 	/** A step or a tool turn is writing words that are not the reply yet; the next thing it does ends it. */
 	drafting: boolean;
+	/** The reply is whole, and its model is asked for the sentences it cites. */
+	citing: boolean;
 	stopRequested: boolean;
 	stopSaid: boolean;
 	end: End | null;
@@ -164,6 +166,7 @@ export function start(now: number): LoaderState {
 		thinking: false,
 		writing: false,
 		drafting: false,
+		citing: false,
 		stopRequested: false,
 		stopSaid: false,
 		end: null,
@@ -391,6 +394,10 @@ export function observe(state: LoaderState, frame: Frame, now: number, mapStatus
 			const message = text(meta.message);
 			const line = message === null ? null : mapStatus(message);
 			if (line) setLine(next, line, now);
+			if (line?.key === 'citing' && !next.citing) {
+				next.citing = true;
+				next.said.push(line);
+			}
 			break;
 		}
 		case 'vision_delegation': {

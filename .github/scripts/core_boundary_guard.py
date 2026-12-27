@@ -48,6 +48,7 @@ CORE = frozenset({
     # closed forms at every turn; stdlib-only, it pulls nothing at all.
     "opti_oignon.project_facts",
     "opti_oignon.web_sources",
+    "opti_oignon.quotations",
     "opti_oignon.db_utils",
     "opti_oignon.emergency_stop",
     "opti_oignon.encryption",

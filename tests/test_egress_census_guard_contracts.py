@@ -64,6 +64,7 @@ BUDGET_S = {
     "test_ec10_a_directory_the_census_cannot_list_fails_it_by_name": 2.0,
     "test_ec11_a_proving_suite_that_is_not_utf8_fails_the_census_by_name": 2.0,
     "test_ec12_the_real_tree_is_green_and_only_a_named_retirement_lowers_its_floor": 2.0,
+    "test_ec_client_crate_is_excused_for_what_it_declares_and_no_more": 2.0,
 }
 
 
@@ -787,5 +788,26 @@ def test_ec12_the_real_tree_is_green_and_only_a_named_retirement_lowers_its_floo
         imported = guard.third_party_imports(result.estate)
         classified = [n for n in imported if n in guard.LIBRARIES]
         assert len(classified) >= 30, f"only {len(classified)} classified import(s) seen"
+    finally:
+        restore()
+
+
+def test_ec_client_crate_is_excused_for_what_it_declares_and_no_more(tmp_path):
+    guard, restore = _load()
+    try:
+        _set_tables(guard, _clean_tables(guard))
+        lock = '[[package]]\nname = "{}"\nversion = "1.0.0"\n'
+        source = "use std::net::TcpStream;\n"
+        declared = {"rust/oo_code/Cargo.lock": lock.format("ureq"), "rust/oo_code/src/api.rs": source}
+
+        def found(name, **changed):
+            files = {**_clean_files(), **declared, **{key: text for key, text in changed.pop("files", {}).items()}}
+            return guard.find_network_crates(guard.read_estate(_write(tmp_path / name, files)))
+
+        assert found("declared") == []
+        assert found("another_crate", files={"rust/oo_code/Cargo.lock": lock.format("ureq") + lock.format("hyper")})
+        assert found("another_source", files={"rust/oo_code/src/show.rs": source})
+        assert found("another_folder", files={"rust/oo_core/src/net.rs": source})
+        assert found("no_longer_used", files={"rust/oo_code/Cargo.lock": lock.format("serde_json")})
     finally:
         restore()

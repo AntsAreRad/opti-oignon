@@ -85,6 +85,13 @@ try:
     from .executor import note_stored as _note_stored
 except ImportError:
     _note_stored = None
+# What a pipeline that saves an answer itself keeps of its quotations, read in
+# every passage its calls were given.
+try:
+    from .executor import keep_quotations as _keep_quotations
+    from .executor import passages_read as _passages_read
+except ImportError:
+    _keep_quotations = _passages_read = None
 
 # Conditional import of the ToolExecutor
 try:
@@ -302,11 +309,12 @@ logger = logging.getLogger(__name__)
 def _answer_metadata(model, turn) -> dict:
     """What an answer a pipeline saves itself keeps beside its text: its
     model, and, when the executor's call on its run wrote them, the facts of
-    its project's context (closed forms, never a name) and the pages of its
-    web search -- as the executor's own saves keep them."""
+    its project's context (closed forms, never a name), the pages of its
+    web search and what it quotes of its project's files -- as the executor's own saves keep them."""
     results = getattr(turn, "results", None)
     kept = results if isinstance(results, dict) else {}
-    return {"model": model, **{key: kept[key] for key in ("project_context", "web_sources") if kept.get(key)}}
+    return {"model": model, **{key: kept[key] for key in ("project_context", "web_sources", "quotations")
+                              if kept.get(key)}}
 
 
 # =============================================================================
@@ -763,7 +771,7 @@ class _Turn:
     """
 
     __slots__ = ("stop", "results", "steps", "user_turn", "demand", "draft", "on_tool_call", "on_reasoning_step",
-                 "on_consensus_model", "on_correction_step", "_marks", "rows")
+                 "on_consensus_model", "on_correction_step", "_marks", "rows", "passages", "laid")
 
     def __init__(
         self,
@@ -788,6 +796,11 @@ class _Turn:
         # Where the turn's rows go when its caller keeps them (a pipeline's
         # steps make one exchange); None saves them in the conversation.
         self.rows = getattr(run, "rows", None)
+        # The project's passages its calls were given, each call adding its own.
+        self.passages: list = []
+        # The model and the messages of the last call that was given some, for the answer this pipeline saves itself:
+        # what it lacks of its sentences is asked over them.
+        self.laid: tuple | None = None
         self._marks = None
         self.on_tool_call = on_tool_call
         self.on_reasoning_step = on_reasoning_step
@@ -1878,6 +1891,7 @@ class AgenticExecutor:
         # Fetch the conversation context when available
         conv_messages = self._get_conversation_context(conversation_id)
         conv_messages += self._project_messages(message, conversation_id, on_status, model, turn)
+        turn.laid = (model, [*conv_messages, {"role": "user", "content": message}])
 
         # Retrieve prior tool call history for multi-turn context
         prior_tool_history = self.get_tool_history(conversation_id) if conversation_id else []
@@ -1967,7 +1981,7 @@ class AgenticExecutor:
                     turn.results["stream_failed"] = True
                     return
                 self._save_to_conversation(
-                    conversation_id, message, full_response, model, turn=turn, journal=False,
+                    conversation_id, message, full_response, model, turn=turn, journal=False, on_status=on_status,
                 )
                 return
 
@@ -2010,7 +2024,7 @@ class AgenticExecutor:
 
             # Save to the conversation when needed
             self._save_to_conversation(
-                conversation_id, message, result.response, model, turn=turn, journal=False,
+                conversation_id, message, result.response, model, turn=turn, journal=False, on_status=on_status,
             )
 
         except Exception as e:
@@ -2273,6 +2287,7 @@ class AgenticExecutor:
             conv_messages = self._get_conversation_context(conversation_id)
             read: dict = {}
             conv_messages += self._project_messages(message, conversation_id, None, model, turn, facts=read)
+            turn.laid = turn.laid or (model, [*conv_messages, {"role": "user", "content": message}])
 
             # Prior tool call history for multi-turn context
             prior_tool_history = self.get_tool_history(conversation_id) if conversation_id else []
@@ -2330,9 +2345,11 @@ class AgenticExecutor:
         if journal:
             self._save_to_conversation(conversation_id, message, full_response, model, turn=turn, journal=True,
                                        context_label=turn.results.get("context_label"),
-                                       answer_origin="assistant+tool" if flagged else "assistant")
+                                       answer_origin="assistant+tool" if flagged else "assistant",
+                                       on_status=on_status)
         else:
-            self._save_to_conversation(conversation_id, message, full_response, model, turn=turn, journal=False)
+            self._save_to_conversation(conversation_id, message, full_response, model, turn=turn, journal=False,
+                                       on_status=on_status)
 
     def _execute_reasoning_pipeline(
         self,
@@ -2778,7 +2795,10 @@ class AgenticExecutor:
         text, label = part
         held = turn.results.get("context_label")
         turn.results["context_label"] = _join_labels([held, label] if held else [label])
-        return [{"role": "user", "content": text.strip()}]
+        laid = [{"role": "user", "content": text.strip()}]
+        if _passages_read is not None:
+            _passages_read(turn.results if facts is None else facts, laid, turn.passages)
+        return laid
 
     def _get_conversation_context(
         self, conversation_id: str | None,
@@ -2845,6 +2865,24 @@ class AgenticExecutor:
             parts.append(reported)
         return _join_labels(parts)
 
+    def _ask_sentences(self, turn, passages: list, found: list, told: list, answer: str,
+                       on_status: Callable | None) -> None:
+        """What a whole answer lacks of its sentences, asked of its model once more through the chat executor, over
+        the messages its passages came in. A stop meanwhile ends the request alone: the answer is whole
+        (``answer_whole``) and saved. It never breaks a turn."""
+        ask = getattr(self._executor, "ask_sentences", None)
+        if not (found and turn.laid and on_status is not None and callable(ask)) or turn.stopped():
+            return
+        turn.results["answer_whole"] = True
+        try:
+            model, messages = turn.laid
+            ask(turn.results, passages, found, told, model=model, messages=messages, answer=answer, stop=turn.stop,
+                on_status=on_status)
+        except Exception as exc:
+            logger.warning(f"The sentences an answer lacked could not be asked for: {type(exc).__name__}")
+        if not turn.stopped():
+            turn.results.pop("answer_whole", None)
+
     def _save_to_conversation(
         self,
         conversation_id: str | None,
@@ -2855,6 +2893,7 @@ class AgenticExecutor:
         journal: bool | None = None,
         context_label: tuple | None = None,
         answer_origin: str = "assistant+tool",
+        on_status: Callable | None = None,
     ) -> None:
         """Save messages in the conversation.
 
@@ -2875,10 +2914,17 @@ class AgenticExecutor:
         journal path only -- ``journal``, the switch as the pipeline read it
         once at the start of its turn -- the turn is offered once to the
         capture and once to the curation. Off it, or when a row failed,
-        nothing follows the rows.
+        nothing follows the rows. With ``on_status``, an answer that cites
+        without its sentences is asked for them once before it is saved.
         """
         if not conversation_id or not assistant_response:
             return
+        passages = getattr(turn, "passages", None)
+        if passages and _keep_quotations is not None:
+            # The answer saved is not always the one a call gave: corrected, or joined to the tools' own.
+            told: list = []
+            found = _keep_quotations(turn.results, passages, assistant_response, told)
+            self._ask_sentences(turn, passages, found, told, assistant_response, on_status)
 
         try:
             from .conversation import conversation_manager

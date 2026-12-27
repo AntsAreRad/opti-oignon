@@ -468,9 +468,9 @@ STORES = {
     "mycelium": _store(
         "opti_oignon/mycelium/store.py", classes=("Store",),
         writes=("source", "drop_parts", "episode", "meta", "purge", "activate", "orphan_vectors", "vectors_changed",
-                "forget", "rewrite"),
+                "forget", "rewrite", "keep_extract", "orphan_extracts"),
         quiet=("drop_parts", "episode", "meta", "purge", "activate", "orphan_vectors", "vectors_changed", "forget",
-               "rewrite"),
+               "rewrite", "keep_extract", "orphan_extracts"),
         aside={"generation": "it reads the store's counters through meta and writes nothing",
                "active_encoder": "it reads the active encoder through meta and writes nothing"},
         reason="the Mycelium's index of a corpus: the tokens, symbols and references of its files' parts, whose "
@@ -566,11 +566,12 @@ STORES = {
         "opti_oignon/projects.py", classes=("ProjectStore",), instances=("project_store",),
         writes=("create_project", "update_project", "delete_project", "add_file", "remove_file", "add_output",
                 "remove_output", "link_conversation", "unlink_conversation", "forget_conversation", "forget_project",
-                "forget_file", "forget_output"),
+                "forget_file", "forget_output", "add_document", "save_document", "step_document", "forget_document"),
         functions=("forget_conversation",),
         quiet=("delete_project", "remove_file", "remove_output", "unlink_conversation", "forget_conversation",
-               "forget_project", "forget_file", "forget_output"),
-        reason="projects: their system instructions and files, read into the turns of a linked conversation",
+               "forget_project", "forget_file", "forget_output", "forget_document"),
+        reason="projects: their system instructions and files, read into the turns of a linked conversation, and "
+               "their long documents, whose text is read into the request for the section after it",
     ),
     "project_index": _store(
         "opti_oignon/project_context.py", classes=("ProjectIndexer",), instances=("project_indexer",),
@@ -694,8 +695,13 @@ EXEMPT = {
     ("opti_oignon/api/routes_notes_attachments.py", "notes"): ("route", _ROUTE),
     ("opti_oignon/api/routes_projects.py", "project_index"): ("route", _ROUTE),
     ("opti_oignon/api/routes_projects.py", "projects"): ("route", _ROUTE),
+    ("opti_oignon/api/routes_writing.py", "projects"): ("route", _ROUTE),
     ("opti_oignon/api/routes_prompt.py", "prompt_templates"): ("route", "the user sets or clears a template override"),
     ("opti_oignon/api/routes_rag.py", "documents"): ("route", "the user ingests or deletes a document they chose"),
+    ("opti_oignon/writing/desk.py", "projects"): (
+        "gesture", "the user makes a long document or changes it, or asks a model for one of its sections: the text "
+                   "goes to that section alone, each sentence with its source or marked as having none, and is read "
+                   "back to a model only for the section after it, as untrusted data"),
     ("opti_oignon/artifacts.py", "conversation"): (
         "display", "it keeps the artifact list the artifact routes serve for download; no model reads it back"),
     ("opti_oignon/chat_coding_agent.py", "conversation"): ("transcript", _TRANSCRIPT),
@@ -821,6 +827,8 @@ ARGUED_SITES = {
         ("AgenticExecutor._save_to_conversation", "add_message"),),
     ("opti_oignon/artifacts.py", "conversation"): (
         ("ArtifactManager._save_to_metadata", "update_conversation_metadata"),),
+    ("opti_oignon/writing/desk.py", "projects"): (
+        ("made", "add_document"), ("saved", "save_document"), ("stepped", "step_document"),),
     ("opti_oignon/chat_coding_agent.py", "conversation"): (
         ("ChatCodingSession._save_turn_to_conversation", "add_message"),
         ("ChatCodingSession._save_turn_to_conversation", "add_message"),),
@@ -986,6 +994,7 @@ OUTSIDE = {
     "opti_oignon/veilid/change_feed.py": "the sync change log; what it carries lands in the stores censused here",
     "opti_oignon/veilid/deferred_ledger.py": "sync records held back; what lands is censused where it lands",
     "opti_oignon/veilid/peers.py": "peer identities and grants, used to authorize, never shown to a model",
+    "opti_oignon/writing/recall.py": "a search table in memory, made from the document at each question and closed after it",
 }
 
 # The connection helpers themselves: they open what their callers name.

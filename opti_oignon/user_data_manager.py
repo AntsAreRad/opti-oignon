@@ -524,8 +524,8 @@ NOTES_NOTICE = ("Each note's deletion is published to your paired devices, which
                 "one the sync journal cannot take now is named, and published at the next deletion. "
                 "Export your data first to keep a copy.")
 # What the preview says to the user when the projects are named.
-PROJECTS_NOTICE = ("The export carries each project, its instructions and what was drawn from its files, not the files "
-                   "themselves: download the files and outputs you want to keep from their project first.")
+PROJECTS_NOTICE = ("The export carries each project, its instructions, its long documents and what was drawn from its files, "
+                   "not the files themselves: download the files and outputs you want to keep from their project first.")
 # What the preview says to the user when the knowledge base is named.
 KNOWLEDGE_NOTICE = ("The export carries each collection of the knowledge base, its documents and their chunks' text; "
                     "the files they were read from are not kept by the app: keep your own copies.")
@@ -583,8 +583,9 @@ def _counted(words: tuple[str, ...]) -> dict[str, dict[str, int]]:
     if "projects" in words:
         try:
             store = _get_project_store()
-            counts["projects"] = ({**store.counts(), "code": store.fingerprint()} if store is not None
-                                  else {"projects": 0, "files": 0, "outputs": 0, "code": ""})
+            counts["projects"] = ({**store.counts(), "documents": store.document_count(),
+                                   "code": store.fingerprint()} if store is not None
+                                  else {"projects": 0, "files": 0, "outputs": 0, "documents": 0, "code": ""})
         except Exception as e:  # noqa: BLE001 - said, and nothing is removed
             raise WipeRefused(503, f"the projects cannot be read: {type(e).__name__}; nothing removed") from e
     if "knowledge" in words:
@@ -980,8 +981,8 @@ class UserDataExporter:
     def _export_projects(failed: list[str]) -> list[dict[str, Any]]:
         """Single-user mode, the one user: every project -- its name, description, instructions, settings and times,
         the conversations linked to it, its files' manifest with what was drawn from each (summary, key terms) and
-        its outputs' manifest with their description; the bytes stay in the app, downloaded from the project
-        (named). One that cannot be read is named in ``failed``."""
+        its outputs' manifest with their description, its long documents whole; the files' and outputs' bytes stay
+        in the app, downloaded from the project (named). One that cannot be read is named in ``failed``."""
         try:
             store = _get_project_store()
             if store is None:
@@ -1010,6 +1011,11 @@ class UserDataExporter:
                     {"id": o.id, "filename": o.filename, "output_type": o.output_type, "description": o.description,
                      "source_conversation_id": o.source_conversation_id, "created_at": o.created_at}
                     for o in store.list_outputs(project_id)
+                ]
+                entry["documents"] = [
+                    {"id": d["id"], "title": d["title"], "created_at": d["created_at"], "updated_at": d["updated_at"],
+                     "document": json.loads(d["body"])}
+                    for d in (store.get_document(listed["id"]) for listed in store.list_documents(project_id)) if d
                 ]
                 out.append(entry)
             except Exception as e:  # noqa: BLE001 - said

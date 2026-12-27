@@ -201,6 +201,8 @@ The running agent is controlled over `/api/agent/*`:
   that does not exist, or a machine mode that cannot be read, runs in Bulbe.
   While the [run journal](run-journal.md) is on, the run is recorded there.
 - `GET /api/agent/status` returns `{running, rounds, stop_reason}`.
+- `GET /api/agent/coding-skills` lists the methods for code that come with the program.
+- `GET /api/agent/plan?conversation_id=...` returns the plan the last run of that chat made, with its task, or none.
 - `POST /api/agent/cancel` cancels the run. The cancel is read at the start
   of each round, before each call of a round, again at each call's sink once
   every gate has let it through, after the round, and at the start of each
@@ -213,7 +215,8 @@ The running agent is controlled over `/api/agent/*`:
 - `WS /api/agent/stream` emits the live `AgentEvent` stream (`round_start`,
   `model_output`, `tool_result`, `done`, `error`, `aborted` -- a run ended
   for the reason it names: repeating the same call, writing past the bound,
-  the round cap, a cancel -- and `verifier_output`).
+  the round cap, a cancel --, `verifier_output`, and `asked_again`: the
+  answer's citations did not hold, and one more round asks for them).
 
 The agent panel in the UI consumes this surface: it shows the live tool stream,
 the round and step display, a cancel control, and the Bulbe approval prompts,

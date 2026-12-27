@@ -47,6 +47,7 @@
 	let codeExecutionEnabled = false;
 	let codeAutoVerifyEnabled = false;
 	let memoryInjectionEnabled = true;
+	let citationsAskAgain = true;
 	let persistentDir = '';
 
 	let systemPresets: SystemPresetInfo[] = [];
@@ -67,6 +68,7 @@
 			codeExecutionEnabled = (data.user?.code_execution as boolean) ?? false;
 			codeAutoVerifyEnabled = (data.user?.code_auto_verify as boolean) ?? false;
 			memoryInjectionEnabled = (data.user?.memory_injection as boolean) ?? true;
+			citationsAskAgain = (data.user?.citations_ask_again as boolean) ?? true;
 			persistentDir = (data.user?.persistent_dir as string) ?? '';
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load settings';
@@ -152,6 +154,7 @@
 		codeExecutionEnabled = false;
 		codeAutoVerifyEnabled = false;
 		memoryInjectionEnabled = true;
+		citationsAskAgain = true;
 		persistentDir = '';
 		try {
 			await Promise.all([
@@ -159,6 +162,7 @@
 				updateSetting('code_execution', false),
 				updateSetting('code_auto_verify', false),
 				updateSetting('memory_injection', true),
+				updateSetting('citations_ask_again', true),
 				updateSetting('persistent_dir', '')
 			]);
 			toastSuccess('Conversation defaults reset');
@@ -300,6 +304,12 @@
 					description="Inject relevant memory into the prompt by default."
 					bind:checked={memoryInjectionEnabled}
 					on:change={() => saveSetting('memory_injection', memoryInjectionEnabled, 'Memory injection')}
+				/>
+				<Switch
+					label="Ask again for missing quotations"
+					description="When an answer cites a file without its complete sentence, ask the model for it once more. This spends one model call."
+					bind:checked={citationsAskAgain}
+					on:change={() => saveSetting('citations_ask_again', citationsAskAgain, 'Ask again for missing quotations')}
 				/>
 				<Input
 					label="Persistent directory"

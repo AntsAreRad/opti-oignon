@@ -1,0 +1,31 @@
+[package]
+name = "oo_code"
+version = "0.1.0"
+edition = "2021"
+description = "oo code: the agent on a copy of a folder, from the terminal; a client of the Opti-Oignon server"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "oo_code"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oo-code"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+similar = { version = "2", default-features = false, features = ["text"] }
+unicode-general-category = "1"
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+rustyline = { version = "15", default-features = false, features = ["with-file-history"] }
+ctrlc = "3"
+rustix = { version = "1", features = ["net", "process", "termios"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+overflow-checks = true

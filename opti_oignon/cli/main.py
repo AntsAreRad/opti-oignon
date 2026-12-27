@@ -25,6 +25,7 @@ Usage examples::
     oo rag ingest paper.pdf --collection ecology
     oo rag query "What is BCI?" --collection ecology
     oo redteam run
+    oo code "Fix the failing test" --dir ~/project
     oo core serve
     oo core status
     oo garden
@@ -426,6 +427,110 @@ def chat(ctx: click.Context, model: str | None, conversation_id: str | None) -> 
                 end()
             except Exception:  # noqa: BLE001 - ending never fails the command
                 pass
+
+
+@cli.command()
+@click.option("-d", "--dir", "folder", default=".", show_default=True, help="The folder its commands run from.")
+@click.option("--window", is_flag=True, default=False, help="Open it in a new Alacritty window.")
+@click.pass_context
+def terminal(ctx: click.Context, folder: str, window: bool) -> None:
+    """Share a terminal with the agent: each command is examined, shown, and asked about here before it runs."""
+    from .code import native_program, share_terminal
+
+    cfg = _get_config(ctx)
+    program = native_program()
+    if program is None:
+        echo_error("this command is the built program's: run scripts/build_oo_code.sh first.", color=cfg.color)
+        ctx.exit(2)
+    ctx.exit(share_terminal(program, Path(folder).expanduser().resolve(), window=window))
+
+
+# =========================================================================
+# oo code
+# =========================================================================
+
+@cli.command()
+@click.argument("task", required=False)
+@click.option("-d", "--dir", "folder", type=click.Path(file_okay=False), default=".",
+              help="The project's folder (default: this one).")
+@click.option("-m", "--model", default=None, help="The model that works; it must be able to call tools.")
+@click.option("--verify", is_flag=True, default=False, help="Check each result with a second pass.")
+@click.option("--check", default="", help="A command that must pass after each task, such as 'pytest -q'.")
+@click.option("--tries", type=click.IntRange(1, 10), default=1, show_default=True,
+              help="With --check: how many times to start over from a clean copy until it passes.")
+@click.option("--keep", multiple=True, help="A file or folder that must stay as it is; may be given several times.")
+@click.option("--contract/--no-contract", default=True, show_default=True,
+              help="With --check: once it passes, try it without the change, to say what it saw of it.")
+@click.option("--think", type=click.Choice(["off", "low", "medium", "high"]), default=None,
+              help="How long the model may think before each reply; it is told before it starts (default: medium).")
+@click.option("--all", "whole", is_flag=True, default=False, help="Copy the files git ignores too.")
+@click.pass_context
+def code(ctx: click.Context, task: str | None, folder: str, model: str | None, verify: bool, check: str,
+         tries: int, whole: bool, keep: tuple[str, ...], contract: bool, think: str | None) -> None:
+    """Give the agent tasks on a copy of a folder; nothing is written back without your yes."""
+    from .code import (
+        CodeSession,
+        converse,
+        ignored_in,
+        native_program,
+        refused_folder,
+        run_native,
+        secrets_in,
+    )
+
+    cfg = _get_config(ctx)
+    if not sys.stdin.isatty():
+        # A task is held for the user's own words, and a yes for the user's own: neither is read from a pipe.
+        echo_error("oo code asks you questions: run it in a terminal, not from a pipe.", color=cfg.color)
+        ctx.exit(2)
+    root = Path(folder).expanduser().resolve()
+    program = native_program()
+    if program is not None:
+        ctx.exit(run_native(program, root, task, model=model or cfg.default_model or "", check=check.strip(),
+                            verify=verify, whole=whole, tries=tries, api_url=cfg.api_url, color=cfg.color, keep=keep,
+                            contract=contract, think=think or ""))
+    why = refused_folder(root)
+    if why:
+        echo_error(why, color=cfg.color)
+        ctx.exit(2)
+    left_out = [] if whole else ignored_in(root)
+    held = secrets_in(root, left_out)
+    if held:
+        click.echo("These files may hold secrets, and the agent could read them in its copy:")
+        for name in held:
+            click.echo(f"  {name!r}")
+        if not click.confirm("Copy the folder anyway?", default=False):
+            ctx.exit(1)
+    session = CodeSession(_get_client(ctx), root, model=model or cfg.default_model or "", verify=verify,
+                          color=cfg.color, check=check.strip(), left_out=left_out, tries=tries, keep=keep,
+                          contract=contract, think=think or "")
+    try:
+        copied = session.open()
+    except CLIClientError as exc:
+        echo_error(str(exc), color=cfg.color)
+        ctx.exit(1)
+        return
+    click.echo(f"{copied.get('copied_files', 0)} files copied from {root}. The agent works on the copy; "
+               "/help lists the commands.")
+    if left_out:
+        click.echo(f"{len(left_out)} file(s) or folder(s) git ignores were left out; --all copies them.")
+
+    def _read() -> str | None:
+        try:
+            return click.prompt("code", prompt_suffix="> ", default="", show_default=False)
+        except click.Abort:
+            click.echo()
+            return None
+
+    try:
+        converse(session, task, _read)
+        while not session.leave():
+            converse(session, None, _read)
+    except (KeyboardInterrupt, click.Abort):
+        # No answer to the last question: nothing is lost on it.
+        echo_error("interrupted: the copy stays on the server, with its changes.", color=cfg.color)
+        return
+    session.close()
 
 
 # =========================================================================

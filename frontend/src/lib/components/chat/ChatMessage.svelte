@@ -25,6 +25,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import type { MessageItem, VerificationInfo, ToolCallInfo, ReasoningStepInfo, ReasoningMetaInfo, SandboxFileEntry } from '$lib/types';
 	import WebSources from './WebSources.svelte';
+	import Quotations from './Quotations.svelte';
 	import PluginTextLine from './PluginTextLine.svelte';
 	import ToolCallDisplay from './ToolCallDisplay.svelte';
 	import ReasoningDisplay from './ReasoningDisplay.svelte';
@@ -280,6 +281,7 @@
 		{#if !isUser && !isStreaming}
 			<RunSummary steps={message.steps} record={message.pipeline_run} durationMs={message.duration_ms} stopped={message.stopped === true} />
 			<ProjectContextLine facts={message.project_context} />
+			<Quotations entries={message.quotations} />
 			<WebSources sources={message.web_sources} />
 			{#if changed}<PluginTextLine by={changed.by} bind:original />{/if}
 		{/if}

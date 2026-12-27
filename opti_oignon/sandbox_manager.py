@@ -2226,7 +2226,7 @@ def _build_bwrap_command(
     - /proc (isolated PID namespace, only sandbox processes visible)
     - /tmp (isolated tmpfs)
     - A clean environment (--clearenv): only PATH, HOME, TMPDIR, PWD,
-      LANG, LC_ALL are set; no host environment variable is inherited
+      LANG, LC_ALL and where Python keeps its caches are set; no host environment variable is inherited
     - NO network, NO host PIDs, NO host home/var/etc
 
     ``allow_network`` is keyword-only and defaults to False,
@@ -2269,6 +2269,8 @@ def _build_bwrap_command(
     cmd.extend(["--setenv", "PWD", "/workspace"])
     cmd.extend(["--setenv", "LANG", "C.UTF-8"])
     cmd.extend(["--setenv", "LC_ALL", "C.UTF-8"])
+    # Python's caches go to the sandbox's own /tmp: beside the sources they would be changes to write back.
+    cmd.extend(["--setenv", "PYTHONPYCACHEPREFIX", "/tmp/pycache"])
 
     # Read-only system path bindings
     for bind_path in (config.bwrap_ro_binds or []):
@@ -4201,9 +4203,9 @@ class SandboxManager:
         return {"path": resolved, "roots": list(roots), "entries": entries}
 
     def _prewalk_clone_source(
-        self, src: str, remaining_quota: int
+        self, src: str, remaining_quota: int, left_out: frozenset[str] = frozenset()
     ) -> tuple[int, int]:
-        """Exact bounded pre-walk of a clone source (5.2b).
+        """Exact bounded pre-walk of a clone source (5.2b), without the entries ``left_out`` names.
 
         Counts the bytes and regular files a symlink-safe clone would copy
         (symlinks and special files are NOT counted: the clone skips them).
@@ -4228,6 +4230,8 @@ class SandboxManager:
             with os.scandir(current) as it:
                 for entry in it:
                     if entry.is_symlink():
+                        continue
+                    if left_out and os.path.relpath(entry.path, src) in left_out:
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
@@ -4260,6 +4264,7 @@ class SandboxManager:
         src_path: str,
         dest_subdir: str = "",
         *,
+        left_out: Any = (),
         _held: SandboxSession,
     ) -> dict[str, Any]:
         """Clone an allowlisted host directory into the workspace (spec
@@ -4286,6 +4291,10 @@ class SandboxManager:
         place refuses the clone (FileExistsError), its target never
         written. A ``dest_subdir`` with ``..`` is refused, even one that
         stays inside the workspace.
+
+        ``left_out`` names files and folders of the source, by their path
+        in it, that are neither read nor copied. A name only takes away:
+        one that is not there, or leads elsewhere, matches nothing.
 
         ``inject_directory`` keeps ``copytree``'s source semantics (a
         link in the host source is followed); this path skips them. A
@@ -4316,7 +4325,8 @@ class SandboxManager:
         current_use = self._workspace_disk_use(workspace)
         kept_room = self._kept_room(session_id)
         remaining = kept_room if kept_room is not None else self._config.disk_soft_limit_bytes - current_use
-        total_bytes, total_files = self._prewalk_clone_source(src, remaining)
+        without = frozenset(os.path.normpath(str(name)) for name in left_out if str(name).strip())
+        total_bytes, total_files = self._prewalk_clone_source(src, remaining, without)
 
         import hashlib
 
@@ -4356,6 +4366,8 @@ class SandboxManager:
                         try:
                             if entry.is_symlink():
                                 skipped_symlinks += 1
+                                continue
+                            if without and os.path.relpath(entry.path, src) in without:
                                 continue
                             if entry.is_dir(follow_symlinks=False):
                                 stack.append((entry.path, here + [entry.name]))
@@ -4595,6 +4607,16 @@ class SandboxManager:
             detail="All files rejected for copy-out",
         )
         logger.info("Files rejected: session=%s", session_id)
+
+    def spend_approvals(self, held: SandboxSession, written: list[str], deleted: list[str]) -> None:
+        """Forget the approvals an apply has used, on the session it holds.
+
+        A yes is to the change that was read. The same file changed again
+        later is another change, and waits for a yes of its own.
+        """
+        with self._lock:
+            held.approved_paths.difference_update(written)
+            held.confirmed_deletions.difference_update(deleted)
 
     def is_file_approved(
         self, session_id: str, path: str, held: SandboxSession | None = None

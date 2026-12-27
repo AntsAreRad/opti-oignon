@@ -38,7 +38,11 @@ export type AgentEventKind =
 	| 'aborted'
 	| 'verifier_output'
 	| 'teacher_guidance'
-	| 'teacher_draft';
+	| 'teacher_draft'
+	| 'thought_ended'
+	| 'compaction'
+	| 'asked_again'
+	| 'todo_updated';
 
 /** The full set of event kinds, in loop order. */
 export const AGENT_EVENT_KINDS: AgentEventKind[] = [
@@ -50,7 +54,11 @@ export const AGENT_EVENT_KINDS: AgentEventKind[] = [
 	'aborted',
 	'verifier_output',
 	'teacher_guidance',
-	'teacher_draft'
+	'teacher_draft',
+	'thought_ended',
+	'compaction',
+	'asked_again',
+	'todo_updated'
 ];
 
 /** A normalised tool result, mirroring dispatch.DispatchResult.to_dict(). */
@@ -129,11 +137,29 @@ export interface AgentRunRequest {
 	verify?: boolean;
 	/** The published skills that fit the task are read first. */
 	consult?: boolean;
+	/** How long the model may think before each reply (`agentRun.THINKING`). */
+	think?: string;
+	/** The method for code it follows, by name. */
+	skill?: string;
+	/** The run reads and proposes; it writes nothing. */
+	plan?: boolean;
+	/** What the task comes with, handed to the model as data. */
+	documents?: { name: string; kind: 'file' | 'retrieved' | 'tool'; content: string }[];
 }
 
 /** Start a run; one runs at a time. */
 export async function runAgent(request: AgentRunRequest): Promise<{ started: boolean }> {
 	return apiPost('/api/agent/run', request);
+}
+
+/** The plan the last run of this chat made, with the task it was made for; the server keeps it. */
+export async function getAgentPlan(conversationId: string): Promise<{ plan: { task: string; plan: string } | null }> {
+	return apiGet(`/api/agent/plan?conversation_id=${encodeURIComponent(conversationId)}`);
+}
+
+/** The methods for code that come with the program, and when each is the right one. */
+export async function getCodingSkills(): Promise<{ skills: { name: string; when: string }[] }> {
+	return apiGet('/api/agent/coding-skills');
 }
 
 /** Cancel the current agent run. */

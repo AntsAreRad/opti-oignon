@@ -130,6 +130,26 @@ _INDEX_LABEL = "project indexes (chunks of the project files)"
 _MYCELIUM = "opti_oignon.mycelium.projects"
 
 
+def _holds_private_key(content: str) -> bool:
+    """Whether a file's text holds a private key written out, by the Mycelium's rule (``index.holds_private_key``)."""
+    try:
+        from .mycelium.index import holds_private_key
+    except ImportError:
+        return False
+    return holds_private_key(content.encode("utf-8", "replace"))
+
+
+def _one_in_three(first: list, second: list) -> list:
+    """``first`` and ``second`` as one list, each in its order: one of ``second`` after every two of ``first``."""
+    out: list = []
+    rest = iter(second)
+    for place, item in enumerate(first, 1):
+        out.append(item)
+        if place % 2 == 0:
+            out.extend(next_one for next_one in [next(rest, None)] if next_one is not None)
+    return out + list(rest)
+
+
 def _mycelium_stores() -> Any:
     """The Mycelium's project stores, or None when this tree has none (a window that leaves the Mycelium out): then
     no project has a store there. A Mycelium that is there and fails to load raises."""
@@ -578,6 +598,21 @@ class ProjectIndexer:
 
         ext = fp.suffix.lower()
 
+        # A PDF or a Word file is read by a program apart, bounded (``mycelium.pages``), as its Mycelium store reads
+        # it; the readers below serve a tree without the Mycelium.
+        if ext in (".pdf", ".docx"):
+            try:
+                from .mycelium import pages
+            except ImportError:
+                pages = None
+            if pages is not None:
+                try:
+                    return pages.text_of(fp.read_bytes(), pages.kind_of(fp.name)) or None
+                except (pages.Unread, OSError) as e:
+                    logger.warning("Document not read for a project file: %s", e if isinstance(e, pages.Unread)
+                                   else type(e).__name__)
+                    return None
+
         # Binary format extraction
         if ext == ".pdf":
             try:
@@ -704,6 +739,10 @@ class ProjectIndexer:
         content = self._read_file_content(pf.file_path, pf.filename)
         if not content or len(content.strip()) < 10:
             result.error = "File is empty or too short to index"
+            return result
+        if _holds_private_key(content):
+            self.remove_file_from_index(project_id, file_id)    # what was indexed of it before goes too
+            result.error = "A private key is written in this file: never indexed"
             return result
 
         # A store that waits for its migration takes nothing: said before the embedding is paid for.
@@ -837,7 +876,10 @@ class ProjectIndexer:
                 paths = [pf.file_path for pf in self._store.list_files(project_id)]
                 left = stores.index(project_id, paths, vectors=False)
             if vectors and paths:
-                left += stores.vectors(project_id, own)
+                waiting = stores.vectors(project_id, own)
+                if stores.waits(waiting):
+                    stores.resume_later(project_id, own)
+                left += waiting
             return left
 
         return _in_mycelium(project_id, passed)
@@ -1244,8 +1286,9 @@ class ProjectContextBuilder:
         budget, and prepends the project's system_instructions. The
         chunks come from the project's Mycelium store when it holds every
         file of the project (``mycelium.turn``); from both when it holds some
-        of them -- the store's passages, then the knowledge base's chunks of
-        the files the store does not hold, and of those alone (262); from the
+        of them -- the store's passages, one of the knowledge base's chunks of
+        the files the store does not hold, and of those alone, after every two
+        (262); from the
         knowledge base when the project has no store or the store holds none
         of its files; and none when the store cannot be read (said in
         ``ctx.said``; never the knowledge base in its place).
@@ -1356,14 +1399,16 @@ class ProjectContextBuilder:
         if turn is not None and turn.state in ("ok", "both"):
             ctx.said = turn.said
             chunks = [RetrievedChunk(content=p["text"], source_file=p["name"],
-                                     section_name=f"lines {p['first']}-{p['last']}"
+                                     section_name=(f"{p['page']}, " if p.get("page") else "")
+                                     + f"lines {p['first']}-{p['last']}"
                                      + ("" if p["state"] == "fresh" else f", {p['state']}"))
                       for p in turn.passages]
             if turn.state == "ok":
                 ctx.source = "mycelium"
                 return chunks
-            # Both (262): the store's passages first, then the knowledge base's chunks of the files the store does
-            # not hold, and of those alone -- never a second copy of a file the store serves.
+            # Both (262): the store's passages, and the knowledge base's chunks of the files the store does not hold,
+            # and of those alone -- never a second copy of a file the store serves. One of these after every two of
+            # the store's: the budget cuts from the end, and a PDF's passage put last never reached the turn.
             ctx.source = "mycelium+rag"
             wanted = set(turn.uncovered)
             kept = max(1, int(self._config.get("max_chunks_per_query", 10)) // 2)
@@ -1371,7 +1416,7 @@ class ProjectContextBuilder:
             # Marked, so that the source said is where the passages kept came from (see ``build_context``).
             for chunk in served[:kept]:
                 chunk.metadata = {**(chunk.metadata or {}), _SERVED_BY: "rag"}
-            return chunks + served[:kept]
+            return _one_in_three(chunks, served[:kept])
         if turn is not None and turn.state == "unreadable":
             ctx.source, ctx.said = "", turn.said
             return []

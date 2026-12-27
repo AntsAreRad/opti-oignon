@@ -10,7 +10,8 @@ project context comes from:
   indexed yet, one the Mycelium does not read): the passages of the files it holds, as in ``ok``, and the paths of
   the others (``uncovered``), which the knowledge base serves, said;
 * ``unreadable``: the store is there and cannot be opened or searched: nothing of the Mycelium, said in the turn and
-  in the log once per project, reason and process, and never the knowledge base in its place;
+  in the log once per project, reason and process, and never the knowledge base in its place, which does not know
+  what is marked secret. A store a pass is writing, past the connection's wait, says that instead: ask again;
 * ``ok``: the passages, widened as the agent's tool widens them, each with the name the file was added under, its
   lines and their state now (fresh, modified, gone).
 
@@ -22,8 +23,8 @@ project's settings turn it on (``deep_search_before_turn``), with a deadline of 
 in place of ``DEADLINE_S``) and, if they name one, its own model (``deep_search_model``), else the answer model of
 the turn, either only while it is loaded (``deep.Deep``). The question's vector
 waits ``VECTOR_S`` at most; the whole search ``DEADLINE_S``, counted from the store's opening: past it, a search of the
-lexical stages alone (names and full text, no bridge, no vector, no judge) answers, said, and the first one ends on
-its own thread, closing its own store -- stopped (263): from the deadline on it sends nothing more to the model or the
+lexical stages alone (names and full text, the question's English too when the bridge had answered; no vector, no
+judge) answers, said, and the first one ends on its own thread, closing its own store -- stopped (263): from the deadline on it sends nothing more to the model or the
 encoder (the bridge's and the judge's next questions refused, the vector and the judging stages left out), a call
 already sent running to its end, its answer unused.
 Each search makes its own bridge, which keeps no question past it: nothing of a conversation's questions stays in this
@@ -34,7 +35,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import place, projects
+from . import pages, place, projects
 from .store import StoreError
 
 # New-module safety rule: any change this module drives through the system
@@ -115,6 +116,21 @@ def _deep_turn(settings):
                 answer_model=turn_answer_model()), float(deadline)
 
 
+def _written_now(exc):
+    """Whether a store did not answer because a pass writes it (SQLite's lock, waited for by the connection)."""
+    said = str(exc).lower()
+    return "database is locked" in said or "database table is locked" in said
+
+
+def _unanswered(project_id, exc):
+    """The turn of a store that did not answer: nothing takes its place, not even while a pass writes it (whether its
+    source is secret cannot be read then), and the turn says which of the two it is."""
+    if _written_now(exc):
+        return Turn("unreadable", said="the project's index is being updated: no project passage in this turn, ask "
+                                       "again in a moment")
+    return _unreadable(project_id, type(exc).__name__)
+
+
 def _unreadable(project_id, why):
     with _lock:
         first = (project_id, why) not in _said
@@ -127,23 +143,24 @@ def _unreadable(project_id, why):
 
 def _covered(corpus, paths):
     """``(how many of the files the rows name the store holds, the paths of those it does not)``, a secret's name
-    aside on both sides (never indexed, never searched here, never handed to the knowledge base by this rule); ``None``
+    or a private key written in one aside on both sides (never indexed, never searched here, never handed to the knowledge base by this rule); ``None``
     when there is no store."""
     try:
         store = place.open_to_read(corpus)
     except place.NoStore:
         return None
-    try:
-        held = {row[0] for row in store.db.execute("SELECT path FROM file")}
-    finally:
-        store.close()
-    from .index import secret_name
+    from .index import kept_from_all, secret_name
 
     named = {}
-    for path in paths:
-        name = path.rsplit("/", 1)[-1]
-        if not (secret_name(name) or secret_name(projects._original(name))):
-            named[path] = name
+    try:
+        held = {row[0] for row in store.db.execute("SELECT path FROM file")}
+        for path in paths:
+            name = path.rsplit("/", 1)[-1]
+            if not (secret_name(name) or secret_name(projects._original(name))
+                    or (name not in held and kept_from_all(store, path))):
+                named[path] = name
+    finally:
+        store.close()
     uncovered = tuple(sorted(path for path, name in named.items() if name not in held))
     return len(named) - len(uncovered), uncovered
 
@@ -174,20 +191,35 @@ class _Stopping:
         return self.asker.ask(prompt, num_predict, system=system, timeout_s=timeout_s, **asked)
 
 
+def _kept(english, stop):
+    """The bridge's ``english``, its answer kept on ``stop``: a search past its deadline is asked in it too."""
+
+    def asked(query, silent=None):
+        stop.english = english(query, silent)
+        return stop.english
+
+    return asked
+
+
 def _search(corpus, query, k, lexical, stop=None, deep=None):
     """One search: (passages, silences) -- the store opened and closed here, on the thread that searches; ``stop``,
-    once set, ends its calls to the model and the encoder (``_Stopping``, ``Searcher.stop``); ``deep``, the project's
-    deep search, its asker stopped at the same deadline."""
+    once set, ends its calls to the model and the encoder (``_Stopping``, ``Searcher.stop``), and hands the lexical
+    search the bridge's answer when it came before the deadline (``_kept``); ``deep``, the project's deep search, its
+    asker stopped at the same deadline."""
     from .search import Searcher
     from .tool import widened
 
     store = place.open_to_read(corpus)
     try:
         if lexical:
-            searcher = Searcher(store, allow=ALLOW, timeout_s=VECTOR_S)
+            english = getattr(stop, "english", None)
+            both = None if not english or english == query else (lambda asked: f"{english}\n{asked}")
+            searcher = Searcher(store, allow=ALLOW, timeout_s=VECTOR_S, lexical_query=both)
             found = searcher.find(query, k, stages=LEXICAL)
         else:
             reranker, bridge = _reranker(), _bridge()
+            if stop is not None and bridge is not None:
+                bridge.english = _kept(bridge.english, stop)
             if stop is not None:
                 for model in (bridge, reranker):
                     if model is not None:
@@ -203,7 +235,8 @@ def _search(corpus, query, k, lexical, stop=None, deep=None):
                 continue
             out.append({"name": projects._original(span["path"].rsplit("/", 1)[-1]), "first": span["first"],
                         "last": span["last"], "text": "\n".join(span["lines"][span["first"] - 1:span["last"]]),
-                        "state": span["state"]})
+                        "state": span["state"],
+                        "page": pages.page_said(span["path"], span["lines"], span["first"], span["last"])})
         return out, dict(found.silent)
     finally:
         store.close()
@@ -222,7 +255,7 @@ def passages(project_id, paths, query, k=DEFAULT_K, settings=None):
     try:
         covered = _covered(corpus, list(paths))
     except Exception as exc:  # noqa: BLE001 - a store that does not open: said once, nothing else
-        return _unreadable(project_id, type(exc).__name__)
+        return _unanswered(project_id, exc)
     if covered is None:
         return Turn("none")
     held, uncovered = covered
@@ -244,13 +277,13 @@ def passages(project_id, paths, query, k=DEFAULT_K, settings=None):
     if done.wait(max(0.0, deadline - (time.monotonic() - started))) and "full" in result:
         found, silent = result["full"]
     elif "error" in result:
-        return _unreadable(project_id, type(result["error"]).__name__)
+        return _unanswered(project_id, result["error"])
     else:
         stop.set()          # the full search sends nothing more to the model or the encoder
         try:
-            found, silent = _search(corpus, query, k, lexical=True)
+            found, silent = _search(corpus, query, k, lexical=True, stop=stop)
         except Exception as exc:  # noqa: BLE001 - a store that does not answer: said once, nothing else
-            return _unreadable(project_id, type(exc).__name__)
+            return _unanswered(project_id, exc)
         said = f"the search took longer than {deadline:g} s: the lexical stages answered"
     if silent:
         logger.info("project %s: stages left out of its turn's search: %s", project_id, ", ".join(sorted(silent)))

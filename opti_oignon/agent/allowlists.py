@@ -86,6 +86,12 @@ SESSION_STATE_TOOLS = frozenset({"todo"})
 # in Bulbe each call rides the per-call approval like the sandboxed tools.
 READ_TOOLS = frozenset({"mycelium_search", "mycelium_map"})
 
+# Programs of the person's own machine, while they share them: the shared
+# terminal and an open Blender. Daily only, and offered only while the window
+# is open. The person answers each request at that window, which decides
+# (``agent.links``); a second question here would teach them to say yes.
+LINK_TOOLS = frozenset({"use_terminal", "use_blender"})
+
 # The bounded subagent tool: loop-managed, present in
 # both modes. The call itself launches nothing ungated -- the child registry
 # is the real gate and every child sandbox call inherits the Bulbe per-call
@@ -105,6 +111,7 @@ DAILY_ALLOWLIST = frozenset(
     | SESSION_STATE_TOOLS
     | SUBAGENT_TOOLS
     | READ_TOOLS
+    | LINK_TOOLS
 )
 
 # Bulbe: derived from Daily by removing the network and state-mutation tools,
@@ -113,7 +120,7 @@ DAILY_ALLOWLIST = frozenset(
 # subagent tools, whose launches carry no approval of their own (todo
 # mutates nothing outside the run; a task launch is bounded by the child
 # registry, with every child sandbox call human-approved).
-BULBE_ALLOWLIST = frozenset(DAILY_ALLOWLIST - NETWORK_TOOLS - STATE_MUTATION_TOOLS)
+BULBE_ALLOWLIST = frozenset(DAILY_ALLOWLIST - NETWORK_TOOLS - STATE_MUTATION_TOOLS - LINK_TOOLS)
 
 # Default wait for the Bulbe human gate, mirroring the approval manager's own
 # fail-secure auto-deny timeout.

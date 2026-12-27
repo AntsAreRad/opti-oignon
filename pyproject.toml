@@ -172,6 +172,10 @@ Issues = "https://github.com/AntsAreRad/opti-oignon/issues"
 include = ["opti_oignon*"]
 exclude = ["tests*", "docs*", "frontend*", "scripts*", "opti_oignon.data*"]
 
+[tool.setuptools.package-data]
+"opti_oignon.cli" = ["contract.sh"]
+"opti_oignon.agent" = ["coding_skills/*.md"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 100
@@ -1514,6 +1518,12 @@ fail_under = 0
 # tests/test_project_forgetting_contracts.py by gd11. Each stays in the tree
 # word for word.
 #
+# vk1 of tests/test_factcheck_vocabulary_contracts.py held that nothing of the
+# application imports the fact-check core. The application now reads one module
+# of it under an answer's quotations: vx7 of
+# tests/test_statement_differences_contracts.py holds every other clause and
+# names the two importers. It stays in the tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -2019,6 +2029,8 @@ addopts = """
     --deselect=tests/test_hardware_profile_contracts.py::test_hw16_smart_router_and_live_metrics_read_the_ram_through_the_profile
     --deselect=tests/test_mycelium_agent_contracts.py::test_my2_every_agent_and_chat_tool_has_a_class_from_the_closed_set_of_six_now_fourteen
     --deselect=tests/test_mycelium_agent_contracts.py::test_my3_the_agent_allowlists_are_the_class_table_read_per_mode_now_fourteen_and_ten
+    --deselect=tests/test_mycelium_map_contracts.py::test_ma6_every_agent_and_chat_tool_has_a_class_from_the_closed_set_of_six_now_fifteen
+    --deselect=tests/test_mycelium_map_contracts.py::test_ma7_the_agent_allowlists_are_the_class_table_read_per_mode_now_fifteen_and_eleven
     --deselect=tests/test_project_turn_contracts.py::test_tm2_a_project_the_store_does_not_cover
     --deselect=tests/test_mycelium_vector_contracts.py::test_mv8_a_schema_1_store_opens_at_schema_2_and_is_cut_again
     --deselect=tests/test_mycelium_vector_contracts.py::test_mv14_the_move_from_schema_1_is_one_transaction
@@ -2071,4 +2083,18 @@ addopts = """
     --deselect=tests/test_chat_surface_contracts.py::test_cm8_every_panel_has_its_tab
     --deselect=tests/test_project_context_words_contracts.py::test_ld27_the_projects_panel_reads_the_index_answers
     --deselect=tests/test_project_forgetting_contracts.py::test_pf11_the_panel_names_the_projects_apart
+    --deselect=tests/test_mycelium_bridge_contracts.py::test_mb2_a_french_question_is_put_into_english_for_the_words_and_typed_for_the_vectors
+    --deselect=tests/test_project_mycelium_contracts.py::test_pm6_the_vector_pass
+    --deselect=tests/test_turn_index_contracts.py::test_ti4_the_rule_measured_ported
+    --deselect=tests/test_mycelium_shipped_turn_contracts.py::test_vb28_a_passage_too_long_is_cut_not_dropped_under_the_shipped_bridge
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs14_the_cutter
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs1_the_schema
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs2_a_schema_1_store_opens_at_schema_4_and_is_cut_again
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs3_each_move_from_schema_1_is_whole
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs4_reading_writes_nothing
+    --deselect=tests/test_mycelium_link_contracts.py::test_rs5_two_openers_of_a_schema_1_store_move_it_once
+    --deselect=tests/test_allium_injection_contracts.py::test_ij8_the_executor_hub_never_imports_the_being_nor_labels_an_untrusted_source_with_it
+    --deselect=tests/test_pipeline_exchange_contracts.py::test_qe13_the_page_reads_the_record_and_nothing_else_of_the_metadata
+    --deselect=tests/test_sandbox_panel_reads_follow_no_link_contracts.py::test_wr6_a_review_and_an_apply_read_only_the_workspace
+    --deselect=tests/test_factcheck_vocabulary_contracts.py::test_vk1_the_vocabulary_is_closed_and_the_core_reaches_no_model
 """

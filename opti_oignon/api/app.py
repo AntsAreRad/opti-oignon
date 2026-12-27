@@ -97,6 +97,7 @@ from .routes_telemetry import router as telemetry_router
 from .routes_tuner import router as tuner_router
 from .routes_users import router as users_router
 from .routes_vision import router as vision_router
+from .routes_writing import router as writing_router
 
 logger = logging.getLogger(__name__)
 
@@ -479,6 +480,7 @@ app.include_router(exec_pipelines_router)
 app.include_router(smart_routing_router)
 app.include_router(feedback_router)
 app.include_router(projects_router)
+app.include_router(writing_router)
 app.include_router(prompt_router)
 app.include_router(compression_router)
 app.include_router(learned_routing_router)
