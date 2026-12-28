@@ -260,6 +260,8 @@ class SystemPresetsManager:
 
     def __init__(self, presets_file: Path | None = None):
         self._file = presets_file or SYSTEM_PRESETS_FILE
+        # What the person chose, apart from the presets, which are shipped and read only.
+        self._state_file = self._file.with_name("onboarding.yaml")
         self._presets: dict[str, SystemPreset] = {}
         self._onboarding: dict[str, Any] = {
             "user_initialized": False,
@@ -295,8 +297,9 @@ class SystemPresetsManager:
                 pipelines=pdata.get("pipelines", ["direct"]),
             )
 
-        # Load onboarding state
-        onboarding = data.get("onboarding", {})
+        # Load onboarding state: its own file, else where it was written before it had one
+        kept = load_yaml(self._state_file) if self._state_file.exists() else data
+        onboarding = kept.get("onboarding", {})
         if isinstance(onboarding, dict):
             self._onboarding.update(onboarding)
 
@@ -498,13 +501,8 @@ class SystemPresetsManager:
         self._save_onboarding()
 
     def _save_onboarding(self) -> None:
-        """Persist onboarding state back to the system presets YAML."""
-        if not self._file.exists():
-            return
-
-        data = load_yaml(self._file) or {}
-        data["onboarding"] = self._onboarding
-        save_yaml(self._file, data)
+        """Persist the onboarding state in its own file."""
+        save_yaml(self._state_file, {"onboarding": self._onboarding})
 
 
 # =============================================================================

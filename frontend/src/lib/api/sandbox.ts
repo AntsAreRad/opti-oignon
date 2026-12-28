@@ -188,6 +188,31 @@ export async function bindConversation(
 	return apiPost('/api/sandbox/bind', request);
 }
 
+/** A line of the notebook the agent keeps in a workspace; `struck` says why it no longer stands. */
+export interface NotebookLine {
+	number: number;
+	kind: string;
+	when: string;
+	text: string;
+	before: string;
+	struck: string;
+}
+
+/** What the agent noted in this workspace, the last line first. */
+export async function getNotebook(sessionId: string): Promise<{ lines: NotebookLine[] }> {
+	return apiGet(`/api/sandbox/${sessionId}/notebook`);
+}
+
+/** Strikes a line that no longer stands; the next task reads that it was taken back. */
+export async function takeBackNote(sessionId: string, number: number): Promise<{ lines: NotebookLine[] }> {
+	return apiPost(`/api/sandbox/${sessionId}/notebook/${number}/take-back`, {});
+}
+
+/** Give a chat's workspace, and what its last agent run left, to another chat, in one step. */
+export async function handOver(conversationId: string, to: string): Promise<SandboxBindingResponse> {
+	return apiPost('/api/sandbox/handover', { conversation_id: conversationId, to });
+}
+
 /** Release a conversation's workspace binding (no-op when unbound). */
 export async function unbindConversation(
 	conversationId: string

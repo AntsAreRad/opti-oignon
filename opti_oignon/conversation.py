@@ -991,6 +991,11 @@ def _forget_code_outputs(conv_id: str) -> int:
     return forget_outputs(conv_id)
 
 
+def _forget_agent_handover(conv_id: str) -> int:
+    held = _in_memory("opti_oignon.api.routes_agent")
+    return held.forget_conversation(conv_id) if held is not None else 0
+
+
 def _forget_code_sandbox(conv_id: str) -> int:
     held = _in_memory("opti_oignon.code_executor")
     return held.forget_conversation(conv_id) if held is not None else 0
@@ -1029,6 +1034,7 @@ _FORGETTERS = (
     ("artifact cache", "opti_oignon.artifacts", _forget_artifacts, False),
     ("tool history", "opti_oignon.agentic_executor", _forget_tool_history, False),
     ("coding session", "opti_oignon.chat_coding_agent", _forget_coding_session, False),
+    ("agent handover", "opti_oignon.api.routes_agent", _forget_agent_handover, False),
     ("code sandbox", "opti_oignon.code_executor", _forget_code_sandbox, False),
     ("workspace binding", "opti_oignon.sandbox_workspace", _forget_workspace_binding, False),
     ("capture mark", "opti_oignon.memory.auto_capture", _forget_capture_mark, False),

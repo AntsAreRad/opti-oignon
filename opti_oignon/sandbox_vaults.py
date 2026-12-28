@@ -7,6 +7,7 @@ A vault is a folder ``v-<random>`` under the vaults' own:
 - ``key``: the random password of ``files/``, sealed under the application's key;
 - ``about``: the workspace's name, chat, dates and size, sealed;
 - ``baseline``: the hashes of the files that were copied in, which the review of its changes compares with, sealed;
+- ``handover``: what the last agent run there left when it stopped before its end (``agent.handover``), sealed;
 - ``lock``: held by the process that has it open, so that no other opens, clears or deletes it.
 
 Opening mounts ``files/`` on a folder of its own; closing unmounts it and copies nothing. What a program writes in
@@ -503,6 +504,28 @@ class VaultStore:
             return None
         return self._unseal(vault_id, "baseline")
 
+    def keep_handover(self, vault_id: str, left: dict[str, Any] | None) -> None:
+        """Keep what a run left in this workspace; None removes it."""
+        if left is None:
+            (self._folder(vault_id) / "handover").unlink(missing_ok=True)
+        else:
+            self._seal(vault_id, "handover", left)
+
+    def left_by(self, vault_id: str, conversation_id: str | None) -> bool:
+        """Whether what lies there was left by a run of this conversation (any, when None). What cannot be read can
+        serve nobody, and counts as such."""
+        try:
+            left = self.handover(vault_id)
+        except (OSError, RuntimeError):
+            logger.warning("vaults: what an agent run left in %s cannot be read: it is removed", vault_id)
+            return True
+        return left is not None and conversation_id in (None, left.get("conversation_id"))
+
+    def handover(self, vault_id: str) -> dict[str, Any] | None:
+        if not (self._folder(vault_id) / "handover").exists():
+            return None
+        return self._unseal(vault_id, "handover")
+
     def saved(self) -> list[dict[str, Any]]:
         """The vaults this process does not have open, the last closed first. One that cannot be read says so."""
         found = []
@@ -523,12 +546,18 @@ class VaultStore:
             if not one["readable"]:
                 logger.warning("vaults: a workspace that cannot be read may be a deleted chat's: %s", one["vault_id"])
                 continue
-            made = one.get("by_chat") and conversation_id in (None, one.get("session_id"))
+            chat, held = one.get("conversation_id"), one["vault_id"]
+            # One it gave to another conversation is that one's now.
+            made = one.get("by_chat") and (conversation_id is None or conversation_id == one.get("session_id")
+                                           and chat in (None, "", conversation_id))
+            words = not made and self.left_by(held, conversation_id)
+            if words:
+                self.keep_handover(held, None)
             if made:
-                self.delete(one["vault_id"])
-            elif one.get("conversation_id") and conversation_id in (None, one["conversation_id"]):
+                self.delete(held)
+            elif chat and conversation_id in (None, chat):
                 self._seal(one["vault_id"], "about", {**self.about(one["vault_id"]), "conversation_id": None})
-            else:
+            elif not words:
                 continue
             touched += 1
         return touched

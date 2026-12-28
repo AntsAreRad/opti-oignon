@@ -115,6 +115,22 @@ itself. The folders are in `config/backends.yaml` under `llama_cpp`
 under `llama_server`. How a model is laid out between the graphics card and
 the memory can be set by file in `config/placement.yaml`.
 
+The server writes words ahead and lets the model check them, several at a time:
+those it repeats from its context, as when it gives a corrected file back, and
+those a file made for it guesses. The text is the model's own, sooner. Ollama
+does not do it. To run a model you have in Ollama this way, name it in
+`config/backends.yaml` and start the application again; the file stays where it
+is, and Ollama lets go of it while it runs here. Its settings and its system
+words are kept; the conversation is laid out as the file says, which may differ
+from the layout Ollama gives it. A model made of several files, or that opens on
+messages of its own, stays with Ollama, and so does every model where only
+pinned files run (Bulbe): Ollama checks its own there.
+
+```yaml
+per_model_overrides:
+  "qwen3:32b": "llama_server"
+```
+
 A model of several files (`-00001-of-00003.gguf`) must have all of them in
 the folder, and is listed once, by the first; the link downloads one file at a time. Images
 are not read by a GGUF file yet, and the automatic choice of a model does not

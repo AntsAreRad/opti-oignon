@@ -289,7 +289,11 @@ EXEMPT = {
     ),
     "opti_oignon/cli/code.py": (
         "`oo code` starts its own built program, beside the package and nowhere else; that program "
-        "is the client of the platform's API declared in CLIENT_CRATES"
+        "is the client of the platform's API declared in CLIENT_CRATES."
+    ),
+    "opti_oignon/cli/beside.py": (
+        "`oo code` asks 127.0.0.1 whether the platform's server answers, and becomes the project's own launcher, "
+        "which starts it, when none does"
     ),
     "opti_oignon/mycelium/pages.py": (
         "a document's reader is handed the file's bytes by a pipe and gives text back by another: the system's "

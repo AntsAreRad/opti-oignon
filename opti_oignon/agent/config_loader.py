@@ -41,6 +41,9 @@ CONFIG_DEFAULTS: dict[str, Any] = {
         "verifier_cap": 2,
         "verify": False,
     },
+    "notebook": {
+        "enabled": False,
+    },
     "teacher": {
         "enabled": True,
         "failure_threshold": 2,

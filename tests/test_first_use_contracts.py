@@ -10,6 +10,8 @@
   * FU5 -- the models' listing carries the word, and the model chip leaves out a model that cannot write an answer
     and keeps one nobody knows about.
   * FU6 -- the first-run dialog set aside stays away until a reset, and keeps the preset applied before.
+  * FU6b -- that state has a file of its own, and is still read where it was written before; FU6c -- the settings
+    files the application writes are ignored by git, and not shipped.
   * FU7 -- the dialog tells the server only once the presets were offered, and not after one was applied.
   * FU9 -- each request of the tool loop goes with the context the governor admits for what it sends and the answer's
     room, on a step of the ladder, its ticket held around the call and given back; a ticket already held for the
@@ -19,16 +21,21 @@
 """
 
 import re
+import subprocess
 import sys
 import types
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 from _frontend import read, ssr
 from test_convergence_four_contracts import _CLIENTS, _presets_seeds, _Scripted, _window
 from test_tool_executor_through_registry_contracts import _TOOLS, _load, _RecorderBackend
 
+REPO = Path(__file__).resolve().parent.parent
 BUDGET_S = {
+    "test_fu6b_the_choice_is_not_written_in_the_shipped_presets": 5.0,
+    "test_fu6c_what_the_person_chooses_is_never_offered_for_a_commit": 5.0,
     "test_fu1_only_a_listed_absence_rules_a_model_out": 2.0,
     "test_fu2_the_last_resort_is_a_model_that_can_answer": 2.0,
     "test_fu3_a_preset_never_makes_an_embedding_model_the_default": 2.0,
@@ -184,6 +191,45 @@ def test_fu6_the_dialog_set_aside_stays_away_until_a_reset(tmp_path):
         restore()
     route = read("opti_oignon/api/routes_system_presets.py")
     assert re.search(r'@router\.post\("/onboarding/skip"\)\ndef \w+\(\) -> dict:(?:(?!\n@router).)*\.skip_onboarding\(\)', route, re.S)
+
+
+def test_fu6b_the_choice_is_not_written_in_the_shipped_presets(tmp_path):
+    """The first-run dialog's state is the person's: it has a file of its own, and one written before in the shipped
+    file is still read."""
+    from opti_oignon import system_presets
+
+    shipped = tmp_path / "system_presets.yaml"
+    words = "# as shipped\nsystem_presets:\n  one: {name: One}\nonboarding: {user_initialized: true, applied_preset: one}\n"
+    shipped.write_text(words, encoding="utf-8")
+    first = system_presets.SystemPresetsManager(shipped)
+    assert first.is_initialized() and first.get_onboarding_state()["applied_preset"] == "one", "what was chosen before is lost"
+    first.reset_onboarding()
+    again = system_presets.SystemPresetsManager(shipped)
+    assert not again.is_initialized() and [p.id for p in again.list_presets()] == ["one"], "the old state comes back"
+    again.skip_onboarding()
+    assert system_presets.SystemPresetsManager(shipped).is_initialized()
+    assert shipped.read_text(encoding="utf-8") == words
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["onboarding.yaml", "system_presets.yaml"]
+
+
+def test_fu6c_what_the_person_chooses_is_never_offered_for_a_commit():
+    """Every settings file the application writes in its data folder is ignored by git and not shipped; the presets it
+    ships are."""
+    from opti_oignon import store_inventory
+
+    entry = next(e for e in store_inventory.STORES if "user_config.yaml" in e.names)
+    assert "onboarding.yaml" in entry.names
+    asked = [f"opti_oignon/data/{name}" for name in entry.names if name.endswith(".yaml") and name != "cli.yaml"]
+    asked += [f"{name}.bak" for name in asked]
+
+    def git(*words):
+        done = subprocess.run(["git", *words], cwd=REPO, capture_output=True, text=True)
+        assert done.returncode in (0, 1), done.stderr
+        return done.stdout.splitlines()
+
+    shipped = "opti_oignon/data/system_presets.yaml"
+    assert git("check-ignore", "--no-index", *asked, shipped) == asked
+    assert git("ls-files", "--", *asked, shipped) == [shipped]
 
 
 def test_fu7_only_presets_offered_and_set_aside_are_remembered():

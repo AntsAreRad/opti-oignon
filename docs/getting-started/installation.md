@@ -82,7 +82,7 @@ terminal before it starts anything, checks it, and hands it to the backend
 alone, as it does `OPTI_ENCRYPTION_KEY`: the frontend and the browser start
 without them. A desktop icon for it needs `Terminal=true`, so that the
 launcher has a terminal to ask on, and
-`Exec=bash -ic '<project>/scripts/launch.sh'`, so that your shell's conda
+`Exec=bash -ic "<project>/scripts/launch.sh"`, so that your shell's conda
 and node setup load while the launcher still runs by its first line --
 `bash -i <project>/scripts/launch.sh` would skip it.
 

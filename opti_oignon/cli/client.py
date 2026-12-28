@@ -23,6 +23,12 @@ import httpx
 from .config import CLIConfig
 
 
+def not_started(where: str) -> str:
+    """What is said when nothing answers at ``where``: what to do, before what failed."""
+    return (f"Opti-Oignon is not started: nothing answers at {where}. Open it from its icon or with scripts/launch.sh, "
+            "type its passphrase if it asks for one, and try again once the page has opened.")
+
+
 class CLIClientError(Exception):
     """Raised when a backend request fails."""
 
@@ -76,7 +82,7 @@ class OOClient:
                 resp = client.get(self._url(path), params=params or None)
             except httpx.ConnectError as exc:
                 raise CLIClientError(
-                    f"Cannot connect to {self.config.api_url} -- is the backend running?"
+                    not_started(self.config.api_url)
                 ) from exc
             except httpx.TimeoutException as exc:
                 raise CLIClientError("Request timed out") from exc
@@ -89,7 +95,7 @@ class OOClient:
                 resp = client.post(self._url(path), json=json_body, **kwargs)
             except httpx.ConnectError as exc:
                 raise CLIClientError(
-                    f"Cannot connect to {self.config.api_url} -- is the backend running?"
+                    not_started(self.config.api_url)
                 ) from exc
             except httpx.TimeoutException as exc:
                 raise CLIClientError("Request timed out") from exc
@@ -102,7 +108,7 @@ class OOClient:
                 resp = client.delete(self._url(path), params=params or None)
             except httpx.ConnectError as exc:
                 raise CLIClientError(
-                    f"Cannot connect to {self.config.api_url} -- is the backend running?"
+                    not_started(self.config.api_url)
                 ) from exc
             except httpx.TimeoutException as exc:
                 raise CLIClientError("Request timed out") from exc
@@ -121,7 +127,7 @@ class OOClient:
                     resp = client.post(self._url(path), files=files, data=data)
                 except httpx.ConnectError as exc:
                     raise CLIClientError(
-                        f"Cannot connect to {self.config.api_url} -- is the backend running?"
+                        not_started(self.config.api_url)
                     ) from exc
                 except httpx.TimeoutException as exc:
                     raise CLIClientError("Request timed out") from exc
@@ -272,7 +278,7 @@ class OOClient:
             raise
         except ConnectionRefusedError as exc:
             raise CLIClientError(
-                f"Cannot connect to {ws_url} -- is the backend running?"
+                not_started(ws_url)
             ) from exc
         except Exception as exc:
             raise CLIClientError(f"WebSocket error: {exc}") from exc

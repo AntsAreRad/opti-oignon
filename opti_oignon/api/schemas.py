@@ -1420,6 +1420,8 @@ class SandboxCreateResponse(BaseModel):
     isolation_backend: str
     degraded: bool = False
     label: str = ""
+    # Whether it outlives the server: kept encrypted on the disk.
+    lasts: bool = False
 
 
 class SandboxInjectRequest(BaseModel):

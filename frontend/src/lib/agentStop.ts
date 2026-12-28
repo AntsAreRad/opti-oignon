@@ -4,7 +4,9 @@
  *
  * The loop ends a run with 'done' (the model answered), 'error' (the model
  * call failed), or an 'aborted' event that names its reason: 'doom_loop'
- * when the model kept repeating the same call, 'proposal_cap' when the run
+ * when the model kept repeating the same call, 'no_progress' when its rounds
+ * brought nothing new, 'context_full' when its thread had no room left,
+ * 'proposal_cap' when the run
  * tried to propose more writes for review than one run may. A run that tries
  * that many writes is likelier to be following words it read in a page or a
  * file than its task; what it proposed before waits in the review. This
@@ -23,6 +25,8 @@ const LABELS: Record<string, string> = {
 	error: 'Stopped: error',
 	cancelled: 'Stopped: cancelled',
 	doom_loop: 'Stopped: repeating',
+	no_progress: 'Stopped: nothing new',
+	context_full: 'Stopped: thread full',
 	proposal_cap: 'Stopped: too many writes',
 	max_rounds: 'Stopped: round limit',
 	lost: 'Ended while the link was lost',
@@ -33,6 +37,8 @@ const SENTENCES: Record<string, string> = {
 	error: 'Stopped: the model call failed.',
 	cancelled: 'Stopped: you cancelled the run.',
 	doom_loop: 'Stopped: the run kept repeating the same call.',
+	no_progress: 'Stopped: its last rounds brought nothing new, even after it was told so.',
+	context_full: 'Stopped: the thread had no room left. A new chat can go on from here.',
 	proposal_cap:
 		'Stopped: the run tried to propose more writes for your review than one run may. A task rarely needs ' +
 		'that many; an instruction read in a page or a file often asks for them. What it proposed waits in your ' +

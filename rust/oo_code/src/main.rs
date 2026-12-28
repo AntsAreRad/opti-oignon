@@ -163,7 +163,9 @@ fn start() -> Result<(), String> {
     ctrlc::set_handler(move || raised.store(true, Ordering::SeqCst)).map_err(|why| why.to_string())?;
     let url = asked.url.or_else(|| std::env::var("OO_API_URL").ok()).unwrap_or("http://localhost:8001".into());
     let api = Http::new(&url, Duration::from_secs(300));
-    let (mut session, files) = Session::open(api, screen, place.clone(), &left_out, asked.model, stop)?;
+    let (mut session, files) = Session::open(api, screen, place.clone(), &left_out, asked.model, stop).map_err(|why| {
+        if why.starts_with("HTTP 413") { folder::too_large(&place, &left_out, folder::WEIGHED) } else { why }
+    })?;
     session.check = asked.check.trim().to_string();
     session.verify = asked.verify;
     session.think = asked.think;
@@ -178,8 +180,8 @@ fn start() -> Result<(), String> {
             "{} file(s) or folder(s) git ignores were left out; --all copies them.", left_out.len()));
     }
     talk(&mut session, asked.task.join(" ")).map_err(|why| {
-        // No one could be asked: nothing is lost on it.
-        format!("{why}: the copy stays on the server, with its changes.")
+        // No one could be asked: nothing is removed on it.
+        format!("{why}: {}.", session.left())
     })?;
     session.close();
     Ok(())

@@ -1,9 +1,11 @@
 //! The folder a session copies: what is refused, what is named first, and the project's own instructions.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::show;
 
 const SECRET_NAMES: &[&str] = &[".env", ".netrc", "id_rsa", "id_ed25519", "credentials.json"];
 const SECRET_ENDS: &[&str] = &[".pem", ".key", ".p12", ".jks", ".kdbx"];
@@ -65,6 +67,57 @@ pub fn secrets(folder: &Path, left_out: &[String]) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// The entries looked at to say what weighs in a folder.
+pub const WEIGHED: usize = 400_000;
+
+/// What is said of a folder the server finds too large to copy: what weighs in it, and the git projects it holds.
+pub fn too_large(folder: &Path, left_out: &[String], looked: usize) -> String {
+    let away: HashSet<PathBuf> = left_out.iter().map(|name| folder.join(name)).collect();
+    let mut weights: BTreeMap<String, (u64, usize)> = BTreeMap::new();
+    let (mut projects, mut seen, mut left) = (Vec::new(), 0usize, vec![(folder.to_path_buf(), None::<String>, 0)]);
+    while seen < looked {
+        let Some((place, top, depth)) = left.pop() else { break };
+        let Ok(entries) = fs::read_dir(&place) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > looked {
+                break;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() || away.contains(&entry.path()) {
+                continue;
+            }
+            if entry.file_name() == ".git" && (1..=3).contains(&depth) {
+                projects.push(show::line(&place.strip_prefix(folder).unwrap_or(&place).to_string_lossy()));
+            }
+            let name = top.clone().unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+            let held = weights.entry(name.clone()).or_default();
+            if kind.is_dir() {
+                left.push((entry.path(), Some(name), depth + 1));
+            } else if let (true, Ok(seen)) = (kind.is_file(), entry.metadata()) {
+                held.0 = held.0.saturating_add(seen.len());
+                held.1 += 1;
+            }
+        }
+    }
+    let least = if seen > looked || !left.is_empty() { "at least " } else { "" };
+    let mut rows = vec![format!("{} is too large to copy. What weighs most in it:", show::line(&folder.to_string_lossy()))];
+    let mut heavy: Vec<_> = weights.into_iter().collect();
+    heavy.sort_by_key(|(_, (size, _))| std::cmp::Reverse(*size));
+    for (name, (size, files)) in heavy.into_iter().take(5) {
+        let (size, unit) = if size >= 1_000_000_000 { (size as f64 / 1e9, "GB") } else { (size as f64 / 1e6, "MB") };
+        rows.push(format!("  {least}{size:.1} {unit}  {files} file(s)  {}", show::line(&name)));
+    }
+    projects.sort();
+    projects.truncate(8);
+    rows.push(if projects.is_empty() {
+        "Give the folder of one project with --dir, or start oo code from it.".into()
+    } else {
+        format!("Projects in it: {}. Give one with --dir, or start oo code from it.", projects.join(", "))
+    });
+    rows.join("\n")
 }
 
 /// The project's instructions: the first of their names the folder holds as a file of its own, and its words.

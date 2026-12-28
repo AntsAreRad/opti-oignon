@@ -3375,9 +3375,18 @@ class SandboxManager:
                 self._forgotten_chats.add(conversation_id)
             try:
                 with self._lock:
+                    # One it gave to another conversation is that one's now.
                     made = [s.session_id for s in self._sessions.values()
                             if s.vault_id is not None and not s.session_id.startswith("ws-")
-                            and conversation_id in (None, s.session_id)]
+                            and (conversation_id is None or conversation_id == s.session_id
+                                 and s.bound_conversation_id in (None, conversation_id))]
+                    others = [s.vault_id for s in self._sessions.values()
+                              if s.vault_id is not None and s.session_id not in made]
+                for vault_id in others:
+                    # It stays its owner's; what a run of the conversation left there holds the conversation's words,
+                    # attached to it still or not.
+                    if self._vaults.left_by(vault_id, conversation_id):
+                        self._vaults.keep_handover(vault_id, None)
                 for sid in made:
                     if not self.destroy_sandbox(sid):
                         raise RuntimeError("Its workspace could not be deleted")

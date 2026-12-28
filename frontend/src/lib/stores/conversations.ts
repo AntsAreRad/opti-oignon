@@ -8,6 +8,7 @@ import { writable, derived, get } from 'svelte/store';
 import type { ConversationSummary, ConversationDetail, MessageItem } from '$lib/types';
 import { ApiError } from '$lib/api/client';
 import * as api from '$lib/api/conversations';
+import { getConversationBinding, handOver } from '$lib/api/sandbox';
 import { beforeSignOut } from '$lib/stores/signOut';
 
 // -- Stores --
@@ -230,6 +231,18 @@ export async function createConversationIn(place: (id: string) => Promise<unknow
 		throw err;
 	}
 	return id;
+}
+
+/** A new conversation that holds the workspace of this one, and what its last agent run left there. */
+export async function createConversationAfter(from: string): Promise<string> {
+	return createConversationIn(async (id) => {
+		try {
+			await handOver(from, id);
+		} catch (failure) {
+			// An answer that was lost is no refusal: where the workspace is says which.
+			if (!(await getConversationBinding(id)).session_id) throw failure;
+		}
+	});
 }
 
 /** Renomme une conversation. */

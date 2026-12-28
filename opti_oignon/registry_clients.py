@@ -139,6 +139,7 @@ class ModelStreamClient:
         self._host = host
         self._num_ctx = num_ctx
         self.prompt_tokens = None
+        self.cut = False            # whether the engine ended the last reply for want of room
 
     def stream(self, messages, tools=None):
         backend = _require_backend(self._model)
@@ -149,6 +150,7 @@ class ModelStreamClient:
         response = backend.generate(model=self._model, messages=list(messages), options=options)
         extra = getattr(response, "extra", None)
         self.prompt_tokens = extra.get("prompt_eval_count") if isinstance(extra, dict) else None
+        self.cut = isinstance(extra, dict) and extra.get("done_reason") == "length"
         to_dict = getattr(response, "to_dict", None)
         if callable(to_dict):
             yield to_dict()

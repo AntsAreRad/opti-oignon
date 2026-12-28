@@ -38,6 +38,9 @@ HELP = (
     "/apply     show it, then write it to your folder if you say yes\n"
     "/plan TASK reads and proposes how to do it; nothing can be written or run\n"
     "/go        do the last plan\n"
+    "/continue  go on from where the last task stopped, in a new conversation, with the same copy;\n"
+    "           what follows it is added to the task\n"
+    "/notes     what it noted here; /notes drop N takes line N back\n"
     "/undo      put the copy back as it was before the last task\n"
     "/check CMD the command that must pass after each task (/check off to stop)\n"
     "/keep PATH a file or folder that must stay as it is (/keep off to stop)\n"
@@ -57,6 +60,7 @@ _LOOKED = 20000
 # The longest an observation, and a file's diff, is printed: the rest is counted.
 _OBSERVED = 6
 # The most ignored names a copy is told to leave out.
+_WEIGHED = 400_000
 _IGNORED = 20000
 # The project's own instructions, the first of these names the folder holds.
 _INSTRUCTIONS = ("AGENTS.md", "OO.md")
@@ -68,6 +72,10 @@ _READ = 30000
 _REPAIRS = 3
 _CHECK_END = "oo-check-ended:"
 _PATCH = ".agent/undo"
+# What a task noted goes with what it did (agent/notebook.py): put aside with the copy, and put back with it.
+_NOTES = ".agent/notebook.md"
+_NOTES_ASIDE = f"{{ [ -f {_NOTES} ] && cp {_NOTES} {_PATCH}/notebook.md || rm -f {_PATCH}/notebook.md; }}"
+_NOTES_BACK = f"{{ [ -f {_PATCH}/notebook.md ] && cp {_PATCH}/notebook.md {_NOTES} || rm -f {_NOTES}; }}"
 # What a task changed and what its check saw of it: one script, the same for both programs, and the seconds it may take.
 _CONTRACT = Path(__file__).with_name("contract.sh")
 _CONTRACT_ROW, _CONTRACT_END, _CONTRACT_TIME = "oo-contract\t", "oo-contract-ended", 80
@@ -79,8 +87,14 @@ _ENDS = {
     "cancelled": "stopped",
     "max_rounds": "stopped at its limit of rounds",
     "doom_loop": "stopped: it repeated the same call",
+    "no_progress": "stopped: its last rounds brought nothing new",
+    "context_full": "stopped: the thread had no room left",
     "error": "failed",
 }
+
+
+# The ends a task can be gone on from.
+_GOES_ON = ("context_full", "max_rounds", "no_progress", "doom_loop", "cancelled")
 
 
 def native_program() -> Path | None:
@@ -153,6 +167,49 @@ def ignored_in(folder: Path) -> list[str]:
         return []
     names = [name.rstrip("/") for name in said.stdout.decode("utf-8", errors="replace").split("\0")]
     return [name for name in names if name and name != "."][:_IGNORED]
+
+
+def too_large(folder: Path, left_out: Any = ()) -> str:
+    """What is said of a folder the server finds too large to copy: what weighs in it, and the git projects it holds."""
+    away, weights, projects, seen = {str(folder / name) for name in left_out}, {}, [], 0
+    left = [(str(folder), "", 0)]
+    while left and seen < _WEIGHED:
+        place, top, depth = left.pop()
+        try:
+            entries = sorted(os.scandir(place), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > _WEIGHED:
+                break
+            if entry.path in away or entry.is_symlink():
+                continue
+            if entry.name == ".git" and 0 < depth <= 3:
+                projects.append(os.path.relpath(place, folder))
+            name = top or entry.name
+            held = weights.setdefault(name, [0, 0])
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    left.append((entry.path, name, depth + 1))
+                elif entry.is_file(follow_symlinks=False):
+                    held[0] += entry.stat(follow_symlinks=False).st_size
+                    held[1] += 1
+            except OSError:
+                continue
+    least = "at least " if left or seen > _WEIGHED else ""
+    rows = [f"{_line(folder)} is too large to copy. What weighs most in it:"]
+    for name, (size, files) in sorted(weights.items(), key=lambda one: (-one[1][0], one[0]))[:5]:
+        rows.append(f"  {least}{_weight(size)}  {files} file(s)  {_line(name)}")
+    rows.append(f"Projects in it: {', '.join(_line(name) for name in sorted(projects)[:8])}. Give one with --dir, or "
+                "start oo code from it." if projects else
+                "Give the folder of one project with --dir, or start oo code from it.")
+    return "\n".join(rows)
+
+
+def _weight(size: int) -> str:
+    """A size in the unit that reads best, a thousand by a thousand."""
+    return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
 
 
 def secrets_in(folder: Path, left_out: Any = ()) -> list[str]:
@@ -241,6 +298,7 @@ class CodeSession:
         self.say = say or click.echo
         self.confirm = confirm or (lambda question: click.confirm(question, default=False))
         self.session = self.conversation = ""
+        self.lasts = False
         self.left_out, self.tries = list(left_out), max(1, tries)
         self.check, self.told, self.planned, self.saved = check, [], "", False
         self.spoken = ""            # the model's last words, as they came
@@ -248,13 +306,14 @@ class CodeSession:
         self.kept: dict[str, str | None] = {name: None for name in keep if name.strip() and "\n" not in name}
         self.contract, self.seal, self.failed, self.answered = contract, "", "", False
         self.skill = ""             # what the task under way was given to follow
+        self.resumes, self.before = False, ""   # the next run goes on from the last one's; what the check says first
 
     # -- The workspace ---------------------------------------------------------
 
     def open(self) -> dict[str, Any]:
         """Make the workspace, copy the folder there and bind a conversation to it; a failure leaves none behind."""
         made = self.client.post("/api/sandbox/create", {"label": f"oo code: {self.folder.name}"[:80]})
-        self.session = made["session_id"]
+        self.session, self.lasts = made["session_id"], made.get("lasts") is True
         try:
             copied = self.client.post(f"/api/sandbox/{self.session}/clone", {
                 "src_path": str(self.folder), **({"left_out": self.left_out} if self.left_out else {})})
@@ -266,6 +325,11 @@ class CodeSession:
             self.close()
             raise
         return copied
+
+    def left(self) -> str:
+        """What becomes of a copy left with its changes: it is kept, encrypted, or goes with the server."""
+        return ("the copy is kept with its changes, among the saved workspaces of the application" if self.lasts else
+                "the copy lasts only as long as the server runs, its changes with it")
 
     def close(self) -> None:
         """Remove the workspace; the conversation, which holds no file, stays with the others."""
@@ -349,6 +413,48 @@ class CodeSession:
                 ended = self.run(task, checked=output)
         return "check_failed"
 
+    def go_on(self, added: str = "") -> str:
+        """Go on with the task that stopped before its end, in a conversation of its own: the workspace goes there
+        with what the last run left, and the check says first where things stand. Its task, "" when none was left."""
+        left = (self.client.get(f"/api/sandbox/handover?conversation_id={self.conversation}") or {}).get("handover")
+        if not left:
+            self.say("Nothing was left to go on from: the last task ended, or did nothing.")
+            return ""
+        talk = str(self.client.post("/api/conversations", {"title": f"oo code: {self.folder.name}"[:80]})["id"])
+        try:
+            self.client.post("/api/sandbox/handover", {"conversation_id": self.conversation, "to": talk})
+        except BaseException as failed:
+            # An answer that was lost is no refusal: where the workspace is says which.
+            if not (self.client.get(f"/api/sandbox/bind/{talk}") or {}).get("session_id"):
+                self.client.delete(f"/api/conversations/{talk}")
+                raise
+            if not isinstance(failed, Exception):
+                self.conversation, self.resumes = talk, True
+                raise
+        self.conversation, self.resumes = talk, True
+        if self.check:
+            passed, output = self.checked()
+            self.failed = self.check
+            self.before = "" if passed else output
+            self.say(f"The check {'passes' if passed else 'fails'} where it stopped: {_line(self.check)}")
+        return "\n\n".join(filter(None, (str(left.get("task") or ""), added)))
+
+    def notes(self, words: list[str]) -> None:
+        """Show the notebook of the workspace, or take a line of it back ("drop N")."""
+        place = f"/api/sandbox/{self.session}/notebook"
+        if len(words) == 2 and words[0] == "drop" and words[1].isascii() and words[1].isdigit():
+            lines = self.client.post(f"{place}/{words[1]}/take-back", {}).get("lines") or ()
+        elif words:
+            self.say("/notes shows what it noted here; /notes drop N takes line N back.")
+            return
+        else:
+            lines = self.client.get(place).get("lines") or ()
+        if not lines:
+            self.say("It has noted nothing here yet.")
+        for one in reversed(lines):
+            struck = f" ({_line(one.get('struck'))})" if one.get("struck") else ""
+            self.say(f"#{one.get('number')}{struck} {_line(one.get('kind'))}: {_line(one.get('text'))}")
+
     def plan(self, task: str) -> str:
         """Ask for a plan: the run reads, and can neither write nor run a command."""
         ended = self.run(task, plan=True)
@@ -413,7 +519,7 @@ class CodeSession:
 
     def keep(self) -> None:
         """Keep the copy as it is, for /undo; said when it cannot be."""
-        done = self._bash(f"mkdir -p {_PATCH} && tar -cf {_PATCH}/before.tar {self._inside()} && "
+        done = self._bash(f"mkdir -p {_PATCH} && {_NOTES_ASIDE} && tar -cf {_PATCH}/before.tar {self._inside()} && "
                           f"sha256sum < {_PATCH}/before.tar && echo kept")
         said = str(done.get("result") or "").strip()
         self.saved, self.seal = said.endswith("kept"), said[:64]
@@ -422,7 +528,7 @@ class CodeSession:
 
     def _restore(self) -> bool:
         done = self._bash(f"tar -tf {_PATCH}/before.tar > /dev/null && rm -rf {self._inside()} && "
-                          f"tar -xpf {_PATCH}/before.tar && echo restored")
+                          f"tar -xpf {_PATCH}/before.tar && {_NOTES_BACK} && echo restored")
         return str(done.get("result") or "").strip().endswith("restored")
 
     def undo(self) -> bool:
@@ -452,13 +558,16 @@ class CodeSession:
         shown = 0
         try:
             asking: dict[str, Any] = {"task": task, "model": self.model, "verify": self.verify,
-                                      "conversation_id": self.conversation, "documents": self.documents(checked)}
+                                      "conversation_id": self.conversation, "documents": self.documents(checked or self.before)}
+            self.before = ""
             if plan:
                 asking["plan"] = True
             if self.think:
                 asking["think"] = self.think
             if self.skill:
                 asking["skill"] = self.skill
+            if self.resumes:
+                asking["resume"], self.resumes = True, False
             self.client.post("/api/agent/run", asking)
             while True:
                 try:
@@ -477,6 +586,8 @@ class CodeSession:
                         if self.answered:
                             self.told = [one for one in self.told if one[0] != task][-_REMEMBERED + 1:]
                             self.told.append((task, said[-1].strip()[:_KEPT]))
+                        if ended in _GOES_ON:
+                            self.say("/continue goes on from there, in a new conversation with the same copy.")
                         return ended
                     time.sleep(self.pause)
                 except KeyboardInterrupt:
@@ -508,6 +619,15 @@ class CodeSession:
             elif kind == "compaction" and data.get("window"):
                 self.say(f"  context: {data.get('after', 0)} of {data['window']} tokens held; older results and rounds "
                          "are kept in the workspace")
+            elif kind == "notebook":
+                self.say(f"  notebook: {data.get('lines', 0)} line(s) of the earlier tasks handed to it")
+            elif kind == "context_full":
+                self.say("  the thread is nearly full: it was asked to finish this step and say what comes next")
+            elif kind == "reply_cut":
+                self.say("  its reply was cut for want of room: it was asked to say it in fewer words")
+            elif kind == "forecast":
+                self.say(f"  expected: {_line(data.get('expected'))} -> "
+                         + ("held" if data.get("held") is True else f"missed, {_line(data.get('ended'))}"))
             elif kind == "thought_ended":
                 self.say(f"  thought: about {data.get('tokens', 0)} tokens, then asked to act on it"
                          + (" (ended in the middle of a line)" if data.get("cut") else ""))
@@ -644,6 +764,8 @@ def converse(session: CodeSession, first: str | None, read: Callable[[], str | N
                     session.hold()
                 session.say("Must stay as they are: " + ", ".join(_line(name) for name in session.kept)
                             if session.kept else "Nothing is held to stay as it is.")
+            elif text.split()[0] == "/notes":
+                session.notes(text[len("/notes"):].split())
             elif text == "/contract":
                 session.contract = not session.contract
                 session.say(f"The look at what the check saw is {'on' if session.contract else 'off'}.")
@@ -663,12 +785,15 @@ def converse(session: CodeSession, first: str | None, read: Callable[[], str | N
             elif text == "/verify":
                 session.verify = not session.verify
                 session.say(f"The second pass is {'on' if session.verify else 'off'}.")
-            elif text.startswith("/") and text != "/go" and text.split()[0] != "/skill":
+            elif text.startswith("/") and text != "/go" and text.split()[0] not in ("/skill", "/continue"):
                 session.say(HELP)
             else:
                 # /go gives the planned task again, in the words the user typed: the plan itself is among the
                 # earlier answers the run reads.
-                task = session.planned if text == "/go" else text
+                task = session.planned if text == "/go" else (
+                    session.go_on(text[len("/continue"):].strip()) if text.split()[0] == "/continue" else text)
+                if not task:
+                    continue
                 if text.split()[0] == "/skill":
                     _word, session.skill, task = text.split(None, 2)
                 try:

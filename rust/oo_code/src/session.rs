@@ -20,6 +20,9 @@ pub const HELP: &str = "\
 /apply     show it, then write it to your folder if you say yes
 /plan TASK reads and proposes how to do it; nothing can be written or run
 /go        do the last plan
+/continue  go on from where the last task stopped, in a new conversation, with the same copy;
+           what follows it is added to the task
+/notes     what it noted here; /notes drop N takes line N back
 /undo      put the copy back as it was before the last task
 /check CMD the command that must pass after each task (/check off to stop)
 /keep PATH a file or folder that must stay as it is (/keep off to stop)
@@ -40,6 +43,8 @@ pub const THINKING: [&str; 4] = ["off", "low", "medium", "high"];
 pub const REPAIRS: usize = 3;
 const CHECK_END: &str = "oo-check-ended:";
 const PATCH: &str = ".agent/undo";
+// What a task noted goes with what it did: put aside with the copy, and put back with it.
+const NOTES: &str = ".agent/notebook.md";
 
 /// Where a session speaks and asks.
 pub trait Screen {
@@ -73,8 +78,13 @@ pub struct Session<A: Api, S: Screen> {
     /// Whether the last run gave an answer, the last one told.
     answered: bool,
     id: String,
+    /// Whether the copy outlives the server.
+    lasts: bool,
     conversation: String,
     told: Vec<(String, String)>,
+    /// The next run goes on from the last one's, and what the check said before it.
+    resumes: bool,
+    before: String,
     /// The model's last words, as they came.
     spoken: String,
     planned: Option<String>,
@@ -106,10 +116,15 @@ fn ending(name: &str) -> &'static str {
         "cancelled" => "stopped",
         "max_rounds" => "stopped at its limit of rounds",
         "doom_loop" => "stopped: it repeated the same call",
+        "no_progress" => "stopped: its last rounds brought nothing new",
+        "context_full" => "stopped: the thread had no room left",
         "error" => "failed",
         _ => "done",
     }
 }
+
+/// The ends a task can be gone on from.
+const GOES_ON: [&str; 5] = ["context_full", "max_rounds", "no_progress", "doom_loop", "cancelled"];
 
 impl<A: Api, S: Screen> Session<A, S> {
     /// Make the workspace, copy the folder there and bind a conversation to it; a failure leaves none behind.
@@ -119,9 +134,10 @@ impl<A: Api, S: Screen> Session<A, S> {
         let label: String = format!("oo code: {name}").chars().take(80).collect();
         let made = api.post("/api/sandbox/create", json!({"label": label}))?;
         let mut session = Self {
-            api, screen, folder, name, model, verify: false, think: String::new(), skill: String::new(), check: String::new(), tries: 1, kept: Vec::new(),
+            api, screen, folder, name, model, verify: false, think: String::new(), skill: String::new(),
+            resumes: false, before: String::new(), check: String::new(), tries: 1, kept: Vec::new(),
             contract: true, seal: String::new(), failed: String::new(), answered: false,
-            id: text(&made, "session_id"),
+            id: text(&made, "session_id"), lasts: made.get("lasts").and_then(Value::as_bool).unwrap_or(false),
             conversation: String::new(), told: Vec::new(), spoken: String::new(), planned: None,
             saved: false, stop,
             pause: Duration::from_millis(250),
@@ -149,6 +165,15 @@ impl<A: Api, S: Screen> Session<A, S> {
         self.conversation = text(&talk, "id");
         self.api.post("/api/sandbox/bind", json!({"conversation_id": self.conversation, "session_id": self.id}))?;
         Ok(copied.get("copied_files").and_then(Value::as_u64).unwrap_or(0))
+    }
+
+    /// What becomes of a copy left with its changes: it is kept, encrypted, or goes with the server.
+    pub fn left(&self) -> &'static str {
+        if self.lasts {
+            "the copy is kept with its changes, among the saved workspaces of the application"
+        } else {
+            "the copy lasts only as long as the server runs, its changes with it"
+        }
     }
 
     /// Remove the workspace; the conversation, which holds no file, stays with the others.
@@ -358,7 +383,8 @@ impl<A: Api, S: Screen> Session<A, S> {
 
     fn keep(&mut self) -> Done<()> {
         let said = self.bash(format!(
-            "mkdir -p {PATCH} && tar -cf {PATCH}/before.tar {} && sha256sum < {PATCH}/before.tar && echo kept",
+            "mkdir -p {PATCH} && {{ [ -f {NOTES} ] && cp {NOTES} {PATCH}/notebook.md || rm -f {PATCH}/notebook.md; }} && \
+             tar -cf {PATCH}/before.tar {} && sha256sum < {PATCH}/before.tar && echo kept",
             quoted(&self.name)))?;
         self.saved = said.trim().ends_with("kept");
         self.seal = said.trim().chars().take(64).collect();
@@ -371,7 +397,8 @@ impl<A: Api, S: Screen> Session<A, S> {
     fn restore(&self) -> Done<bool> {
         let name = quoted(&self.name);
         let said = self.bash(format!(
-            "tar -tf {PATCH}/before.tar > /dev/null && rm -rf {name} && tar -xpf {PATCH}/before.tar && echo restored"))?;
+            "tar -tf {PATCH}/before.tar > /dev/null && rm -rf {name} && tar -xpf {PATCH}/before.tar && \
+             {{ [ -f {PATCH}/notebook.md ] && cp {PATCH}/notebook.md {NOTES} || rm -f {NOTES}; }} && echo restored"))?;
         Ok(said.trim().ends_with("restored"))
     }
 
@@ -389,12 +416,76 @@ impl<A: Api, S: Screen> Session<A, S> {
         Ok(())
     }
 
+    /// Show the notebook of the workspace, or take a line of it back ("drop N").
+    fn notes(&mut self, rest: &str) -> Done<()> {
+        let place = format!("/api/sandbox/{}/notebook", self.id);
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let said = match words.as_slice() {
+            [] => self.api.get(&place)?,
+            ["drop", number] if number.bytes().all(|one| one.is_ascii_digit()) => {
+                self.api.post(&format!("{place}/{number}/take-back"), json!({}))?
+            }
+            _ => {
+                self.screen.say("/notes shows what it noted here; /notes drop N takes line N back.");
+                return Ok(());
+            }
+        };
+        let lines = rows(&said, "lines");
+        if lines.is_empty() {
+            self.screen.say("It has noted nothing here yet.");
+        }
+        for one in lines.iter().rev() {
+            let struck = text(one, "struck");
+            let struck = if struck.is_empty() { struck } else { format!(" ({})", show::line(&struck)) };
+            let number = one.get("number").and_then(Value::as_u64).unwrap_or(0);
+            self.screen.say(&format!("#{number}{struck} {}: {}", show::line(&text(one, "kind")), show::line(&text(one, "text"))));
+        }
+        Ok(())
+    }
+
+    /// Go on with the task that stopped before its end, in a conversation of its own: the workspace goes there with
+    /// what the last run left, and the check says first where things stand. Its task, or none when nothing was left.
+    fn go_on(&mut self, added: &str) -> Done<Option<String>> {
+        let said = self.api.get(&format!("/api/sandbox/handover?conversation_id={}", self.conversation))?;
+        let Some(left) = said.get("handover").filter(|left| left.is_object()) else {
+            self.screen.say("Nothing was left to go on from: the last task ended, or did nothing.");
+            return Ok(None);
+        };
+        let task = match text(left, "task") {
+            task if added.is_empty() => task,
+            task => format!("{task}\n\n{added}"),
+        };
+        let title: String = format!("oo code: {}", self.name).chars().take(80).collect();
+        let talk = text(&self.api.post("/api/conversations", json!({"title": title}))?, "id");
+        if let Err(failed) = self.api.post("/api/sandbox/handover",
+                                           json!({"conversation_id": self.conversation, "to": talk})) {
+            // An answer that was lost is no refusal: where the workspace is says which.
+            let there = self.api.get(&format!("/api/sandbox/bind/{talk}"))?;
+            if text(&there, "session_id").is_empty() {
+                let _ = self.api.delete(&format!("/api/conversations/{talk}"));
+                return Err(failed);
+            }
+        }
+        self.conversation = talk;
+        self.resumes = true;
+        if !self.check.is_empty() {
+            let (passed, output) = self.checked()?;
+            self.failed = self.check.clone();
+            self.before = if passed { String::new() } else { output };
+            self.screen.say(&format!("The check {} where it stopped: {}",
+                                     if passed { "passes" } else { "fails" }, show::line(&self.check)));
+        }
+        Ok(Some(task).filter(|task| !task.trim().is_empty()))
+    }
+
     /// Give the agent one task and follow it to its end; how it ended, by name. The stop flag stops the run.
     pub fn run(&mut self, task: &str, plan: bool, checked: Option<&str>) -> Done<String> {
         if self.stopped() {
             return Ok("cancelled".into());
         }
         let events = self.api.events();
+        let before = std::mem::take(&mut self.before);
+        let checked = checked.or(if before.is_empty() { None } else { Some(before.as_str()) });
         let mut asking = json!({"task": task, "model": self.model, "verify": self.verify,
                                 "conversation_id": self.conversation, "documents": self.documents(checked)});
         if plan {
@@ -405,6 +496,9 @@ impl<A: Api, S: Screen> Session<A, S> {
         }
         if !self.skill.is_empty() {
             asking["skill"] = json!(self.skill);
+        }
+        if std::mem::take(&mut self.resumes) {
+            asking["resume"] = json!(true);
         }
         self.api.post("/api/agent/run", asking)?;
         let (mut asked, mut answer) = (HashSet::new(), String::new());
@@ -433,6 +527,9 @@ impl<A: Api, S: Screen> Session<A, S> {
                     let over = self.told.len().saturating_sub(REMEMBERED);
                     self.told.drain(..over);
                 }
+                if GOES_ON.contains(&ended.as_str()) {
+                    self.screen.say("/continue goes on from there, in a new conversation with the same copy.");
+                }
                 return Ok(ended);
             }
             std::thread::sleep(self.pause);
@@ -452,6 +549,19 @@ impl<A: Api, S: Screen> Session<A, S> {
                 "tool_result" => show::call(&data).iter().for_each(|row| self.screen.say(row)),
                 "verifier_output" if !content.trim().is_empty() => {
                     self.screen.say(&format!("  check: {}", content.trim()));
+                }
+                "notebook" => self.screen.say(&format!(
+                    "  notebook: {} line(s) of the earlier tasks handed to it",
+                    data.get("lines").and_then(Value::as_u64).unwrap_or(0))),
+                "context_full" => self.screen.say(
+                    "  the thread is nearly full: it was asked to finish this step and say what comes next"),
+                "reply_cut" => self.screen.say(
+                    "  its reply was cut for want of room: it was asked to say it in fewer words"),
+                "forecast" => {
+                    let held = data.get("held").and_then(Value::as_bool).unwrap_or(false);
+                    let came = if held { "held".to_string() }
+                               else { format!("missed, {}", show::line(&text(&data, "ended"))) };
+                    self.screen.say(&format!("  expected: {} -> {came}", show::line(&text(&data, "expected"))));
                 }
                 "thought_ended" => {
                     let cut = data.get("cut").and_then(Value::as_bool).unwrap_or(false);
@@ -693,6 +803,12 @@ impl<A: Api, S: Screen> Session<A, S> {
                 Some(task) => self.task(&task)?,
                 None => self.screen.say("There is no plan to do: /plan TASK makes one."),
             },
+            "/notes" => self.notes(rest)?,
+            "/continue" => {
+                if let Some(task) = self.go_on(rest)? {
+                    self.task(&task)?;
+                }
+            }
             _ if word.starts_with('/') => self.screen.say(HELP),
             _ => self.task(line)?,
         }

@@ -193,6 +193,12 @@ back every write whose words the user did not type, whatever they say.
 
 ## Control surface
 
+A run may say how the command it calls will end, on a line of its own: `Expect: passes`, or `Expect: fails with ...`.
+The harness compares by rule (`agent/forecast.py`), says a miss to the model, and refuses nothing for it. Each round is
+also a row under `.agent/steps/` in the workspace: a digest of the state it started from, the calls and how they ended,
+and the seconds the model and the calls took. What a command printed is not kept there.
+There is one file a run, and they stay as long as the workspace.
+
 The running agent is controlled over `/api/agent/*`:
 
 - `POST /api/agent/run` starts a run, in the machine's security mode. A request
@@ -203,6 +209,17 @@ The running agent is controlled over `/api/agent/*`:
 - `GET /api/agent/status` returns `{running, rounds, stop_reason}`.
 - `GET /api/agent/coding-skills` lists the methods for code that come with the program.
 - `GET /api/agent/plan?conversation_id=...` returns the plan the last run of that chat made, with its task, or none.
+- `GET /api/sandbox/handover?conversation_id=...` returns what the last run of that chat left when it stopped before its
+  end: its task as it was typed, why it stopped, what it did, its last words and its notebook. The harness writes it from
+  the calls themselves. It is sealed beside an encrypted workspace and outlives the server there; for a workspace held
+  in memory, which ends with the server, it is in memory too. It goes with the conversation when that is deleted. Only the
+  owner of the chat's workspace reads it, and a chat with no workspace has nothing to go on in.
+- `GET /api/sandbox/{session}/notebook` returns what the agent noted in that workspace, the last line first, and
+  `POST /api/sandbox/{session}/notebook/{number}/take-back` strikes a line that no longer stands. It is refused while a
+  run is at work. The next task reads the notebook, with what was taken back, only where `notebook.enabled` is `true` in
+  `opti_oignon/agent/config.yaml`; it is off.
+- `POST /api/sandbox/handover` gives that, and the chat's workspace, to another chat in one step. A run started there
+  with `resume` is told what was left, as data, and which of the files are no longer what they were.
 - `POST /api/agent/cancel` cancels the run. The cancel is read at the start
   of each round, before each call of a round, again at each call's sink once
   every gate has let it through, after the round, and at the start of each

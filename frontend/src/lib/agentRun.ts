@@ -62,11 +62,32 @@ export function stepSentence(event: StepEvent): string {
 			? `The model holds ${count(data.after)} of ${count(data.window)} tokens. Older rounds gave way to a short record of them.`
 			: 'Older results were shortened to make room.';
 	}
+	if (event.kind === 'notebook') return `It was handed the ${count(data.lines)} line(s) it noted in the earlier tasks here.`;
 	if (event.kind === 'done') {
 		return String(data.final_text ?? '').trim() ? String(data.final_text) : 'It ended without a word. Ask it again, or try another model.';
 	}
+	if (event.kind === 'forecast') {
+		return data.held === true ? `As it expected: ${String(data.expected ?? '')}`
+			: `It expected "${String(data.expected ?? '')}", and the command ended with: ${String(data.ended ?? '')}. It was asked to find out why.`;
+	}
+	if (event.kind === 'context_full') return 'The thread is nearly full. It was asked to finish this step and say what comes next.';
+	if (event.kind === 'reply_cut') return 'Its reply was cut for want of room. It was asked to say it in fewer words.';
 	if (event.kind === 'asked_again') return 'Asked once more for the sentences it cites.';
 	return '';
+}
+
+/** A task with what the person adds to it before it goes on: both are their own words. */
+export function taskWith(task: string, added: string): string {
+	return added.trim() ? `${task}\n\n${added.trim()}` : task;
+}
+
+/** What a stopped run left, as one text to read before going on. */
+export function handoverText(left: { account: string; words: string; notes: string }): string {
+	return [
+		left.words && `Its last words:\n${left.words}`,
+		left.account,
+		left.notes && `What it had decided, and what is open:\n${left.notes}`
+	].filter(Boolean).join('\n\n');
 }
 
 export interface AgentStep {

@@ -77,6 +77,10 @@ STOP_ERROR = "error"
 STOP_CANCELLED = "cancelled"
 # Structured doom-loop abort.
 STOP_DOOM_LOOP = "doom_loop"
+# Rounds that only repeat what the run has seen (agent.notebook).
+STOP_NO_PROGRESS = "no_progress"
+# The thread is full and shortening it frees too little: another conversation goes on (agent.handover).
+STOP_CONTEXT_FULL = "context_full"
 
 # ---------------------------------------------------------------------------
 # Loop-hardening constants.
@@ -259,6 +263,8 @@ class AgentRunResult:
     tool_results: list[dispatch.DispatchResult] = field(default_factory=list)
     messages: list[dict[str, Any]] = field(default_factory=list)
     verifier: VerifierResult | None = None
+    # What a run that stopped before its end leaves to the one that goes on (agent.handover).
+    handover: Any = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1298,6 +1304,7 @@ def _run_verifier(
     provenance: Any = None,
     halt: Callable[[], str | None] | None = None,
     on_call: Callable[[dict[str, Any]], None] | None = None,
+    words: Callable[[str], str] | None = None,
 ) -> VerifierResult:
     """A bounded verifier subagent that never exceeds the reference cap.
 
@@ -1345,7 +1352,7 @@ def _run_verifier(
         if on_call is not None:
             _observe(on_call, "verifier", rounds, _resolved(response), results or None, context)
         if not results:
-            verdict = _extract_verdict(content)
+            verdict = _extract_verdict(words(content) if words is not None else content)
             break
         obs_msg = _observations_message(results)
         if obs_msg is not None:
@@ -1419,6 +1426,17 @@ def _halted(halt: Callable[[], str | None] | None) -> str:
     return dispatch.halt_reason(halt)
 
 
+def _left(keeper: Any, stop_reason: str, words: str) -> Any:
+    """What a run that stopped before its end leaves; None for one that is done, and when it cannot be told."""
+    if keeper is None or stop_reason == STOP_DONE:
+        return None
+    try:
+        return keeper.handover(words)
+    except Exception:
+        logger.debug("what the run leaves could not be written", exc_info=True)
+        return None
+
+
 def _keeper(model_client: Any, sandbox: Any, tools: Any) -> Any:
     """What keeps the run inside its model's window, or None when the client does not say what the window is."""
     asked = getattr(model_client, "context_window", None)
@@ -1431,7 +1449,7 @@ def _keeper(model_client: Any, sandbox: Any, tools: Any) -> Any:
         return None
     from . import compaction
 
-    return compaction.Keeper(window, sandbox=sandbox, tools=tools)
+    return compaction.Keeper(window, sandbox=sandbox, tools=tools, rows=True)
 
 
 def run(
@@ -1516,7 +1534,10 @@ def run(
     halt = _run_stop(halt, should_continue)
     keeper = _keeper(model_client, sandbox, tools)
     if keeper is not None:
-        documents = keeper.fitted(documents)
+        remembered = keeper.remembered()
+        documents = [*remembered, *(keeper.fitted(documents) or ())]
+        if remembered:
+            _emit(on_event, "notebook", 0, {"lines": len(keeper.notebook.lines)})
     messages = _initial_messages(
         system_prompt, task, include_memory, memory_provider, memory_query, user_id, documents
     )
@@ -1656,6 +1677,18 @@ def run(
             )
             _observe(on_call, "run", rounds, pre_calls, None, context)
 
+        if not results and keeper is not None:
+            cut = getattr(model_client, "cut", False) is True
+            if keeper.cut(messages, content, cut):
+                _emit(on_event, "reply_cut", rounds, {})
+                keeper.fit(messages)
+                continue
+            if cut:
+                # Twice running: what is left of the thread holds no reply.
+                stop_reason = STOP_CONTEXT_FULL
+                final_text = content
+                _emit(on_event, "aborted", rounds, {"reason": STOP_CONTEXT_FULL})
+                break
         if not results:
             final_text, asked = _final(on_final, content, rounds < cap)
             if asked:
@@ -1665,6 +1698,13 @@ def run(
                 if should_continue is not None and _halted(halt) == STOP_CANCELLED:
                     stop_reason = STOP_CANCELLED
                     _emit(on_event, "aborted", rounds, {"reason": STOP_CANCELLED})
+                    break
+            if keeper is not None:
+                keeper.answered(final_text)
+                if keeper.wrapped(final_text):
+                    # It wrapped up as it was told: the task is not done.
+                    stop_reason = STOP_CONTEXT_FULL
+                    _emit(on_event, "aborted", rounds, {"reason": STOP_CONTEXT_FULL})
                     break
             stop_reason = STOP_DONE
             _emit(on_event, "done", rounds, {"final_text": final_text})
@@ -1721,6 +1761,29 @@ def run(
             compacted = keeper.fit(messages)
             if compacted is not None:
                 _emit(on_event, "compaction", rounds, compacted)
+            foretold = keeper.foretold
+            if foretold is not None and foretold.judged != "not judged":
+                _emit(on_event, "forecast", rounds, {"expected": foretold.said, "held": foretold.judged == "held",
+                                                     "ended": foretold.ended})
+                if foretold.judged == "missed":
+                    messages.append({"role": "user", "content": foretold.told()})
+            over, reminder = keeper.stalled()
+            if over:
+                stop_reason = STOP_NO_PROGRESS
+                final_text = final_text or _last_assistant_text(messages)
+                _emit(on_event, "aborted", rounds, {"reason": STOP_NO_PROGRESS})
+                break
+            if reminder:
+                messages.append({"role": "user", "content": reminder})
+            room = keeper.full(messages, compacted)
+            if room == "over":
+                stop_reason = STOP_CONTEXT_FULL
+                final_text = final_text or _last_assistant_text(messages)
+                _emit(on_event, "aborted", rounds, {"reason": STOP_CONTEXT_FULL})
+                break
+            if room:
+                messages.append({"role": "user", "content": keeper.WRAP})
+                _emit(on_event, "context_full", rounds, {"used": int(keeper.used(messages)), "room": keeper.room})
             continue
         _prune_transcript(
             messages,
@@ -1756,6 +1819,7 @@ def run(
             provenance=provenance,
             **({"halt": halt} if halt is not None else {}),
             **({"on_call": on_call} if on_call is not None else {}),
+            **({"words": keeper.verdict_words} if keeper is not None else {}),
         )
         # The verifier writes through the run's own handlers: a gate it
         # drove past its bound ends the run with the gate's reason.
@@ -1771,4 +1835,5 @@ def run(
         tool_results=tool_results_all,
         messages=messages,
         verifier=verifier_result,
+        handover=_left(keeper, stop_reason, final_text or _last_assistant_text(messages)),
     )

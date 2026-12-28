@@ -4,7 +4,8 @@
   primitives. It takes the task and starts the run, one at a time, on the
   model chosen and never under looser rules than the machine's, told how long
   it may think and, when the user names one, the method to follow; a run that
-  only plans hands its plan back, to read and then have done. It shows the
+  only plans hands its plan back, to read and then have done, and one that
+  stopped before its end can go on in a new chat, with the same files. It shows the
   live tool-call stream (consuming the loop's AgentEvents over $lib/api/agent), a
   round / step display that says how a run ended ($lib/agentStop), a cancel
   control, and the approval prompts (approve / deny) -- every call that acts
@@ -23,28 +24,31 @@
 		cancelAgentRun,
 		getAgentStatus,
 		runAgent,
+		getAgentHandover,
 		getAgentPlan,
 		getCodingSkills,
 		getPendingApprovals,
 		approveToolCall,
 		denyToolCall,
 		type AgentEvent,
+		type AgentHandover,
 		type AgentToolResult,
 		type PendingApproval
 	} from '$lib/api/agent';
 	import type { ReconnectingWebSocket } from '$lib/api/client';
 	import {
-		THINKING, THINKING_DEFAULT, agentSteps, methodHint, methodOptions, planDocuments, stepSentence,
+		THINKING, THINKING_DEFAULT, agentSteps, handoverText, methodHint, methodOptions, planDocuments, stepSentence, taskWith,
 		type AgentStep, type CodingSkill
 	} from '$lib/agentRun';
 	import { endingReason, stopLabel, stopSentence } from '$lib/agentStop';
 	import { toastSuccess, toastError } from '$lib/stores/notifications';
 	import { parseApiError } from '$lib/api/errorHandler';
 	import { availableModels, loadOptions, selectedModel } from '$lib/stores/chatOptions';
-	import { activeConversationId } from '$lib/stores/conversations';
+	import { activeConversationId, createConversationAfter } from '$lib/stores/conversations';
 	import { workspaceBinding } from '$lib/stores/workspaceBinding';
 	import {
-		bindConversation, createSandbox, destroySandbox, getConversationBinding, unbindConversation
+		bindConversation, createSandbox, destroySandbox, getConversationBinding, getNotebook,
+		takeBackNote, unbindConversation, type NotebookLine
 	} from '$lib/api/sandbox';
 	import { workspaceFor } from '$lib/sandbox/agentWorkspace';
 	import PixelStrip from '$lib/components/pixel/PixelStrip.svelte';
@@ -81,6 +85,14 @@
 	let planOnly = false;
 	/** The plan of this chat's last run, as the server keeps it. */
 	let planned: ReadPlan | null = null;
+	/** What this chat's last run left when it stopped before its end, as the server keeps it. */
+	let left: AgentHandover | null = null;
+	/** What the agent noted in this chat's workspace. */
+	let notes: NotebookLine[] = [];
+	/** What the person adds to the task before it goes on. */
+	let added = '';
+	/** The next start goes on from it. */
+	let resuming = false;
 	/** The plan the next start is to do. */
 	let following: ReadPlan | null = null;
 	/** The run answered or was stopped, and the server has not said it is over. */
@@ -95,6 +107,7 @@
 		...$availableModels.filter((one) => one.writes_text !== false).map((one) => ({ value: one.name, label: one.name }))
 	];
 	$: void readPlan($activeConversationId);
+	$: void readNotes($workspaceBinding.sessionId);
 	$: unbound = !!$activeConversationId && $workspaceBinding.conversationId === $activeConversationId
 		&& !$workspaceBinding.loading && !$workspaceBinding.sessionId;
 
@@ -104,9 +117,32 @@
 		void start();
 	}
 
+	/** Goes on, in a chat of its own, from where the last run stopped: the workspace goes there with what it left. */
+	async function goOn() {
+		const from = $activeConversationId;
+		const taken = left;
+		if (!from || !taken || starting || running || settling) return;
+		starting = true;
+		refused = '';
+		try {
+			const chat = await createConversationAfter(from);
+			workspaceBinding.applyBound(chat, (await getConversationBinding(chat)).session_id ?? '');
+			left = taken;
+			following = { task: taskWith(taken.task, added), plan: '' };
+			resuming = true;
+		} catch (failure) {
+			refused = parseApiError(failure, 'going on in a new chat').message;
+		} finally {
+			starting = false;
+		}
+		if (resuming) await start();
+	}
+
 	async function start() {
 		const given = following;
+		const resumed = resuming;
 		following = null;
+		resuming = false;
 		const asked = given ? given.task : task.trim();
 		if (starting || running || settling || !asked) return;
 		const plan = !given && planOnly;
@@ -137,7 +173,8 @@
 				think,
 				...(skill ? { skill } : {}),
 				...(plan ? { plan } : {}),
-				...(given ? { documents: planDocuments(given.plan) } : {}),
+				...(resumed ? { resume: true } : {}),
+				...(given && !resumed ? { documents: planDocuments(given.plan) } : {}),
 				...(model ? { model } : {}),
 				...(strict ? { mode: 'bulbe' as const } : {}),
 				...(chat ? { conversation_id: chat } : {}),
@@ -146,6 +183,7 @@
 			});
 			// A short run may have ended before this answer came.
 			if (!stopReason) running = true;
+			if (resumed) added = '';
 		} catch (failure) {
 			const said = parseApiError(failure, 'starting the agent');
 			refused = said.message;
@@ -168,8 +206,27 @@
 		try {
 			const { plan } = await getAgentPlan(chat);
 			if (chat === ($activeConversationId ?? '')) planned = plan;
+			const { handover } = await getAgentHandover(chat);
+			if (chat === ($activeConversationId ?? '')) left = handover;
 		} catch {
 			// The server did not answer: what is shown stays.
+		}
+	}
+
+	/** Asks for the notebook of this chat's workspace; one that cannot be read shows none. */
+	async function readNotes(id: string | null = $workspaceBinding.sessionId) {
+		const found = id ? await getNotebook(id).catch(() => null) : null;
+		if (id === $workspaceBinding.sessionId) notes = found?.lines ?? [];
+	}
+
+	async function takeBack(number: number) {
+		const id = $workspaceBinding.sessionId;
+		if (!id) return;
+		try {
+			const { lines } = await takeBackNote(id, number);
+			if (id === $workspaceBinding.sessionId) notes = lines;
+		} catch (failure) {
+			toastError(parseApiError(failure, 'taking the note back').message);
 		}
 	}
 
@@ -184,6 +241,7 @@
 				await new Promise((next) => setTimeout(next, 700));
 			}
 			await readPlan();
+			await readNotes();
 		} finally {
 			settling = false;
 		}
@@ -204,6 +262,9 @@
 		teacher_draft: 'note',
 		thought_ended: 'brain',
 		compaction: 'activity',
+		context_full: 'activity',
+		forecast: 'circle-dot',
+		reply_cut: 'activity',
 		asked_again: 'message-square'
 	};
 
@@ -218,6 +279,9 @@
 		teacher_draft: 'Skill drafted',
 		thought_ended: 'Thought',
 		compaction: 'Memory',
+		context_full: 'Nearly full',
+		forecast: 'Expected',
+		reply_cut: 'Cut short',
 		asked_again: 'Citations'
 	};
 
@@ -423,6 +487,37 @@
 					<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
 					<div class="agent-plan-text" role="region" aria-label="The plan" tabindex="0">{planned.plan}</div>
 					<div><Button variant="primary" iconLeft="check" loading={starting} on:click={doPlan}>Do this plan</Button></div>
+				</div>
+			</Card>
+		{/if}
+		{#if notes.length > 0}
+			<Card padding="md">
+				<details>
+					<summary>Its notebook: {notes.length} line{notes.length === 1 ? '' : 's'}</summary>
+					<ul class="agent-notes">
+						{#each notes as line (line.number)}
+							<li class:struck={line.struck !== ''}>
+								<span><strong>{line.kind}</strong>: {line.text}</span>
+								<small>{line.struck || line.when}</small>
+								{#if !line.struck}
+									<Button size="sm" variant="ghost" disabled={running || settling}
+										ariaLabel={`Take back line ${line.number}`} on:click={() => takeBack(line.number)}>Take back</Button>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</details>
+			</Card>
+		{/if}
+		{#if left && !running && !settling}
+			<Card variant="raised" padding="md">
+				<div class="agent-plan">
+					<p class="agent-note">Not finished: {left.task}</p>
+					<p class="agent-note">{stopSentence(left.why)}</p>
+					<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+					<div class="agent-plan-text" role="region" aria-label="Where it stopped" tabindex="0">{handoverText(left)}</div>
+					<Input type="textarea" label="Anything to add or correct" rows={2} bind:value={added} />
+					<div><Button variant="primary" loading={starting} on:click={goOn}>Go on in a new chat</Button></div>
 				</div>
 			</Card>
 		{/if}
@@ -695,6 +790,28 @@
 		font-size: var(--oo-text-xs);
 		color: var(--oo-fg-faint);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.agent-notes {
+		display: flex;
+		flex-direction: column;
+		gap: var(--oo-space-2);
+		margin: var(--oo-space-2) 0 0;
+		padding: 0;
+		list-style: none;
+		max-height: 18rem;
+		overflow-y: auto;
+		font-size: var(--oo-text-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.agent-notes small {
+		color: var(--oo-fg-faint);
+	}
+
+	.agent-notes .struck span {
+		text-decoration: line-through;
+		color: var(--oo-fg-faint);
 	}
 
 	.agent-plan {

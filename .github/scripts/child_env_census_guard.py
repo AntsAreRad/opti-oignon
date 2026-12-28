@@ -230,6 +230,10 @@ EXEMPT = {
         "xe25), hands them to the backend alone, and its other children -- npm, the frontend, the browser -- "
         "need the user's session as it is"
     ),
+    "opti_oignon/cli/beside.py": (
+        "`oo code`, a client, before it asked for anything: it becomes scripts/launch.sh, which takes both secrets "
+        "out of the environment it is given and hands them to the backend alone (UL3, UL16)"
+    ),
 }
 
 # Imports that run programs: the third-party module -> what it runs.

@@ -33,7 +33,14 @@ impl Http {
     }
 
     fn read(&self, sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Answer {
-        let mut answer = sent.map_err(|why| format!("cannot reach {}: {why}", self.base))?;
+        let mut answer = sent.map_err(|why| match why {
+            ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::ConnectionRefused => format!(
+                "Opti-Oignon is not started: nothing answers at {}. Open it from its icon or with scripts/launch.sh, \
+                 type its passphrase if it asks for one, and try again once the page has opened.",
+                self.base
+            ),
+            why => format!("cannot reach {}: {why}", self.base),
+        })?;
         let status = answer.status().as_u16();
         let text = answer.body_mut().read_to_string().map_err(|why| why.to_string())?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));

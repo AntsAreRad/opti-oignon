@@ -40,6 +40,7 @@ export type AgentEventKind =
 	| 'teacher_guidance'
 	| 'teacher_draft'
 	| 'thought_ended'
+	| 'notebook'
 	| 'compaction'
 	| 'asked_again'
 	| 'todo_updated';
@@ -56,6 +57,7 @@ export const AGENT_EVENT_KINDS: AgentEventKind[] = [
 	'teacher_guidance',
 	'teacher_draft',
 	'thought_ended',
+	'notebook',
 	'compaction',
 	'asked_again',
 	'todo_updated'
@@ -143,6 +145,8 @@ export interface AgentRunRequest {
 	skill?: string;
 	/** The run reads and proposes; it writes nothing. */
 	plan?: boolean;
+	/** It goes on from what this chat's last run left. */
+	resume?: boolean;
 	/** What the task comes with, handed to the model as data. */
 	documents?: { name: string; kind: 'file' | 'retrieved' | 'tool'; content: string }[];
 }
@@ -150,6 +154,21 @@ export interface AgentRunRequest {
 /** Start a run; one runs at a time. */
 export async function runAgent(request: AgentRunRequest): Promise<{ started: boolean }> {
 	return apiPost('/api/agent/run', request);
+}
+
+/** What a run that stopped before its end left: the task as it was typed, why it stopped, and what it had done. */
+export interface AgentHandover {
+	task: string;
+	why: string;
+	account: string;
+	words: string;
+	notes: string;
+	files: string[];
+}
+
+/** What the last run of this chat left to go on from; the server keeps it while it runs. */
+export async function getAgentHandover(conversationId: string): Promise<{ handover: AgentHandover | null }> {
+	return apiGet(`/api/sandbox/handover?conversation_id=${encodeURIComponent(conversationId)}`);
 }
 
 /** The plan the last run of this chat made, with the task it was made for; the server keeps it. */

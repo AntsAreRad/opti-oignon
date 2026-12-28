@@ -235,6 +235,36 @@ class WorkspaceBindings:
         )
         return True
 
+    def move(self, conversation_id: str, to: str, user_id: str = "local", manager: Any = None) -> str:
+        """Hand the workspace of ``conversation_id`` to the conversation ``to``, in one step; its id.
+
+        Raises:
+            WorkspaceBindingError: an empty id, or the same conversation twice.
+            WorkspaceNotFound: ``conversation_id`` holds no active workspace (404).
+            WorkspaceOwnerMismatch: caller is not the owner (403).
+            WorkspaceAlreadyBound: ``to`` already holds a workspace (409).
+        """
+        if not conversation_id or not to or conversation_id == to:
+            raise WorkspaceBindingError("two different conversations are needed")
+        mgr = self._resolve_manager(manager)
+        sid = self.get_sandbox_for(conversation_id, manager=mgr)
+        session = mgr.get_session(sid) if sid is not None else None
+        if session is None:
+            raise WorkspaceNotFound(f"No workspace is bound to {conversation_id}")
+        if session.owner_user_id != user_id:
+            raise WorkspaceOwnerMismatch(f"Workspace {sid} is not owned by this user")
+        with self._lock:
+            if self._by_conversation.get(conversation_id) != sid:
+                raise WorkspaceNotFound(f"No workspace is bound to {conversation_id}")
+            if to in self._by_conversation:
+                raise WorkspaceAlreadyBound("That conversation already has a workspace")
+            self._drop_locked(conversation_id)
+            self._by_conversation[to], self._by_sandbox[sid] = sid, to
+        mgr.set_binding(sid, to)
+        self._audit(mgr, sid, "conversation_bound",
+                    f"Handed over from conversation {conversation_id} to {to} (user={user_id})")
+        return sid
+
     # -- resolution ---------------------------------------------------
 
     def get_sandbox_for(
@@ -518,6 +548,41 @@ def _keep_baseline(session_id: str, workspace: str, baseline: dict[str, Any]) ->
     except (OSError, RuntimeError) as exc:
         # Opened again, its review would have an older baseline or none: more to review, never less.
         logger.warning("The baseline of a workspace could not be kept: %s", exc)
+
+
+def _vault_of(conversation_id: str) -> tuple[Any, str] | None:
+    """The store and the id of the encrypted workspace ``conversation_id`` is bound to; None when it has none."""
+    vaults = getattr(_default_sandbox_manager, "vaults", None)
+    sid = get_workspace_bindings().get_sandbox_for(conversation_id) if vaults is not None and conversation_id else None
+    session = _default_sandbox_manager.get_session(sid) if sid is not None else None
+    return None if session is None or session.vault_id is None else (vaults, session.vault_id)
+
+
+def keep_handover(conversation_id: str, left: dict[str, Any] | None) -> bool:
+    """Keep beside the conversation's encrypted workspace what its last agent run left; None removes it. False for a
+    workspace that does not outlive this process: the server's memory is then all there is."""
+    held = _vault_of(conversation_id)
+    if held is None:
+        return False
+    try:
+        held[0].keep_handover(held[1], None if left is None else {**left, "conversation_id": conversation_id})
+        return True
+    except (OSError, RuntimeError) as exc:
+        logger.warning("What an agent run left could not be kept beside its workspace: %s", exc)
+        return False
+
+
+def kept_handover(conversation_id: str) -> dict[str, Any] | None:
+    """What ``keep_handover`` kept for this conversation; None when there is nothing, or it cannot be read."""
+    held = _vault_of(conversation_id)
+    if held is None:
+        return None
+    try:
+        left = held[0].handover(held[1])
+    except (OSError, RuntimeError) as exc:
+        logger.warning("What an agent run left could not be read: %s", exc)
+        return None
+    return left if isinstance(left, dict) and left.get("conversation_id") == conversation_id else None
 
 
 def _reopened(session: Any, card: dict[str, Any]) -> None:

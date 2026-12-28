@@ -32,10 +32,17 @@
 # to the backend as it was given: random-key setup wraps the key it makes under
 # it.
 #
+# With a command after --with, it starts the backend alone, its output kept
+# apart, runs the command where it was called from once the backend answers,
+# and stops the backend when the command ends: `oo code` starts itself again so
+# when nothing answers. Ctrl+C is then the command's. Another `oo code` that
+# uses the backend meanwhile keeps it until it ends, this window closed or not;
+# a TERM stops it at once.
+#
 # Tip: run this once from a terminal to confirm it works, then use the desktop
 # icon for one-click launches: a .desktop file with Terminal=true, so that the
 # launcher has a terminal to ask on, and with
-#   Exec=bash -ic '<project>/scripts/launch.sh'
+#   Exec=bash -ic "<project>/scripts/launch.sh"
 # so that your shell's conda and node setup load and the launcher still runs by
 # its first line (`bash -i <file>` would not).
 
@@ -63,6 +70,12 @@ take_secrets() {
 take_secrets
 
 # --- Locate the project root, regardless of where this was launched from. ---
+_from="$PWD"
+_with=()
+if [ "${1-}" = --with ]; then
+    shift
+    _with=("$@")
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -72,6 +85,7 @@ FRONTEND_HOST="localhost"
 FRONTEND_PORT="5173"
 APP_URL="http://${FRONTEND_HOST}:${FRONTEND_PORT}"
 STOP_GRACE=15
+_log=""
 started=no
 backend=""
 frontend=""
@@ -133,20 +147,26 @@ stop_started() {
 fail() {
     trap '' INT TERM HUP PIPE
     stop_started
+    if [ -n "$_log" ]; then
+        tail -n 20 "$_log"
+        rm -f "$_log"
+    fi
     echo
     echo "ERROR: $*" >&2
     echo
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    read -rp "Press Enter to close..." _ || true
+    [ "${#_with[@]}" -gt 0 ] || read -rp "Press Enter to close..." _ || true
     exit 1
 }
 
 # --- Environment. Launched from a desktop icon, the PATH may be minimal and ---
 # --- your shell's setup not loaded. As a fallback, activate a conda base     ---
 # --- where opti_oignon is installed.                                         ---
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import opti_oignon" >/dev/null 2>&1; then
+# From the project's root any python3 finds the package itself: what tells the right one is what the package needs.
+NEEDS="argon2, cryptography, fastapi, uvicorn, opti_oignon"
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import $NEEDS" >/dev/null 2>&1; then
     for _conda in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3"; do
         if [ -f "${_conda}/etc/profile.d/conda.sh" ]; then
             # shellcheck disable=SC1091
@@ -162,10 +182,10 @@ fi
 # --- Preflight checks (clear messages instead of a silent failure). ---
 command -v python3 >/dev/null 2>&1 \
     || fail "python3 not found on PATH."
-python3 -c "import opti_oignon" >/dev/null 2>&1 \
-    || fail "The 'opti_oignon' package is not importable in this environment.
-Activate the environment where you ran 'pip install -e .' and try again."
-command -v npm >/dev/null 2>&1 \
+python3 -c "import $NEEDS" >/dev/null 2>&1 \
+    || fail "$(command -v python3) cannot import all of what Opti-Oignon needs ($NEEDS).
+Activate the environment where you ran 'pip install -e .' and try again. Nothing was started."
+[ "${#_with[@]}" -gt 0 ] || command -v npm >/dev/null 2>&1 \
     || fail "npm not found on PATH (required for the frontend)."
 command -v setsid >/dev/null 2>&1 && command -v setpriv >/dev/null 2>&1 \
     || fail "setsid or setpriv not found on PATH (util-linux, on Linux): the launcher starts the backend and the frontend in sessions of their own, told to stop when it ends."
@@ -178,9 +198,11 @@ _self=""
 
 # --- A port that already answers: Opti-Oignon running already, or another program. ---
 answers() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
-for _where in "${BACKEND_HOST}:${BACKEND_PORT}" "${FRONTEND_HOST}:${FRONTEND_PORT}"; do
+_places=("${BACKEND_HOST}:${BACKEND_PORT}")
+[ "${#_with[@]}" -gt 0 ] || _places+=("${FRONTEND_HOST}:${FRONTEND_PORT}")
+for _where in "${_places[@]}"; do
     answers "${_where%:*}" "${_where##*:}" \
-        && fail "Something already answers on ${_where}: Opti-Oignon may be running already. Nothing was started."
+        && fail "Something already answers on ${_where}: Opti-Oignon may be running already. Nothing was started. (An oo code that started its server holds it until it ends.)"
 done
 
 # --- The key file: a wrapped one opens under a passphrase checked before anything starts.     ---
@@ -218,6 +240,7 @@ if [ "$_wrapped" = yes ]; then
     fi
     if [ "$_opened" = no ]; then
         [ -t 0 ] || fail "The key file is wrapped under a passphrase, and this launcher has no terminal to ask for it on: start it from a terminal. Nothing was started."
+        echo "Your data is encrypted. Type the passphrase you chose when you encrypted it: nothing shows as you type."
         for _try in 1 2 3; do
             IFS= read -rsp "Passphrase of the key file: " _passphrase \
                 || { echo; fail "No passphrase was read. Nothing was started."; }
@@ -240,19 +263,43 @@ fi
 # --- until its PID is written down: the stop then reaches it. Its output's reader gone (PIPE) is a ---
 # --- signal like the others.                                                                      ---
 starting=no
+beside=no
+closed=""
+waiter=""
 held=""
 cleanup() {
     trap '' INT TERM HUP PIPE
     trap - EXIT
+    [ -z "$waiter" ] || kill "$waiter" 2>/dev/null
     if [ "$started" = yes ]; then
         echo
         echo "Stopping Opti-Oignon..."
         stop_started
     fi
+    [ -z "$_log" ] || rm -f "$_log"
+}
+# --- With a command: return once no other `oo code` holds the lock each takes while it uses a backend, or once ---
+# --- a signal says not to wait.                                                                                  ---
+others_done() {
+    local lock="${XDG_RUNTIME_DIR:-${HOME:-}/.cache}/oo/server.lock"
+    [ -e "$lock" ] && exec 9>> "$lock" || return 0
+    flock -n 9 && return 0
+    echo "Another oo code still uses this server: it stops when that one ends, or now with Ctrl+C."
+    flock 9 &
+    waiter=$!
+    # Closed meanwhile, the window changes nothing of the wait: 129 is its hangup, heard below.
+    while wait "$waiter"; [ $? = 129 ]; do :; done
 }
 on_signal() {  # on_signal STATUS
     if [ "$starting" = yes ]; then
         held=$1
+        return
+    fi
+    if [ "$1" = 129 ] && [ "$beside" = yes ]; then
+        # The window is closed, not the other session: the launcher goes on, to nobody, and a TERM alone stops it.
+        trap '' HUP INT PIPE
+        exec > /dev/null 2>&1 < /dev/null
+        closed=129
         return
     fi
     cleanup
@@ -290,9 +337,13 @@ up() {
 start_backend() {
     if [ -n "$_given" ]; then export OPTI_KEYFILE_PASSPHRASE="$_passphrase"; fi
     if [ -n "$_key_given" ]; then export OPTI_ENCRYPTION_KEY="$_key"; fi
+    if [ -n "$_log" ]; then exec > "$_log" 2>&1; fi
     exec setsid setpriv --pdeathsig TERM -- "$BASH" -p "$ROOT/scripts/dev_backend.sh" < /dev/null
 }
 
+if [ "${#_with[@]}" -gt 0 ]; then
+    _log="$(mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/oo-server.XXXXXX")" || fail "No file could be made for the server's output. Nothing was started."
+fi
 echo "Project: $ROOT"
 echo "Starting backend  (http://${BACKEND_HOST}:${BACKEND_PORT}) ..."
 started=yes
@@ -309,6 +360,18 @@ echo "Waiting for the backend..."
 if ! up "$BACKEND_HOST" "$BACKEND_PORT" backend "$backend"; then
     wait "$backend"
     fail "The backend stopped before it answered (exit status $?): its last lines are above. The frontend was not started."
+fi
+
+# --- A command given: it has the terminal and Ctrl+C, and starts where this launcher was called from. The backend ---
+# --- stops with it, once no other `oo code` uses it.                                                               ---
+if [ "${#_with[@]}" -gt 0 ]; then
+    trap : INT
+    beside=yes
+    (cd "$_from" && OO_BESIDE_SERVER=1 exec "${_with[@]}")
+    _status=$?
+    others_done
+    cleanup
+    exit "${closed:-$_status}"
 fi
 
 echo "Starting frontend (${APP_URL}) ..."

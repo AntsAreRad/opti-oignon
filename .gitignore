@@ -49,6 +49,13 @@ opti_oignon/data/*.db-journal
 # delete once the platform reads its stores again.
 data/**/plaintext-*/
 opti_oignon/data/**/plaintext-*/
+# The settings the application writes for the person; it starts without them.
+opti_oignon/data/user_config.yaml*
+opti_oignon/data/user_presets.yaml*
+opti_oignon/data/pipelines_custom.yaml*
+opti_oignon/data/execution_pipelines.yaml*
+opti_oignon/data/custom_benchmark_profiles.yaml*
+opti_oignon/data/onboarding.yaml*
 # Plugins' private data folders: whatever a plugin keeps is the user's.
 opti_oignon/data/plugin_data/
 
@@ -72,8 +79,27 @@ data/redteam_results/
 
 # --- Master key material (keyfile mode, K-01): never commit or back up ---
 data/.keyfile
+data/.keyfile.*
 # A temp of the key file, left only by a write killed outright: it may hold the key.
 data/..keyfile.tmp-*
+opti_oignon/data/.keyfile
+opti_oignon/data/.keyfile.*
+opti_oignon/data/..keyfile.tmp-*
+# The install's other keys and its certificates, in either data folder: the signing keys, the server's TLS files.
+data/.pqc_keypair*
+data/.veilid_signing_key*
+data/tls/
+data/*.key
+data/*.key.enc
+data/*.crt
+data/*.pem
+opti_oignon/data/.pqc_keypair*
+opti_oignon/data/.veilid_signing_key*
+opti_oignon/data/tls/
+opti_oignon/data/*.key
+opti_oignon/data/*.key.enc
+opti_oignon/data/*.crt
+opti_oignon/data/*.pem
 
 # --- ChromaDB vector persistence (may hold ingested personal documents) ---
 opti_oignon/data/project_chroma/

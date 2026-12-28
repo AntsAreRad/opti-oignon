@@ -468,6 +468,7 @@ def terminal(ctx: click.Context, folder: str, window: bool) -> None:
 def code(ctx: click.Context, task: str | None, folder: str, model: str | None, verify: bool, check: str,
          tries: int, whole: bool, keep: tuple[str, ...], contract: bool, think: str | None) -> None:
     """Give the agent tasks on a copy of a folder; nothing is written back without your yes."""
+    from .beside import replace_with, start_again
     from .code import (
         CodeSession,
         converse,
@@ -476,6 +477,7 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
         refused_folder,
         run_native,
         secrets_in,
+        too_large,
     )
 
     cfg = _get_config(ctx)
@@ -484,15 +486,19 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
         echo_error("oo code asks you questions: run it in a terminal, not from a pipe.", color=cfg.color)
         ctx.exit(2)
     root = Path(folder).expanduser().resolve()
+    why = refused_folder(root)
+    if why:
+        echo_error(why, color=cfg.color)
+        ctx.exit(2)
+    again = start_again(cfg.api_url)
+    if again:
+        click.echo("Opti-Oignon is not started: its server starts for this session, and stops with it.")
+        replace_with(again)
     program = native_program()
     if program is not None:
         ctx.exit(run_native(program, root, task, model=model or cfg.default_model or "", check=check.strip(),
                             verify=verify, whole=whole, tries=tries, api_url=cfg.api_url, color=cfg.color, keep=keep,
                             contract=contract, think=think or ""))
-    why = refused_folder(root)
-    if why:
-        echo_error(why, color=cfg.color)
-        ctx.exit(2)
     left_out = [] if whole else ignored_in(root)
     held = secrets_in(root, left_out)
     if held:
@@ -507,7 +513,7 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
     try:
         copied = session.open()
     except CLIClientError as exc:
-        echo_error(str(exc), color=cfg.color)
+        echo_error(too_large(root, left_out) if exc.status_code == 413 else str(exc), color=cfg.color)
         ctx.exit(1)
         return
     click.echo(f"{copied.get('copied_files', 0)} files copied from {root}. The agent works on the copy; "
@@ -527,8 +533,8 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
         while not session.leave():
             converse(session, None, _read)
     except (KeyboardInterrupt, click.Abort):
-        # No answer to the last question: nothing is lost on it.
-        echo_error("interrupted: the copy stays on the server, with its changes.", color=cfg.color)
+        # No answer to the last question: nothing is removed on it.
+        echo_error(f"interrupted: {session.left()}.", color=cfg.color)
         return
     session.close()
 

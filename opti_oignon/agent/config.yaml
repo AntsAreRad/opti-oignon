@@ -16,6 +16,13 @@ loop:
   # Run the bounded verifier after a successful run.
   verify: false
 
+notebook:
+  # Ask the model to write what it decides on lines of its own, and hand it
+  # those lines after a long run is shortened and in the next task of the
+  # workspace. Off: on small tasks it was not seen to help. The lines a run
+  # writes, and the failures that come back, are kept for the person either way.
+  enabled: false
+
 teacher:
   # Student-to-teacher escalation (teacher.EscalationPolicy).
   enabled: true

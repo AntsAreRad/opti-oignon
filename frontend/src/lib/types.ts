@@ -1573,6 +1573,8 @@ export interface SandboxCreateResponse {
 	isolation_backend: string;
 	degraded: boolean;
 	label?: string;
+	/** It outlives the server: kept encrypted on the disk. */
+	lasts?: boolean;
 }
 
 export interface SandboxInjectRequest {

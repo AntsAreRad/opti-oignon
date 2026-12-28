@@ -25,8 +25,13 @@ struct Told {
     said: Vec<String>,
     answers: Vec<bool>,
     commands: Vec<String>,
+    /// What a run left, and whether the conversation it goes on in has the workspace.
+    left: Value,
+    bound: bool,
     /// Raised while a check runs, as Ctrl+C does.
     stops: Option<Arc<AtomicBool>>,
+    /// What the server says of the copy: nothing, by default, as an older one.
+    lasts: Value,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +52,16 @@ impl Api for Fake {
         if path.ends_with("/diff") {
             return Ok(told.diff.clone());
         }
+        if path.starts_with("/api/sandbox/handover?") {
+            return Ok(json!({"handover": told.left}));
+        }
+        if path.starts_with("/api/sandbox/bind/") {
+            return Ok(json!({"session_id": if told.bound { "s1" } else { "" }}));
+        }
+        if path == "/api/sandbox/s1/notebook" {
+            return Ok(json!({"lines": [{"number": 2, "kind": "Open", "text": "the encoding.", "struck": ""},
+                                       {"number": 1, "kind": "Decided", "text": "one pass.", "struck": "taken back"}]}));
+        }
         assert!(path.contains("/preview/"), "{path}");
         Ok(json!({"content": "new\n", "size": 4}))
     }
@@ -58,7 +73,7 @@ impl Api for Fake {
             return Err("HTTP 409: no".into());
         }
         Ok(match path {
-            "/api/sandbox/create" => json!({"session_id": "s1"}),
+            "/api/sandbox/create" => json!({"session_id": "s1", "lasts": told.lasts}),
             "/api/conversations" => json!({"id": "c1"}),
             "/api/sandbox/execute" => {
                 let command = body["arguments"]["command"].as_str().unwrap();
@@ -309,4 +324,72 @@ fn co16_leaving_never_loses_the_work_unasked() {
     fake.0.borrow_mut().stops = Some(stop);
     assert_eq!(session.work("Fix it"), Ok("cancelled".into()));
     assert_eq!(fake.sent("/agent/run").len(), 1, "Ctrl+C during a check starts nothing again");
+}
+
+#[test]
+fn ho8_an_answer_that_was_lost_is_no_refusal() {
+    for bound in [true, false] {
+        let fake = Fake::default();
+        let mut session = fake.open(&place("ho8")).unwrap();
+        {
+            let mut told = fake.0.borrow_mut();
+            (told.left, told.bound) = (json!({"task": "Write it"}), bound);
+            told.refuses = "/api/sandbox/handover".into();
+        }
+        session.typed("/continue");
+        let deleted = fake.0.borrow().asked.iter().any(|(path, _)| path == "DELETE /api/conversations/c1");
+        assert_eq!((fake.sent("/agent/run").len(), deleted), (usize::from(bound), !bound));
+    }
+}
+
+#[test]
+fn co23_a_folder_too_large_says_what_weighs_and_which_projects_it_holds() {
+    let place = place("co23");
+    for (name, size) in [("old/a.zip", 3_000_000), ("work/one/.git/x", 10), ("work/one/main.py", 20), ("away/b.bin", 9_000_000),
+                         ("two/.git", 5), ("s\u{1b}[31m/c", 1_000_000), ("note.txt", 7), ("far/a/b/c/d/.git/x", 1)] {
+        let file = place.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::File::create(file).unwrap().set_len(size).unwrap();
+    }
+    std::os::unix::fs::symlink(place.join("old"), place.join("link")).unwrap();
+    let said = folder::too_large(&place, &["away".to_string()], folder::WEIGHED);
+    let lines: Vec<&str> = said.lines().collect();
+    assert!(lines[0].contains("is too large to copy") && !said.contains('\u{1b}'), "{said}");
+    assert!(!said.contains("away") && !said.contains("link"), "{said}");
+    assert_eq!(lines[1].split_whitespace().collect::<Vec<_>>(), ["3.0", "MB", "1", "file(s)", "old"]);
+    assert!(lines[2].starts_with("  1.0 MB"), "{said}");
+    assert_eq!(*lines.last().unwrap(), "Projects in it: two, work/one. Give one with --dir, or start oo code from it.");
+    assert!(folder::too_large(&place, &[], 3).lines().nth(1).unwrap().contains("at least"));
+}
+
+#[test]
+fn co22_what_becomes_of_the_copy_is_said() {
+    for (said, lasts) in [(json!(true), true), (json!(false), false), (Value::Null, false)] {
+        let fake = Fake::default();
+        fake.0.borrow_mut().lasts = said;
+        let session = fake.open(&place("co22")).unwrap();
+        assert_eq!(session.left().contains("the copy is kept"), lasts, "{}", session.left());
+        assert_eq!(session.left().contains("only as long as the server runs"), !lasts, "{}", session.left());
+    }
+}
+
+#[test]
+fn co20_a_server_that_is_not_started_is_said_so() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let said = oo_code::api::Http::new(&format!("http://{free}"), Duration::from_secs(5)).get("/x").unwrap_err();
+    assert!(said.starts_with("Opti-Oignon is not started") && said.contains("scripts/launch.sh"), "{said}");
+}
+
+#[test]
+fn nr3_the_notebook_is_shown_and_a_line_taken_back() {
+    let fake = Fake::default();
+    let mut session = fake.open(&place("nr3")).unwrap();
+    session.typed("/notes");
+    let said = fake.0.borrow().said.clone();
+    assert!(said.ends_with(&["#1 (taken back) Decided: one pass.".into(), "#2 Open: the encoding.".into()]), "{said:?}");
+    for asked in ["/notes drop ../x", "/notes x", "/notes drop 2"] {
+        session.typed(asked);
+    }
+    assert_eq!(fake.0.borrow().asked.iter().filter(|(path, _)| path.contains("/notebook")).count(), 1);
+    assert_eq!(fake.sent("/api/sandbox/s1/notebook/2/take-back").len(), 1);
 }

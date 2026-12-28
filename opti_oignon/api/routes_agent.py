@@ -199,6 +199,15 @@ _DOCUMENTS_NOTE = (
 )
 
 
+def _workspaces() -> Any:
+    """The module that holds the workspaces, or None where the sandbox is not installed."""
+    try:
+        from opti_oignon import sandbox_workspace
+    except ImportError:
+        return None
+    return sandbox_workspace
+
+
 class AgentRunManager:
     """Drives one agent run at a time and fans its events out to subscribers.
 
@@ -253,8 +262,70 @@ class AgentRunManager:
         # it was made in: in memory alone, until a run of that conversation takes its place.
         self._planning: str | None = None
         self._planned: dict[str, str] | None = None
+        # What the last run of each conversation left when it stopped before its end, with its task as it was typed
+        # (``agent.handover``): in memory, the oldest giving way, and beside its workspace when that one is kept.
+        self._left: dict[str, dict[str, Any]] = {}
+        # What the active run goes on from.
+        self._resumed: dict[str, Any] | None = None
+        # The conversations deleted since this process started: a run that was at work in one leaves nothing.
+        self._deleted: set[str] = set()
 
     # status / control
+
+    def left(self, conversation_id: str) -> dict[str, Any] | None:
+        """What the last run of ``conversation_id`` left to go on from; None while a run is at work."""
+        with self._lock:
+            kept = None if self._running else self._recall(conversation_id)
+            return None if kept is None else {"task": kept["task"], "why": kept["why"], **kept["left"].shown()}
+
+    def hand_over(self, conversation_id: str, to: str, move: Callable[[], Any]) -> bool:
+        """Give what ``conversation_id`` left to the conversation ``to``, once ``move`` has moved the workspace; no
+        run starts meanwhile. False when nothing was left, or a run is at work."""
+        with self._lock:
+            kept = None if self._running else self._recall(conversation_id)
+            if kept is None:
+                return False
+            move()
+            self._left.pop(conversation_id, None)
+            self._keep(to, kept)
+            return True
+
+    def _recall(self, conversation_id: str) -> dict[str, Any] | None:
+        """What is kept for ``conversation_id``, read beside its workspace when this process never held it."""
+        if not conversation_id or conversation_id in self._left:
+            return self._left.get(conversation_id)
+        from opti_oignon.agent import handover
+
+        workspaces = _workspaces()
+        held = workspaces.kept_handover(conversation_id) if workspaces is not None else None
+        left = handover.read(held.get("left")) if held is not None else None
+        if left is None:
+            return None
+        self._left[conversation_id] = {"task": str(held.get("task") or ""), "why": str(held.get("why") or ""),
+                                       "left": left}
+        return self._left[conversation_id]
+
+    def _keep(self, conversation_id: str, kept: dict[str, Any] | None) -> None:
+        """Keep it, or drop it with None, in memory and beside the workspace."""
+        self._left.pop(conversation_id, None)
+        if kept is not None:
+            self._left[conversation_id] = kept
+            while len(self._left) > _MOST_LEFT:
+                self._left.pop(next(iter(self._left)))
+        workspaces = _workspaces()
+        if workspaces is not None:
+            workspaces.keep_handover(
+                conversation_id, None if kept is None else {**kept, "left": kept["left"].kept()})
+
+    def forget(self, conversation_id: str) -> int:
+        """Forget what a deleted conversation's run left, and what one at work there will leave."""
+        with self._lock:
+            self._deleted.add(conversation_id)
+            return int(self._left.pop(conversation_id, None) is not None)
+
+    def unforget(self, conversation_id: str) -> None:
+        with self._lock:
+            self._deleted.discard(conversation_id)
 
     def planned(self, conversation_id: str) -> dict[str, str] | None:
         """The plan made in ``conversation_id``, with its task; None while a run is at work."""
@@ -274,6 +345,14 @@ class AgentRunManager:
     def is_running(self) -> bool:
         with self._lock:
             return self._running
+
+    def while_idle(self, do: Callable[[], Any]) -> bool:
+        """``do`` with no run at work, and none that starts meanwhile; False when one is."""
+        with self._lock:
+            if self._running:
+                return False
+            do()
+            return True
 
     @property
     def cancel_event(self) -> threading.Event:
@@ -319,6 +398,9 @@ class AgentRunManager:
             with self._lock:
                 if rnd > self._rounds:
                     self._rounds = rnd
+            if getattr(event, "kind", "") == "notebook":
+                # What it holds was read by earlier tasks: a proposal names it as read.
+                self._record_read("notebook")
             if getattr(event, "kind", "") == "tool_result":
                 self._note_read(getattr(event, "data", {}) or {})
             data = getattr(event, "data", {}) or {}
@@ -529,6 +611,7 @@ class AgentRunManager:
         brief: bool = False,
         think: str = "",
         skill: str = "",
+        resume: bool = False,
     ) -> dict[str, Any]:
         """Assemble and launch a run; refuse if one is already running.
 
@@ -539,7 +622,7 @@ class AgentRunManager:
         how this run works and which tool suits what (``agent.briefing``).
         ``think`` is the level its replies may think at (``agent.thinking``), told to the model before it starts.
         ``skill`` is the one the person named for this task (``agent.coding``); a name that is none of them starts
-        nothing.
+        nothing. With ``resume`` the run goes on from what this conversation's last one left (``agent.handover``).
 
         ``mode`` is what the caller asks for; the run gets the machine's mode
         when none is asked, and never a looser one. ``turn_origin`` is who
@@ -566,6 +649,9 @@ class AgentRunManager:
         with self._lock:
             if self._running:
                 return {"started": False, "reason": "already_running"}
+            left = self._recall(conversation_id) if resume else None
+            if resume and left is None:
+                return {"started": False, "reason": "nothing_left"}
             self._cancel.clear()
             self._rounds = 0
             self._stop_reason = ""
@@ -658,7 +744,7 @@ class AgentRunManager:
                     tool_set, rounds=agent_loop._clamp_rounds(max_rounds), limits=agent_loop.load_hardening_config(),
                     present=None if plan else briefing.programs(sandbox),
                     registry=registry if registry is not None else agent_skills.get_skill_registry(),
-                    verify=verify, plan=plan)
+                    verify=verify, plan=plan, beneath=briefing.one_folder(sandbox))
             if isinstance(model_client, _OllamaModelClient):
                 # A stop closes the request being answered, not only the next one.
                 model_client.stopped, model_client.think = self._cancel.is_set, think
@@ -666,6 +752,10 @@ class AgentRunManager:
                     prompt += "\n" + model_client.told()
             if to_follow:
                 prompt += f"\n\nFollow this skill for the task, step by step:\n\n{to_follow.strip()}"
+            if left is not None:
+                from opti_oignon.agent import handover
+
+                documents = [*handover.documents(left["left"], sandbox), *(documents or ())]
             if documents:
                 prompt += "\n\n" + _DOCUMENTS_NOTE
             if mycelium_card:
@@ -726,6 +816,9 @@ class AgentRunManager:
         with self._lock:
             self._journal = journal
             self._planning = task if plan else None
+            self._resumed = left
+            if left is None and not plan and conversation_id:
+                self._keep(conversation_id, None)
             if self._planned is not None and self._planned["conversation_id"] == conversation_id:
                 self._planned = None
         self._thread = threading.Thread(target=self._run, kwargs=kwargs, daemon=True)
@@ -752,6 +845,7 @@ class AgentRunManager:
                 if self._planning is not None and self._stop_reason == "done" and text:
                     self._planned = {"task": self._planning, "plan": text,
                                      "conversation_id": str(kwargs.get("conversation_id") or "")}
+            self._keep_left(result, kwargs)
             self._teacher_post_run(result)
         except BaseException:  # the loop is built not to raise; be defensive anyway
             if journal is not None:
@@ -768,6 +862,26 @@ class AgentRunManager:
                 self._mapped = False
                 self._first_answer = None
                 self._second_kept = False
+
+    def _keep_left(self, result: Any, given: dict[str, Any]) -> None:
+        """Keep what a run that stopped before its end leaves; one that is done leaves nothing, and one that stopped
+        before it did anything leaves what it had started from."""
+        conversation = str(given.get("conversation_id") or "")
+        with self._lock:
+            planning, resumed = self._planning is not None, self._resumed
+        if not conversation or planning:
+            return
+        why, left = str(getattr(result, "stop_reason", "")), getattr(result, "handover", None)
+        if resumed is not None and why != "done":
+            from opti_oignon.agent import handover
+
+            left = handover.joined(resumed["left"], left, given.get("sandbox"))
+        with self._lock:
+            if conversation in self._deleted:
+                return
+            # The task as this run was given it: the person may have added to it when they had it gone on with.
+            task = str(given.get("task") or "")
+            self._keep(conversation, None if why == "done" or left is None else {"task": task, "why": why, "left": left})
 
     def _detach_owned_sandbox(self) -> None:
         """Release the conversation-bound session, never destroying it.
@@ -933,6 +1047,17 @@ def get_run_manager() -> AgentRunManager:
     return _MANAGER
 
 
+def forget_conversation(conversation_id: str) -> int:
+    """What a deleted conversation's agent run left is forgotten; 1 when there was some."""
+    return _MANAGER.forget(conversation_id) if _MANAGER is not None else 0
+
+
+def unforget_conversation(conversation_id: str) -> None:
+    """The conversation stays after all, or came back under its id: what its runs leave is kept again."""
+    if _MANAGER is not None:
+        _MANAGER.unforget(conversation_id)
+
+
 def reset_run_manager() -> None:
     global _MANAGER
     _MANAGER = None
@@ -957,6 +1082,7 @@ class _OllamaModelClient:
         self._window: int | None = None
         self._asked = False
         self.prompt_tokens: int | None = None
+        self.cut = False
         # What a reply may think (``agent.thinking``), the run's stop, and the thought the last reply was ended for.
         self.think: str = ""
         self.stopped: Callable[[], bool] | None = None
@@ -976,7 +1102,7 @@ class _OllamaModelClient:
         window = self.context_window()
         client = ModelStreamClient(self._model, host=self._host, **({"num_ctx": window} if window else {}))
         yield from self._answer(client, messages, tools, window)
-        self.prompt_tokens = client.prompt_tokens
+        self.prompt_tokens, self.cut = client.prompt_tokens, getattr(client, "cut", False)
         if self.prompt_tokens and self.thought is not None:
             # The count is of a request that carried the thought back, which the conversation does not keep.
             from opti_oignon.agent.compaction import CHARS_PER_TOKEN
@@ -984,10 +1110,16 @@ class _OllamaModelClient:
             self.prompt_tokens = max(1, int(self.prompt_tokens - self.thought["handed"] / CHARS_PER_TOKEN))
 
     def told(self) -> str:
-        """What a model working through this client is told of its thought, before it starts."""
-        from opti_oignon.agent import thinking
+        """What a model working through this client is told of its thought and its notebook, before it starts."""
+        from opti_oignon.agent import forecast, notebook, thinking
 
-        return thinking.told(self.think, self.context_window()) if self.think else ""
+        if not self.think:
+            return ""
+        window = self.context_window()
+        # A run whose window nobody knows keeps no notebook.
+        noted = window and notebook.handed()
+        return "\n".join(filter(None, (
+            thinking.told(self.think, window), notebook.TOLD if noted else "", forecast.TOLD if window else "")))
 
     def _answer(self, client: Any, messages: list[dict[str, Any]], tools: Any, window: int | None) -> list[Any]:
         """One reply, whole. A thought past its budget is ended, handed back, and acted on without another; a model
@@ -1013,6 +1145,8 @@ class _OllamaModelClient:
         return said
 
 
+# The conversations whose last run's handover is kept.
+_MOST_LEFT = 20
 # The most context a run asks for, and the least worth asking for: below it the engine's default is no worse.
 _AGENT_WINDOW = 32768
 _LEAST_WINDOW = 4096
@@ -1375,6 +1509,7 @@ try:
         brief: bool = True
         think: Literal["off", "low", "medium", "high"] = "medium"
         skill: str = ""
+        resume: bool = False
 
     def _require_agent() -> None:
         if not _AGENT_OK:
@@ -1439,6 +1574,8 @@ try:
             extra["think"] = request.think
         if getattr(request, "skill", ""):
             extra["skill"] = request.skill
+        if getattr(request, "resume", False) is True:
+            extra["resume"] = True
         result = manager.start(
             request.task,
             model_client=model_client,

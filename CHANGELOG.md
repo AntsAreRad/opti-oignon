@@ -11,6 +11,39 @@ package costs.
 
 ### Added
 
+- A GGUF file runs with words written ahead and checked by the model itself:
+  those it repeats from its context, and those a file made for it guesses. On a
+  27B, 3.5 times faster to give a corrected file back, 1.35 on new code, 1.09 on
+  free thinking. `llama_server.write_ahead` turns it off; a server that cannot
+  do it serves as before (contract GG11).
+- `per_model_overrides` in `backends.yaml`, documented and never read, chooses
+  the engine of a model. A model of Ollama's given to `llama_server` runs there
+  from Ollama's own file, with its settings (contracts GG12, GG12b).
+- `oo code` works with the application closed: it starts the server for the
+  session and stops it at the end (contracts CO21, UL16).
+- An agent run is told when the user's files are all in one folder of its
+  workspace, and a path given from inside it is answered with where it is
+  (contract BF6).
+- What the agent noted in a workspace can be read, and a line that no longer
+  stands taken back, on the Agent page and with `/notes` in `oo code`
+  (contracts NR1-NR3).
+- An agent run may say how a command will end before it runs it; the harness
+  compares, tells the model when it was wrong, and keeps a row of each round in
+  the workspace (contracts FC1-FC5).
+- An agent run whose thread has no room left is told so and wraps up; what it
+  did, what it decided and what comes next are kept, and it goes on in a new
+  chat with the same files, from the Agent page or with `/continue` in
+  `oo code`. A reply the engine cut for want of room is no longer taken for the
+  answer.
+- A run keeps a notebook for you to read: what its replies say they decided, and
+  why, what failed and what is open, taken by rule, dated, and set beside what
+  the run had just seen; `/undo` takes it back with the copy. A command that
+  fails twice the same way is noted without the model, and a run whose rounds
+  bring nothing new is told so, then ended. With `notebook.enabled` in
+  `opti_oignon/agent/config.yaml` the model is asked for these lines, and handed
+  them as untrusted data in the record of a long run and in the next task; it is
+  off, for a small trial did not show that it works better with them (contracts
+  NB1-NB12).
 - The agent page offers how long the model may think, the coding skills by plain
   names, and a plan alone, shown to be read and then done for the task and the
   chat it was made for: the server keeps it until then (contracts AR1-AR9). The
@@ -29,6 +62,8 @@ package costs.
   `/skill NAME TASK` gives one to a task in `oo code`, and the agent can open
   them itself. Every run that can write is told briefly how code is written
   here: a test seen red first, small steps, the whole suite at the end.
+- `oo code` says what weighs in a folder too large to copy, and which projects
+  it holds, instead of the server's own refusal (contract CO23).
 - `oo code` says what a check that passes saw of the work (contracts IM1-IM10).
   The check is run again without the change, then without each file of it: a
   check that passes all the same is said not to show the work. So is one that
@@ -4903,6 +4938,13 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- [SECURITY] Git ignores every key and certificate the application writes in its
+  data folders. A signing key showed as a new file to commit (contract LS7).
+- Opening the application no longer changes files of the repository: the
+  choice made in the first-run dialog has a file of its own instead of the
+  shipped presets', and the person's settings files are ignored by git and no
+  longer shipped, the application starting without them (contracts FU6b,
+  FU6c).
 - [SECURITY] A web search that was not allowed stays so for the whole message.
   The chat's own search sends the typed words alone and so asks no leave:
   a pipeline whose first step had its search denied could look pages up at its

@@ -17,8 +17,10 @@ _CHARS = 4
 _WORDS = 0.75
 # Past its budget a thought is ended at a paragraph's end; past these parts of it, at a line's end, then anywhere.
 _TO_A_LINE, _ANYWHERE = 1.25, 1.5
-ACT = ("That is enough thought for this reply. Do now what was asked, with what you have: the next small step, or the "
-       "answer. What is still open can be settled later.")
+_ENOUGH = "That is enough thought for this reply"
+ACT = ("Do now what was asked, with what you have: the next small step, or the answer. What is still open can be settled "
+       "later.")
+_NOTED = "; it is not kept. Write first what it settled, one line each: 'Decided: ... because ...'."
 
 
 def budget(level: str, window: int | None) -> int:
@@ -71,4 +73,7 @@ class Budget:
 
 def handed_back(thought: str) -> dict[str, str]:
     """The message that gives the model its thought back, whole, and asks it to act."""
-    return {"role": "user", "content": f"Your thoughts on this step so far:\n\n{thought.strip()}\n\n{ACT}"}
+    from opti_oignon.agent import notebook
+
+    asked = f"{_ENOUGH}{_NOTED if notebook.handed() else '.'} {ACT}"
+    return {"role": "user", "content": f"Your thoughts on this step so far:\n\n{thought.strip()}\n\n{asked}"}

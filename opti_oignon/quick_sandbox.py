@@ -602,16 +602,19 @@ class QuickSandboxManager:
             # Return existing active session (unless a binding points it
             # at a different workspace: the binding takes priority).
             existing = self._sessions.get(rid)
+            if bound_sandbox_id is None and self._given_away(rid):
+                # Its own workspace went to another chat, which goes on in it.
+                self._sessions.pop(rid, None)
+                raise QuickSandboxFull("its workspace went to another chat: start a new one to work in another")
             if existing is not None and not existing.expired:
-                if (
-                    bound_sandbox_id is not None
-                    and existing.bound_sandbox_id != bound_sandbox_id
+                if existing.bound_sandbox_id != bound_sandbox_id and (
+                    bound_sandbox_id is not None or self._given_away(existing.bound_sandbox_id)
                 ):
                     existing.put_away()
                     del self._sessions[rid]
                     logger.info(
                         "Quick sandbox rebinding %s to workspace %s",
-                        rid, bound_sandbox_id,
+                        rid, bound_sandbox_id or "none",
                     )
                 else:
                     existing.hand_out()
@@ -652,6 +655,12 @@ class QuickSandboxManager:
             session.hand_out()
             self._sessions[rid] = session
             return session
+
+    def _given_away(self, sandbox_id: str | None) -> bool:
+        """Whether this workspace is attached to a chat, asked for one that has none attached."""
+        held = self._mgr.get_session(sandbox_id) if self._mgr is not None and sandbox_id else None
+        chat = getattr(held, "bound_conversation_id", None)
+        return isinstance(chat, str) and bool(chat) and chat != sandbox_id
 
     def _attached_and_saved(self, conversation_id: str) -> str | None:
         """The workspace that was attached to this conversation and put away since, opened again."""

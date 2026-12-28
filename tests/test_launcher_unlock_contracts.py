@@ -86,6 +86,13 @@ dev server -- every package of ``node_modules`` -- and to the browser.
   * UL14 -- ``scripts/dev_backend.sh`` finds the project root without running a program, wherever it is started
     from and however it is named, runs no program but the server -- ``python3 -m uvicorn`` on 127.0.0.1:8001,
     given 10 s to end its connections once told to stop --, and ``--help`` prints its header alone.
+  * UL16 -- ``launch.sh --with COMMAND`` starts the backend alone and runs the command on the terminal, from where it
+    was called, without the secrets: Ctrl+C is the command's, its status is the launcher's, and the backend stops
+    with it, once no other one holds it.
+  * UL17 -- the window of the ``oo code`` that started the backend closed, another one keeps it: it stops when that
+    one ends, or at once on a TERM; the same where the session has no runtime folder.
+  * UL15 -- ``launch.sh`` takes no ``python3`` that lacks what the app needs, though it finds the package in the
+    project's root: a conda base is looked for, and what is missing is said before anything starts.
 
 The gate is loaded through the shared isolation window, its key files under ``tmp_path``. ``launch.sh`` runs as it
 is in ``bwrap`` with a network and a process tree of its own -- its ports are free there whatever runs on this
@@ -610,18 +617,24 @@ class _Term:
 
 
 def _launch(tmp_path: Path, *, env=None, tty=True, prelude="", hosts=None, pipe=None, reader="/usr/bin/cat",
-            ctty=False, linger=None, own_proc=True, shell=None):
+            ctty=False, linger=None, own_proc=True, shell=None, beside=()):
     """Run the launcher as its desktop icon does -- by its own first line -- or by ``shell``, in its own network and
     process tree, on a pseudo-terminal unless ``tty`` is False --
     its controlling terminal with ``ctty``; ``hosts`` is the /etc/hosts it sees; ``pipe``, a file its output goes
     to through ``reader``, in its group; ``linger``, seconds the process tree outlives the launcher, whose status is
-    then noted in ``status``; ``own_proc`` False, this machine's /proc instead of one of its own."""
+    then noted in ``status``; ``own_proc`` False, this machine's /proc instead of one of its own; ``beside``, the
+    command given to run beside the backend alone."""
     environ = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path / "home"), "LANG": "C.UTF-8"}
     environ.update(env or {})
     launcher = shlex.quote(str(tmp_path / "root" / "scripts" / "launch.sh"))
     if shell is not None:
         launcher = f"{shell} {launcher}"
+    if beside:
+        launcher += " --with " + shlex.join(beside)
     run = "setsid -c -w" if ctty else "setsid -w"
+    if beside:
+        # Heard as in a terminal: a job a script put in the background hands its children a deaf Ctrl+C.
+        run = "env --default-signal=INT " + run
     if pipe is not None:
         # The pipeline's own shell outlives a signal, as an interactive shell does: the launcher and the reader
         # take it with their own dispositions.
@@ -1758,3 +1771,114 @@ def test_ul10_the_python_launcher_shows_why_the_backend_stopped(tmp_path, monkey
         assert did.code == 1 and [(pid, sig) for pid, sig, _when in did.groups] == [
             (did.backend_proc.pid, signal.SIGTERM)], frontend
         assert said.index("Backend stopped.") < said.index(f"[ERR] {error}"), frontend
+
+
+def test_ul15_a_python_without_what_the_app_needs_is_not_taken(tmp_path):
+    """From the project's root any python3 imports the package itself, the system's one a desktop icon meets too."""
+    root, bin_, base = tmp_path / "root", tmp_path / "bin", tmp_path / "miniconda3" / "etc" / "profile.d"
+    for folder in (root / "scripts", root / "opti_oignon", bin_, base):
+        folder.mkdir(parents=True)
+    shutil.copy2(REPO / "scripts" / "launch.sh", root / "scripts" / "launch.sh")
+    (root / "opti_oignon" / "__init__.py").write_text("", encoding="ascii")
+    (base / "conda.sh").write_text(f"conda() {{ touch '{tmp_path}/activated'; }}\n", encoding="ascii")
+    (bin_ / "python3").write_text(f"#!/bin/bash\nexec '{sys.executable}' -S \"$@\"\n", encoding="ascii")
+    (bin_ / "python3").chmod(0o755)
+    ran = subprocess.run([str(root / "scripts" / "launch.sh")], stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, timeout=30,
+                         env={"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "LANG": "C.UTF-8"})
+    assert (tmp_path / "activated").exists(), "the environment that has what the app needs is not looked for"
+    assert ran.returncode == 1 and "cannot import all of what Opti-Oignon needs" in ran.stderr, ran.stderr
+    assert f"{bin_}/python3" in ran.stderr and "Starting" not in ran.stdout
+
+
+def test_ul16_a_command_runs_beside_a_backend_of_its_own(tmp_path, bwrap):
+    def beside(name, prelude="", **stubs):
+        base = tmp_path / name
+        base.mkdir()
+        notes = _stubs(base, **stubs)
+        (base / "run" / "oo").mkdir(parents=True)
+        command = base / "command.sh"
+        command.write_text(f"""#!/bin/bash
+trap 'echo interrupted >> {notes}/command' INT
+pwd > {notes}/pwd; /usr/bin/env > {notes}/command.environ
+(exec 3<>/dev/tcp/127.0.0.1/8001) && echo 'it answers'
+until read -r line; do :; done
+exit 5
+""", encoding="ascii")
+        command.chmod(0o755)
+        proc, term = _launch(base, ctty=True, prelude=prelude.replace("@RUN@", str(base / "run")),
+                             env={"XDG_RUNTIME_DIR": str(base / "run")}, beside=[str(command)])
+        return base, notes, proc, term
+
+    base, notes, proc, term = beside("alone")
+    try:
+        term.expect(PROMPT)
+        term.send(PHRASE + "\n")
+        term.expect("it answers")
+        # Pressed again until it is heard: a shell that is only about to read its line keeps the first for later.
+        _until(lambda: (notes / "command").exists() or term.send("\x03"), "the command's Ctrl+C")
+        assert _note(notes, "backend.events") is None, "Ctrl+C in the command stopped the server"
+        term.send("done\n")
+        assert _end(proc, term) == 5
+    finally:
+        _end(proc, term, grace=0)
+    _stopped(notes, "backend")
+    assert _raw(notes, "backend.env") == PHRASE and PHRASE not in _raw(notes, "command.environ")
+    assert _raw(notes, "pwd") == os.getcwd(), "the command does not start where it was called"
+    assert not (notes / "frontend.env").exists() and not (notes / "xdg.log").exists()
+    assert not list((base / "run").glob("oo-server.*")), "the server's output is left behind"
+    # Another one uses the server: it is not taken from under it.
+    base, notes, proc, term = beside("shared", wrapped="3", prelude=(
+        "/usr/bin/flock -s @RUN@/oo/server.lock /bin/bash -c 'until [ -e @RUN@/over ]; do sleep 0.1; done' & "))
+    try:
+        term.expect("it answers")
+        term.send("done\n")
+        term.expect("Another oo code still uses this server")
+        time.sleep(1)
+        assert _note(notes, "backend.events") is None, "the server is stopped under another session"
+        (base / "run" / "over").touch()
+        assert _end(proc, term) == 5
+    finally:
+        _end(proc, term, grace=0)
+    _stopped(notes, "backend")
+    # A server that cannot start is said with its own words, and nothing waits for a key.
+    _base, notes, proc, term = beside("dies", wrapped="3", backend="dies")
+    try:
+        term.expect("stand-in backend: it cannot start")
+        assert _end(proc, term) == 1 and not (notes / "pwd").exists()
+    finally:
+        _end(proc, term, grace=0)
+
+
+def test_ul17_a_closed_window_does_not_stop_the_other_session(tmp_path, bwrap):
+    def opened(name, env, held):
+        base = tmp_path / name
+        base.mkdir()
+        notes = _stubs(base, wrapped="3")
+        (base / held).mkdir(parents=True)
+        command = base / "command.sh"
+        command.write_text("#!/bin/bash\n(exec 3<>/dev/tcp/127.0.0.1/8001) && echo 'it answers'\nread -r line\n", encoding="ascii")
+        command.chmod(0o755)
+        others = (f"/usr/bin/flock -s {base / held}/server.lock /bin/bash -c 'until [ -e {base}/over ]; do sleep 0.1; done' & "
+                  f"(until [ -e {base}/term ]; do sleep 0.1; done; "
+                  "/usr/bin/pkill -TERM -xf '[^ ]*bash -p [^ ]*launch.sh --with .*') & ")
+        proc, term = _launch(base, ctty=True, prelude=others, env=env(base), beside=[str(command)])
+        term.expect("it answers")
+        return base, notes, proc, term
+
+    def runtime(base):
+        return {"XDG_RUNTIME_DIR": str(base / "run")}
+
+    for name, env, held, ends, status in (("closed", runtime, "run/oo", "over", 129), ("told", runtime, "run/oo", "term", 143),
+                                          ("no-runtime", lambda base: {"TMPDIR": str(base)}, "home/.cache/oo", "over", 129)):
+        base, notes, proc, term = opened(name, env, held)
+        try:
+            os.close(term.master)
+            term.closed = True
+            time.sleep(1.5)
+            assert proc.poll() is None and _note(notes, "backend.events") is None, f"{name}: the other session lost its server"
+            (base / ends).touch()
+            assert _end(proc, term) == status, name
+        finally:
+            _end(proc, term, grace=0)
+        _stopped(notes, "backend")

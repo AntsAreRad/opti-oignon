@@ -6,6 +6,9 @@ The first request for it starts llama-server on it; a request for another file s
 is in memory at a time. It stops when no request came for ``idle_minutes``, at the emergency stop, and when this
 process ends, however it ends.
 
+A model of Ollama's that ``per_model_overrides`` gives to this engine runs here too: Ollama says which file it is and
+with what settings, and the file stays Ollama's.
+
 A llama-server someone else started on the configured address is used as before (``LlamaServerBackend``): it says what
 it serves, and nothing here starts, stops or restarts it. The servers started here listen on a free port of their own,
 so two processes of the application never take each other's for one started by hand.
@@ -45,6 +48,25 @@ logger = logging.getLogger(__name__)
 
 # Where a llama-server is looked for when the configuration names none and the PATH holds none: Ollama ships its own.
 BESIDE_OLLAMA = ("/usr/local/lib/ollama/llama-server", "/usr/lib/ollama/llama-server", "/opt/ollama/lib/ollama/llama-server")
+# Words written ahead and checked by the model itself, several at a time: those it repeats from its context, and those
+# a file that carries a head for it guesses (``<architecture>.nextn_predict_layers``). The words kept are the model's own;
+# two it finds as good as each other may change places, as with any other grouping of its arithmetic.
+AHEAD, AHEAD_BY_HEAD, AHEAD_WORDS = "ngram-map-k", "draft-mtp", "3"
+# What a server that knows none of it says as it ends, and what one says that has no room left, or no use, for it:
+# the file is served again without.
+_UNKNOWN = (re.compile(r"\b(?:invalid|unknown|unrecognized|unsupported)\b", re.I), re.compile(r"--spec-|speculative", re.I))
+_FAILED = (re.compile(r"\b(?:fail|error|unable)", re.I), re.compile(r"\b(?:draft|mtp)\b", re.I))
+_NO_ROOM = re.compile(r"out of memory|failed to allocate|unable to allocate", re.I)
+# What a model's own settings may say of how it is sampled, beside where it stops.
+_SETTINGS = ("temperature", "top_p", "top_k", "min_p", "seed", "repeat_penalty", "presence_penalty", "frequency_penalty")
+# The memory of a guessing head's own state, in GB (240 MB measured on a 27B).
+_HEAD_GB = 0.25
+# How long what Ollama said of a model is kept (made again under its name, it is another file); how long its answer is
+# waited for, and how long after none it is asked again; how long it has to let go of a model.
+_SAID_FOR_S = 30.0
+_ANSWER_WITHIN_S = 5.0
+_ASK_AGAIN_S = 10.0
+_LET_GO_WITHIN_S = 60.0
 # How long a file may take to load, and a prompt to be read before its first word: a large one on the processor.
 LOAD_WITHIN_S = 900.0
 FIRST_WORD_WITHIN_S = 1800.0
@@ -97,6 +119,59 @@ def in_order(messages: list[dict]) -> list[dict]:
     return out
 
 
+def _instructions(said: str) -> Iterator[tuple[str, str, str]]:
+    """The instructions of a Modelfile as Ollama writes it: the word, the name a PARAMETER or a MESSAGE gives, and the
+    value. One that opens on a quote, single or triple, runs to the line that ends on it."""
+    lines = said.split("\n")
+    at = 0
+    while at < len(lines):
+        word, _, value = lines[at].strip().replace("\t", " ").partition(" ")
+        at += 1
+        if not word or word.startswith("#"):
+            continue
+        word, name = word.upper(), ""
+        if word in ("PARAMETER", "MESSAGE"):
+            name, _, value = value.strip().partition(" ")
+        value = value.strip()
+        mark = '"""' if value.startswith('"""') else '"' if value.startswith('"') else ""
+        if mark:
+            held, after = [value], at
+            while not (held[-1].rstrip().endswith(mark) and (len(held) > 1 or len(value) >= 2 * len(mark))) and after < len(lines):
+                held.append(lines[after])
+                after += 1
+            text = "\n".join(held).rstrip()
+            # One that nothing closes is a line as it stands.
+            if text.endswith(mark) and len(text) >= 2 * len(mark):
+                value, at = text[len(mark):-len(mark)], after
+        yield word, name, value
+
+
+def read_modelfile(said: str) -> tuple[str, dict] | None:
+    """The one GGUF file a model of Ollama's is, and its settings by their names in a request, its ``system`` words
+    among them; None for a model that is more than one file (a projector, an adapter) or opens on messages of its own,
+    and for one whose file is not in Ollama's own store."""
+    files, settings = [], {}
+    for word, name, value in _instructions(said):
+        if word in ("ADAPTER", "MESSAGE"):
+            return None
+        if word == "FROM":
+            files.append(value)
+        elif word == "SYSTEM" and value.strip():
+            settings["system"] = value
+        elif word == "PARAMETER":
+            if name == "stop":
+                settings.setdefault("stop", []).append(value)
+            elif name in _SETTINGS or name in ("num_ctx", "num_predict"):
+                try:
+                    settings[name] = int(value) if re.fullmatch(r"-?\d+", value) else float(value)
+                except ValueError:
+                    continue
+    # os.path's question, not Path's: a folder that may not be entered holds no file for us, and raises nothing.
+    if len(files) != 1 or re.search(r"/blobs/sha256-[^/]+$", files[0]) is None or not os.path.isfile(files[0]):
+        return None
+    return files[0], settings
+
+
 def parts_of(path: Path) -> list[Path]:
     """The files the model at ``path`` is made of: itself, and those that follow a first part."""
     first = re.fullmatch(r"(.+-)00001(-of-\d{5}\.gguf)", path.name, re.IGNORECASE)
@@ -115,6 +190,27 @@ def _weight(path: Path) -> int:
         return 0
 
 
+def _asks_for_pins() -> bool:
+    """Whether a file that is not pinned is refused now: a model of Ollama's is pinned by its name there, not by its
+    file, and stays with Ollama, which checks it."""
+    try:
+        from .model_provenance import ENFORCE, enforcement_mode
+
+        return enforcement_mode(mode=_engine._live_mode()) == ENFORCE
+    except Exception:  # noqa: BLE001 - what cannot be read is taken for the strict one
+        logger.warning("the provenance mode could not be read: Ollama's models stay with Ollama", exc_info=True)
+        return True
+
+
+def _no_room(line: str) -> bool:
+    """Whether a line of the server says it has no room for guessing ahead, or failed at it."""
+    return bool(_NO_ROOM.search(line)) or all(word.search(line) for word in _FAILED)
+
+
+class _EndedError(RuntimeError):
+    """The server ended before it answered: not a wait too long, nor a stop."""
+
+
 class GgufServerBackend(LlamaServerBackend):
     """``LlamaServerBackend`` over a server this process starts on the file a request names."""
 
@@ -122,13 +218,23 @@ class GgufServerBackend(LlamaServerBackend):
     RUNS_FILES = True
 
     def __init__(self, host: str = "http://127.0.0.1:8080", timeout_s: float = 5.0, *, model_dirs: list[str] | None = None,
-                 binary: str | None = None, n_ctx: int = 8192, idle_minutes: float = 30.0):
+                 binary: str | None = None, n_ctx: int = 8192, idle_minutes: float = 30.0, ahead: bool = True,
+                 lent: list[str] | None = None, lender: Any = None):
         self._up: tuple[subprocess.Popen, Path, int, str] | None = None
+        # The name the file served now was last asked by, as the governor will look for it.
+        self._as = ""
         super().__init__(host=host, timeout_s=timeout_s)
         self._dirs = [Path(d).expanduser() for d in (model_dirs or [])]
         self._binary = binary
         self._n_ctx = max(512, int(n_ctx))
         self._idle_s = max(0.0, float(idle_minutes) * 60.0)
+        self._ahead = ahead
+        self._heads = True
+        # The names of Ollama's models that run here, and the engine that says what they are.
+        self._lent = [_engine.ollama_name(name) for name in lent or []]
+        self._lender = lender
+        self._lent_said: dict[str, tuple[float, tuple[Path, dict] | None]] = {}
+        self._asking: dict[str, tuple[threading.Thread, list]] = {}
         self._key = secrets.token_hex(16)
         # Held while a file is loaded or changed, and to count the requests on the one served.
         self._turn = threading.Condition()
@@ -138,6 +244,7 @@ class GgufServerBackend(LlamaServerBackend):
         self._said: deque[str] = deque(maxlen=60)
         # Raised by a stop: a request that came before it, waiting or loading, ends there.
         self._stops = 0
+        self._let_go: dict[str, int] = {}
         self._read: dict[tuple, dict] = {}
 
     @property
@@ -154,6 +261,54 @@ class GgufServerBackend(LlamaServerBackend):
     # -- what is here ------------------------------------------------------
 
     def files(self) -> dict[str, Path]:
+        """The models that run here, by name: those of the model directories, then Ollama's that were given to it."""
+        found = self.own_files()
+        for name in self._lent:
+            said = self._said_of(name)
+            if said is not None:
+                found.setdefault(name, said[0])
+        return found
+
+    def _file(self, model: str) -> Path | None:
+        """The file ``model`` is. Ollama is asked for a model of its own alone, never for the user's files."""
+        said = self._said_of(model)
+        return said[0] if said is not None else self.own_files().get(model)
+
+    def _said_of(self, model: str) -> tuple[Path, dict] | None:
+        """The file and the settings of a model of Ollama's given to this engine; None when it cannot run here."""
+        name = _engine.ollama_name(model)
+        if name not in self._lent or self._lender is None or _asks_for_pins():
+            return None
+        until, said = self._lent_said.get(name, (0.0, None))
+        if time.monotonic() < until:
+            return said
+        _answered, info = self._ask_lender(name, lambda: self._lender.model_info(name))
+        if info is None:
+            # Ollama does not answer, or no longer has it: what is known holds as long as the file is there, and it is
+            # not asked again at once.
+            said = said if said is not None and os.path.isfile(said[0]) else None
+            self._lent_said[name] = (time.monotonic() + _ASK_AGAIN_S, said)
+            return said
+        read = read_modelfile(str((info.extra or {}).get("modelfile") or ""))
+        said = (Path(read[0]), read[1]) if read is not None and self._header(Path(read[0])).get("template") else None
+        if said is None:
+            logger.warning("%s cannot run in this engine: it is not one file that says how it is spoken to", name)
+        self._lent_said[name] = (time.monotonic() + _SAID_FOR_S, said)
+        return said
+
+    def _ask_lender(self, key: str, call: Callable[[], Any]) -> tuple[bool, Any]:
+        """Whether Ollama answered ``call`` in time, and its answer. One that hangs is asked once at a time: its
+        client bounds the connection, not the answer."""
+        asking = self._asking.get(key)
+        if asking is None or not asking[0].is_alive():
+            heard: list[Any] = []
+            asking = (threading.Thread(target=lambda: heard.append(call()), daemon=True, name="ollama-says"), heard)
+            self._asking[key] = asking
+            asking[0].start()
+        asking[0].join(_ANSWER_WITHIN_S)
+        return bool(asking[1]), asking[1][0] if asking[1] else None
+
+    def own_files(self) -> dict[str, Path]:
         """The models of the model directories, by file name; the first directory wins a name."""
         found: dict[str, Path] = {}
         for folder in self._dirs:
@@ -188,6 +343,7 @@ class GgufServerBackend(LlamaServerBackend):
                     "family": meta.architecture, "quantization": meta.quantization_name, "context": meta.context_length,
                     "pooled": meta.metadata.get(f"{arch}.pooling_type") is not None or "bert" in arch,
                     "template": template if isinstance(template, str) else "",
+                    "head": bool(meta.metadata.get(f"{arch}.nextn_predict_layers")),
                 }
             except Exception as exc:  # noqa: BLE001 - an unreadable file is listed, and its load says why it fails
                 logger.warning("%s could not be read: %s", path.name, exc)
@@ -207,7 +363,7 @@ class GgufServerBackend(LlamaServerBackend):
             return False
         if self._process() is not None or super().health_check():
             return True
-        return self._startable() is None and bool(self.files())
+        return self._startable() is None and bool(self._lent or self.own_files())
 
     def _startable(self) -> str | None:
         """Why no server can be started here, or None."""
@@ -221,16 +377,18 @@ class GgufServerBackend(LlamaServerBackend):
     def list_models(self) -> list[BackendModelInfo] | None:
         if self._someone_elses():
             return super().list_models()
-        return [self._info(path) for path in self.files().values()]
+        # Those of Ollama's are in its own list.
+        return [self._info(path, name) for name, path in self.own_files().items()]
 
     def model_info(self, model_name: str) -> BackendModelInfo | None:
         if self._someone_elses():
             return super().model_info(model_name)
-        path = self.files().get(model_name)
-        return None if path is None else self._info(path)
+        path = self._file(model_name)
+        return None if path is None else self._info(path, model_name)
 
-    def _info(self, path: Path) -> BackendModelInfo:
+    def _info(self, path: Path, name: str) -> BackendModelInfo:
         info = _engine._parse_gguf_filename(path)
+        info.name = name
         header = self._header(path)
         info.backend = self.name
         info.family = header.get("family")
@@ -241,7 +399,7 @@ class GgufServerBackend(LlamaServerBackend):
 
     def capabilities(self, model: str) -> tuple | None:
         """What the file says the model does, in Ollama's words; None when it cannot be read or is not one here."""
-        path = self.files().get(model)
+        path = self._file(model)
         header = self._header(path) if path is not None else {}
         if not header:
             return None
@@ -255,43 +413,66 @@ class GgufServerBackend(LlamaServerBackend):
             known.append("thinking")
         return tuple(known)
 
-    def _context(self, path: Path, asked: Any = None) -> int:
-        """The context to load ``path`` with: the one asked, else the configured one, never more than it was made for."""
-        wanted = asked if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0 else self._n_ctx
+    def _context(self, path: Path, asked: Any = None, own: Any = None) -> int:
+        """The context to load ``path`` with: the one asked, else the model's ``own``, else the configured one, never
+        more than it was made for."""
+        wanted = asked if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0 else (
+            own if isinstance(own, int) and own > 0 else self._n_ctx)
         most = self._header(path).get("context")
         return min(wanted, most) if isinstance(most, int) and most > 0 else wanted
+
+    def _settings(self, model: str) -> dict:
+        said = self._said_of(model)
+        return said[1] if said is not None else {}
 
     def context_for(self, model: str) -> int | None:
         """The context a request to ``model`` has: the one it is served with, else the one it will be loaded with; None
         when it is no file of this machine, or when a server started elsewhere answers."""
-        path = self.files().get(model)
+        path = self._file(model)
         up = self._process()
         if path is None or (up is None and super().health_check()):
             return None
-        return up[2] if up is not None and up[1] == path else self._context(path)
+        mine = self._context(path, own=self._settings(model).get("num_ctx"))
+        # Served for another name of the same file with less, it is loaded again.
+        return max(up[2], mine) if up is not None and up[1] == path else mine
 
     def loaded_models(self) -> list[BackendLoadedModel] | None:
         up = self._process()
         if up is None:
             return None if super().health_check() else []
-        return [BackendLoadedModel(name=up[1].name, backend=self.name, size=_weight(up[1]), context_length=up[2])]
+        return [BackendLoadedModel(name=self._as, backend=self.name, size=_weight(up[1]), context_length=up[2])]
 
     def cost_model(self, model: str) -> dict | None:
         """The memory loading ``model`` adds: all its files, less the file served now, whose place it takes. None for the
         file served, which the governor reads among the loaded ones."""
-        path = self.files().get(model)
+        path = self._file(model)
         up = self._process()
-        if path is None or (up is not None and up[1] == path):
+        if path is None or (up is not None and (up[1], self._as) == (path, model)):
             return None
         more = max(0, _weight(path) - (_weight(up[1]) if up is not None else 0))
-        return {"kind": "generator", "weights_gb": more / 1024 ** 3, "state_gb": 0.0, "kv": True}
+        # A head that guesses keeps a state of its own.
+        state = _HEAD_GB if self._ahead and self._heads and self._header(path).get("head") else 0.0
+        return {"kind": "generator", "weights_gb": more / 1024 ** 3, "state_gb": state, "kv": True}
+
+    def _named(self, model: str) -> str:
+        """``model`` as this engine names it: one of Ollama's with its tag."""
+        name = _engine.ollama_name(model)
+        return name if name in self._lent else model
 
     # -- the process -------------------------------------------------------
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._key}"} if self._process() is not None else {}
 
-    def command(self, path: Path, context: int, port: int, layers: int | None = None) -> list[str]:
+    def _guesses(self, path: Path) -> list[str]:
+        """The options that let ``path`` write words ahead; none when it is turned off, or for a file that writes none."""
+        header = self._header(path)
+        if not self._ahead or header.get("pooled"):
+            return []
+        return ["--spec-type", f"{AHEAD},{AHEAD_BY_HEAD}", "--spec-draft-n-max", AHEAD_WORDS] if self._heads and header.get("head") else [
+            "--spec-type", AHEAD]
+
+    def command(self, path: Path, context: int, port: int, layers: int | None = None, name: str = "") -> list[str]:
         """The command that serves ``path`` on this machine alone: its placement plan (placement.yaml), else the
         admission's layer count, else the server's own fit."""
         from .placement import load_placement_plan
@@ -302,15 +483,42 @@ class GgufServerBackend(LlamaServerBackend):
             plan.n_gpu_layers = layers
         command = build_llama_server_command(str(path), SpeculativeConfig(enabled=False), port=port, n_ctx=context, placement=plan)
         # One conversation at a time holds the whole context; the name asked is the name answered; no page of its own.
-        return [find_server(self._binary) or command[0], *command[1:], "--parallel", "1", "--alias", path.name, "--no-webui"]
+        return [find_server(self._binary) or command[0], *command[1:], "--parallel", "1", "--alias", name or path.name, "--no-webui"]
 
-    def _still_wanted(self, stops: int, stopped: Callable[[], bool] | None) -> None:
-        """Raise when the request that came at ``stops`` was stopped since: everything stopped, or its own turn."""
-        if stops != self._stops or (stopped is not None and stopped()):
+    def _at(self, name: str) -> tuple[str, int, int]:
+        """Where the stops stand for a request to ``name``: those of everything, and those of its model."""
+        return name, self._stops, self._let_go.get(name, 0)
+
+    def _still_wanted(self, stops: tuple[str, int, int], stopped: Callable[[], bool] | None) -> None:
+        """Raise when the request that came at ``stops`` was stopped since: everything, its model, or its own turn."""
+        if stops != self._at(stops[0]) or (stopped is not None and stopped()):
             raise _engine.CallStoppedError("the turn was stopped")
 
-    def _start(self, path: Path, context: int, layers: int | None, stops: int, stopped: Callable[[], bool] | None) -> None:
-        """Serve ``path``, and return once it answers. The caller holds ``_turn``."""
+    def _start(self, path: Path, context: int, layers: int | None, stops: tuple[str, int, int],
+               stopped: Callable[[], bool] | None, name: str = "") -> None:
+        """Serve ``path``, and return once it answers: with words written ahead, else, where the server ends for want
+        of it, with less of it, then without. The caller holds ``_turn``."""
+        guesses = self._guesses(path)
+        while True:
+            try:
+                self._launch(path, context, layers, stops, stopped, guesses, name)
+                return
+            except _EndedError:
+                # The file's own name says nothing of the server.
+                said = [line.replace(str(path), "").replace(path.name, "") for line in self._said]
+                unknown = any(all(word.search(line) for word in _UNKNOWN) for line in said)
+                if not guesses or not (unknown or any(_no_room(line) for line in said)):
+                    raise
+                if unknown and "--spec-draft-n-max" in guesses:
+                    self._heads = False
+                elif unknown:
+                    self._ahead = False
+                guesses = self._guesses(path) if unknown else []
+                logger.warning("%s is served with %s: %s", path.name,
+                               "fewer words written ahead" if guesses else "no word written ahead", self._reason())
+
+    def _launch(self, path: Path, context: int, layers: int | None, stops: tuple[str, int, int], stopped: Callable[[], bool] | None,
+                guesses: list[str], name: str) -> None:
         from .process_secrets import child_env
 
         self._bulbe_gate()
@@ -326,7 +534,7 @@ class GgufServerBackend(LlamaServerBackend):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
-        command = self.command(path, context, port, layers)
+        command = self.command(path, context, port, layers, name) + guesses
         self._still_wanted(stops, stopped)
         logger.info("Starting llama-server on %s (%d tokens)", path.name, context)
         process = subprocess.Popen(
@@ -334,6 +542,7 @@ class GgufServerBackend(LlamaServerBackend):
             env=child_env({"LLAMA_API_KEY": self._key}), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, start_new_session=True,
         )
+        self._as = name or path.name
         self._up = (process, path, context, f"http://127.0.0.1:{port}")
         threading.Thread(target=self._listen, args=(process,), daemon=True, name="llama-server-says").start()
         until = time.monotonic() + LOAD_WITHIN_S
@@ -341,7 +550,7 @@ class GgufServerBackend(LlamaServerBackend):
             while True:
                 self._still_wanted(stops, stopped)
                 if process.poll() is not None:
-                    raise RuntimeError(f"{path.name} could not be loaded: {self._reason()}")
+                    raise _EndedError(f"{path.name} could not be loaded: {self._reason()}")
                 if super().health_check():
                     return
                 if time.monotonic() > until:
@@ -365,8 +574,10 @@ class GgufServerBackend(LlamaServerBackend):
         line = found or (said[-1] if said else "llama-server ended without a word")
         return re.sub(r"^[\d.]+\s+[A-Z]\s+", "", line)[:300]
 
-    def _end(self) -> bool:
-        """Stop the server this process started, and wait for it to be gone."""
+    def _end(self, only: tuple | None = None) -> bool:
+        """Stop the server this process started (``only`` that one, when it is given), and wait for it to be gone."""
+        if only is not None and self._up is not only:
+            return False
         up, self._up = self._up, None
         if up is None:
             return False
@@ -391,25 +602,39 @@ class GgufServerBackend(LlamaServerBackend):
     def _serving(self, model: str, options: dict | None, stopped: Callable[[], bool] | None) -> Iterator[None]:
         """``model`` served for one request: started or changed first when it must be, once no other request runs."""
         self._bulbe_gate()
-        stops = self._stops
-        path = self.files().get(model)
+        path = self._file(model)
+        own = self._settings(model)
+        name = self._named(model)
+        stops = self._at(name)
         if self._process() is None and super().health_check():
             yield
             return
         if path is None:
-            raise RuntimeError(f"{model} is in no model directory of this machine")
-        # Another file may be loading for minutes: this request hears its own stop meanwhile.
-        while not self._turn.acquire(timeout=0.3):
-            self._still_wanted(stops, stopped)
+            raise RuntimeError(f"{model} is in no model directory of this machine" if name not in self._lent else
+                               f"{name} cannot run in this engine now: Ollama does not say what it is, it is not one file "
+                               "that says how it is spoken to, or the security mode asks for a pinned file")
+        taken = name not in self._lent
+        while True:
+            # Another file may be loading for minutes: this request hears its own stop meanwhile.
+            while not self._turn.acquire(timeout=0.3):
+                self._still_wanted(stops, stopped)
+            up = self._process()
+            if taken or (up is not None and up[1] == path):
+                break
+            # Ollama may take its time: the other models are served meanwhile.
+            self._turn.release()
+            self._take_over(name, path, stops, stopped)
+            taken = True
         try:
             decision = _engine._governor_admission(model, options)
-            context = self._context(path, _engine._admitted_ctx(decision) or (options or {}).get("num_ctx"))
+            context = self._context(path, _engine._admitted_ctx(decision) or (options or {}).get("num_ctx"), own.get("num_ctx"))
             while self._needs(path, context) and self._running:
                 self._still_wanted(stops, stopped)
                 self._turn.wait(0.3)
             self._still_wanted(stops, stopped)
             if self._needs(path, context):
-                self._start(path, context, _engine._admitted_layers(decision), stops, stopped)
+                self._start(path, context, _engine._admitted_layers(decision), stops, stopped, model)
+            self._as = model
             self._running += 1
         finally:
             self._turn.release()
@@ -421,6 +646,32 @@ class GgufServerBackend(LlamaServerBackend):
                 self._last_used = time.monotonic()
                 self._turn.notify_all()
             self._watch_idle()
+
+    def _take_over(self, name: str, path: Path, stops: tuple[str, int, int], stopped: Callable[[], bool] | None) -> None:
+        """Return once Ollama holds neither ``name`` nor another model of the same file: it is never in memory twice."""
+        until = time.monotonic() + _LET_GO_WITHIN_S
+        same: dict[str, bool] = {name: True}
+        asked: set[str] = set()
+        while True:
+            answered, held = self._ask_lender("held", self._lender.loaded_models)
+            self._still_wanted(stops, stopped)
+            if not answered:
+                raise RuntimeError(f"Ollama does not answer, and may still hold {name} in memory: try again once it does")
+            # None: no Ollama runs here, which holds nothing.
+            names = {_engine.ollama_name(one.name) for one in held or []}
+            for other in names - set(same):
+                _answered, info = self._ask_lender(other, lambda other=other: self._lender.model_info(other))
+                read = str((info.extra or {}).get("modelfile") or "") if info is not None else ""
+                same[other] = any(word == "FROM" and value == str(path) for word, _name, value in _instructions(read))
+            mine = {one for one in names if same[one]}
+            if not mine:
+                return
+            for one in mine - asked:
+                self._ask_lender("let go " + one, lambda one=one: self._lender.unload_model(one))
+                asked.add(one)
+            if time.monotonic() > until:
+                raise RuntimeError(f"{min(mine)} is still in Ollama's memory, where it is answering: try again once it is done")
+            time.sleep(0.2)
 
     def _needs(self, path: Path, context: int) -> bool:
         up = self._process()
@@ -444,8 +695,12 @@ class GgufServerBackend(LlamaServerBackend):
                 self._end()
 
     def unload_model(self, model_name: str) -> bool:
-        up = self._process()
-        return bool(up is not None and up[1].name == model_name and self.unload_all())
+        """Stop the server when it serves ``model_name``, its requests with it; a request for another model goes on."""
+        up, name = self._process(), self._named(model_name)
+        if up is None or self._named(self._as) != name:
+            return False
+        self._let_go[name] = self._let_go.get(name, 0) + 1
+        return self._end(up)
 
     def unload_all(self) -> int:
         """Stop the server this process started, a request or a load under way included."""
@@ -454,9 +709,10 @@ class GgufServerBackend(LlamaServerBackend):
 
     def delete(self, model: str) -> dict:
         """Delete the file ``model`` is, out of memory first; the files that follow a first part go with it."""
-        path = self.files().get(model)
+        path = self.own_files().get(model)
         if path is None:
-            return {"success": False, "model": model, "error": f"{model} is in no model directory"}
+            return {"success": False, "model": model, "error": f"{model} is in no model directory" if self._named(model) not in self._lent
+                    else f"{model} is Ollama's: take it out of per_model_overrides, then delete it there"}
         up = self._process()
         if up is not None and up[1] == path:
             if not self._turn.acquire(timeout=1):
@@ -480,22 +736,26 @@ class GgufServerBackend(LlamaServerBackend):
     def _more(self, model: str, options: dict | None, think: bool | None) -> dict:
         """What the request says beyond the words both kinds of server read: the sampling, and whether to think."""
         given = options or {}
-        more: dict[str, Any] = {name: given[name] for name in ("top_k", "min_p", "seed", "stop", "repeat_penalty") if name in given}
+        more: dict[str, Any] = {name: given[name] for name in (*_SETTINGS, "stop") if name in given and name not in ("temperature", "top_p")}
         room = given.get("num_predict")
         if "max_tokens" not in given and isinstance(room, int) and not isinstance(room, bool) and room > 0:
             more["max_tokens"] = room
-        path = self.files().get(model)
+        path = self._file(model)
         if think is not None and path is not None and "enable_thinking" in self._header(path).get("template", ""):
             more["chat_template_kwargs"] = {"enable_thinking": bool(think)}
         return more
 
     def _payload(self, model: str, messages: list[dict], options: dict | None, schema: dict | None, tools: list | None,
                  think: bool | None) -> dict[str, Any]:
-        path = self.files().get(model)
+        path, settings = self._file(model), self._settings(model)
+        if settings.get("system") and not any(message.get("role") == "system" for message in messages):
+            messages = [{"role": "system", "content": settings["system"]}, *messages]
         # A template that raises refuses an order of its own choosing: the file says it, so it is never found out by a turn.
         if path is not None and "raise_exception" in self._header(path).get("template", ""):
             messages = in_order(messages)
-        return super()._payload(model, messages, options, schema, tools, think)
+        # The settings Ollama would have applied; the request's own win.
+        own = {name: value for name, value in settings.items() if name not in ("num_ctx", "system")}
+        return super()._payload(model, messages, {**own, **(options or {})} if own else options, schema, tools, think)
 
     def stream(self, model: str, messages: list[dict] | None = None, options: dict | None = None, keep_alive: str = "30m",
                think: bool | None = None, images: list | None = None) -> Generator[StreamChunk, None, None]:

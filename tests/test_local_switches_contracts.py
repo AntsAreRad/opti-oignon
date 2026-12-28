@@ -16,6 +16,9 @@ tracked file:
     {enabled: <bool>}``, read at each call so a change shows at the next,
     and never over a shipped file that cannot be read, which stays off.
   * LS3 -- NEVER COMMITTED: git ignores ``opti_oignon/config/local.yaml``.
+  * LS7 -- NOR ANY KEY: git ignores every key and certificate the store
+    inventory lists, in both data folders, and none of the files shipped
+    there.
   * LS4 -- THE READING'S SWITCH: the shipped switch of the ``statements``
     section gives way to ``onion: {statements: {enabled: <bool>}}``, both
     ways; anything but a YAML boolean, a section that is no mapping and a
@@ -51,6 +54,7 @@ BUDGET_S = {
     "test_ls1_the_onions_switch_gives_way_to_the_machines_own": 5.0,
     "test_ls2_the_run_journals_switch_gives_way_to_the_machines_own_and_never_over_an_unreadable_file": 5.0,
     "test_ls3_git_ignores_the_machines_own_switches": 2.0,
+    "test_ls7_git_ignores_every_key_the_install_makes": 5.0,
     "test_ls4_the_readings_switch_gives_way_to_the_machines_own": 5.0,
     "test_ls5_the_onions_file_is_the_machines_to_name_under_the_data_directory": 5.0,
     "test_ls6_a_local_file_that_does_not_decode_cannot_be_read_by_the_run_journals_reader_either": 5.0,
@@ -182,6 +186,28 @@ def test_ls3_git_ignores_the_machines_own_switches():
     """LS3: ``opti_oignon/config/local.yaml`` is a line of the repository's .gitignore."""
     lines = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "opti_oignon/config/local.yaml" in lines, "a machine's own switches are never committed"
+
+
+def test_ls7_git_ignores_every_key_the_install_makes():
+    """LS7: a key or a certificate written in a data folder is never offered for a commit; a shipped file still is."""
+    import subprocess
+
+    from opti_oignon import store_inventory
+
+    kept = next(entry for entry in store_inventory.STORES if ".pqc_keypair" in entry.names)
+    assert kept.holds == store_inventory.SECRETS
+    names = {name for name in kept.names if name not in ("*", "metadata.json", "tls", "clients", ".crl.lock")}
+    assert {".veilid_signing_key", "ca.key", "server.key"} <= names
+    names |= {".keyfile", ".keyfile.old", "..keyfile.tmp-1", "tls/server.key", "tls/clients/one.key"}
+    asked = [f"{folder}/{name}" for folder in ("data", "opti_oignon/data") for name in sorted(names)]
+    shipped = ["opti_oignon/data/custom.yaml", "opti_oignon/data/system_presets.yaml", "data/.gitkeep"]
+
+    def ignored(paths):
+        return subprocess.run(["git", "check-ignore", "--no-index", *paths], cwd=REPO, capture_output=True,
+                              text=True).stdout.splitlines()
+
+    assert ignored(asked) == asked, sorted(set(asked) - set(ignored(asked)))
+    assert ignored(shipped) == []
 
 
 def test_ls4_the_readings_switch_gives_way_to_the_machines_own(tmp_path, caplog):

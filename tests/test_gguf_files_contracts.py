@@ -12,6 +12,14 @@
   * GG7 -- a link to a file is downloaded with its progress, refused without room, cancelled whole; a file is deleted
     out of memory first;
   * GG8 -- a file is listed beside the engine's models, may be chosen, and runs in the server rather than in process;
+  * GG11 -- a file is served with words written ahead, by its own head when it has one; where the server ends for
+    want of it, without, once, and a server that knows none of it is not asked again.
+  * GG12 -- a model of Ollama's given to this engine runs from Ollama's own file, with its settings and its system
+    words, once Ollama has let go of it, and is never deleted from here; GG12b -- ``per_model_overrides`` chooses the
+    engine, a name with no tag being ``:latest``, and an eviction goes to that engine; GG12c -- two names of one file
+    keep their own context, and take each other's place; GG12d -- an Ollama that is silent holds up no file of the
+    person's; GG12e -- nor does one that is slow, and a model let go of stops no request but its own; GG12f -- where
+    only pinned files run, Ollama's models stay with it.
   * GG10 -- in Bulbe an address off this machine is asked nothing, and in any mode no server is started for one;
   * GG9 -- the page takes a link, calls a file by its name, and offers no update of it.
 
@@ -58,6 +66,13 @@ BUDGET_S = {
     "test_gg8_a_file_is_a_model_like_any_other": 2.0,
     "test_gg8b_the_configuration_starts_it": 2.0,
     "test_gg10_nothing_leaves_the_machine": 2.0,
+    "test_gg11_words_are_written_ahead_where_they_can_be": 4.0,
+    "test_gg12_a_model_of_ollamas_runs_here_when_it_is_given": 4.0,
+    "test_gg12c_two_names_of_one_file": 5.0,
+    "test_gg12d_ollama_away_or_silent_holds_nothing_up": 12.0,
+    "test_gg12e_a_model_let_go_of_stops_no_other": 6.0,
+    "test_gg12f_where_only_pinned_files_run_ollamas_models_stay_there": 3.0,
+    "test_gg12b_the_settings_choose_the_engine": 2.0,
     "test_gg9_the_page_takes_a_link": 2.0,
     "test_gg9b_a_file_has_no_update": 2.0,
 }
@@ -70,9 +85,17 @@ at = lambda flag: given[given.index(flag) + 1]
 model = at("-m")
 size = os.path.getsize(model)
 if "broken" in model:
-    print("load_model: failed to read the tensors", file=sys.stderr); sys.exit(1)
+    print("load_model: failed to read the tensors of", os.path.basename(model), "in", model, file=sys.stderr); sys.exit(1)
+if "old" in model and "--spec-type" in given:
+    print("error: invalid argument: --spec-type", file=sys.stderr); sys.exit(1)
+if "headless-server" in model and "draft-mtp" in " ".join(given):
+    print("error: unknown speculative type: draft-mtp", file=sys.stderr); sys.exit(1)
+if "full" in model and "--spec-type" in given:
+    print("ggml: failed to allocate CUDA0 buffer", file=sys.stderr); sys.exit(1)
+if "headstrong" in model and "--spec-type" in given:
+    print("srv load_model: error, no context for the MTP head", file=sys.stderr); sys.exit(1)
 if "slow" in model:
-    time.sleep(30)
+    print("srv load_model: failed to load the draft model", file=sys.stderr, flush=True); time.sleep(30)
 key = os.environ.get("LLAMA_API_KEY")
 log = open(os.path.join(os.path.dirname(model), "asked.jsonl"), "a", buffering=1)
 log.write(json.dumps({"argv": given[1:], "pid": os.getpid()}) + "\n")
@@ -159,6 +182,13 @@ def world(tmp_path, monkeypatch):
 
 def _say(words):
     return [{"role": "user", "content": words}]
+
+
+def _until(seen):
+    until = time.monotonic() + 10
+    while not seen() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert seen()
 
 
 def _gone(pid):
@@ -607,3 +637,290 @@ def test_gg9b_a_file_has_no_update():
     assert "GGUF file" in page._words(html) and "Stop the download of x.gguf" in html and _LINK not in page._words(html)
     source = (Path(__file__).resolve().parents[1] / "frontend/src/lib/components/workshop/InstalledModels.svelte").read_text()
     assert "isFile(model) ? [] : [{ id: 'update'" in source
+
+
+def test_gg11_words_are_written_ahead_where_they_can_be(world, monkeypatch):
+    _gguf(world.folder / "head.gguf", arch="qwen35", **{"qwen35.nextn_predict_layers": 1})
+    _gguf(world.folder / "old.gguf")
+    _gguf(world.folder / "full.gguf")
+    _gguf(world.folder / "headstrong.gguf")
+    for name in ("broken.gguf", "broken-draft-MTP.gguf"):
+        _gguf(world.folder / name)
+    held = world.backend()
+
+    def given(name):
+        """The words the server took for ``name``, each start of it."""
+        return [argv[argv.index("--spec-type"):] if "--spec-type" in argv else [] for argv in world.asked()[0]
+                if argv[argv.index("--alias") + 1] == name]
+
+    for name, words in (("a.gguf", ["--spec-type", "ngram-map-k"]),
+                        ("head.gguf", ["--spec-type", "ngram-map-k,draft-mtp", "--spec-draft-n-max", "3"]), ("full.gguf", []),
+                        ("headstrong.gguf", [])):
+        assert held.generate(name, _say("hi")).content == "w0 w1 " and given(name) == [words], name
+    assert held.cost_model("head.gguf")["state_gb"] > 0 == held.cost_model("a.gguf")["state_gb"]
+    # A file that cannot be loaded is not loaded twice for it, whatever its name; nor is one that was stopped, or
+    # that took too long.
+    starts = []
+    launch = held._launch
+    held._launch = lambda *a: starts.append(a[5]) or launch(*a)
+    for name in ("broken.gguf", "broken-draft-MTP.gguf"):
+        with pytest.raises(RuntimeError, match="failed to read the tensors"):
+            held.generate(name, _say("hi"))
+    assert len(starts) == 2
+    _gguf(world.folder / "slow-draft-failed.gguf")
+    monkeypatch.setattr(world.module, "LOAD_WITHIN_S", 0.5)
+    with pytest.raises(RuntimeError, match="was not loaded within"):
+        held.generate("slow-draft-failed.gguf", _say("hi"))
+    assert len(starts) == 3
+    monkeypatch.undo()
+    # A server that knows none of it is not asked again.
+    monkeypatch.setattr(world.engine, "_governor_admission", lambda *a, **k: None)
+    held.generate("old.gguf", _say("hi"))
+    held.generate("a.gguf", _say("hi"))
+    assert given("old.gguf") == [[]] and given("a.gguf")[-1] == [] and starts[3:] == [["--spec-type", "ngram-map-k"], [], []]
+    # One that knows no head still repeats what it has read, for every file.
+    _gguf(world.folder / "headless-server.gguf", arch="qwen35", **{"qwen35.nextn_predict_layers": 1})
+    some = world.backend()
+    some.generate("headless-server.gguf", _say("hi"))
+    some.generate("a.gguf", _say("hi"))
+    assert given("headless-server.gguf") == given("a.gguf")[-1:] == [["--spec-type", "ngram-map-k"]]
+    assert some.cost_model("headless-server.gguf")["state_gb"] == 0
+    off = world.backend(ahead=False)
+    off.generate("head.gguf", _say("hi"))
+    assert given("head.gguf")[-1] == []
+
+
+class _Lender:
+    """An Ollama that says what each model is, holds some in memory, and lets go of them after a while."""
+
+    name = "ollama"
+
+    def __init__(self, said, held=(), after=0):
+        self.said, self.held, self.after, self.asked, self.wait = said, list(held), after, [], None
+
+    def _answer(self, what):
+        self.asked.append(what)
+        if self.wait is not None:
+            self.wait.wait(30)
+
+    def health_check(self):
+        return True
+
+    def model_info(self, name):
+        self._answer(name)
+        return SimpleNamespace(name=name, extra={"modelfile": self.said[name]}) if name in self.said else None
+
+    def loaded_models(self):
+        self._answer("held")
+        if "let go" in self.asked and self.asked[self.asked.index("let go"):].count("held") > self.after:
+            self.held = []
+        return [SimpleNamespace(name=name) for name in self.held]
+
+    def unload_model(self, name):
+        self._answer("let go")
+        return True
+
+
+def _blob(tmp_path, name, **more):
+    folder = tmp_path / "ollama" / "blobs"
+    folder.mkdir(parents=True, exist_ok=True)
+    return _gguf(folder / f"sha256-{name}", **more)
+
+
+def _heard(file):
+    lines = [json.loads(line) for line in (file.parent / "asked.jsonl").read_text().splitlines()]
+    return [x["argv"] for x in lines if "argv" in x], [x["asked"] for x in lines if "asked" in x]
+
+
+def test_gg12_a_model_of_ollamas_runs_here_when_it_is_given(world, tmp_path):
+    file, bare = _blob(tmp_path, "aa"), _blob(tmp_path, "bb", template="")
+    settings = ('PARAMETER temperature 1\nPARAMETER top_k 20\nPARAMETER num_ctx 1024\nPARAMETER num_predict 77\n'
+                'PARAMETER stop "<|end|>"\nTEMPLATE """{{ .Prompt }}\nFROM nowhere\nPARAMETER top_k 3"""\n'
+                'PARAMETER stop "\nUser:"\nSYSTEM "You are Ada.\nFrom here on, be brief.\nMessage nobody."\n'
+                'LICENSE """MIT "as is"\nADAPTER none"""\n')
+    lender = _Lender({"mine:latest": f"# FROM mine\nFROM {file}\n{settings}", "bare:latest": f"FROM {bare}\n",
+                      "seer:latest": f"FROM {file}\nFROM {file}\n", "tuned:latest": f"FROM {file}\nADAPTER {file}\n",
+                      "talks:latest": f"FROM {file}\nMESSAGE user hi\n", "out:latest": f"FROM {world.folder / 'a.gguf'}\n"},
+                     held=["mine:latest"], after=2)
+    held = world.backend(lent=["mine", "bare", "seer", "tuned", "talks", "out", "none"], lender=lender)
+    assert set(held.files()) == {"a.gguf", "b.gguf", "mine:latest"}, "one that is not one file, or says no layout, does not run here"
+    assert [m.name for m in held.list_models()] == ["a.gguf", "b.gguf"], "it is in Ollama's own list"
+    assert held.model_info("mine").name == "mine" and held.capabilities("mine:latest") == ("completion", "tools", "thinking")
+    assert held.context_for("mine") == 1024 and held.context_for("none") is None
+    assert held.generate("mine", _say("hi"), {"top_k": 5}).content == "w0 w1 "
+    assert lender.asked.count("let go") == 1 and lender.held == [], "it is loaded while Ollama still holds it"
+    (argv,), (asked,) = _heard(file)
+    assert [argv[argv.index(flag) + 1] for flag in ("-m", "-c", "--alias")] == [str(file), "1024", "mine"]
+    assert (asked["temperature"], asked["top_k"], asked["stop"], asked["max_tokens"]) == (1, 5, ["<|end|>", "\nUser:"], 77)
+    assert asked["messages"][0] == {"role": "system", "content": "You are Ada.\nFrom here on, be brief.\nMessage nobody."}
+    read = world.module.read_modelfile
+    for words, kept in (('Always answer "yes"', 'Always answer "yes"'), ('"never closed', '"never closed'),
+                        ('""" a "b"\nc """', ' a "b"\nc '), ('""', None)):
+        assert read(f"FROM {file}\nSYSTEM {words}\nPARAMETER top_k 7\n")[1] == {"top_k": 7, **({"system": kept} if kept else {})}, words
+    assert "num_ctx" not in asked and "system" not in asked
+    # The governor looks for a model it need not load by the very name it was asked with.
+    assert [(m.name, m.context_length) for m in held.loaded_models()] == [("mine", 1024)] and held.cost_model("mine") is None
+    assert held.cost_model("mine:latest")["weights_gb"] == 0.0
+    held.generate("mine", [{"role": "system", "content": "Be Bob."}, *_say("hi")])
+    assert _heard(file)[1][1]["messages"][0]["content"] == "Be Bob." and lender.asked.count("let go") == 1
+    # The file is Ollama's: it is never deleted from here.
+    said = held.delete("mine")
+    assert said["success"] is False and "Ollama" in said["error"] and file.exists()
+    assert held.unload_model("mine") and held.loaded_models() == []
+
+
+def test_gg12c_two_names_of_one_file(world, tmp_path):
+    file = _blob(tmp_path, "aa")
+    lender = _Lender({"short:latest": f"FROM {file}\nPARAMETER num_ctx 1024\n", "long:latest": f"FROM {file}\nPARAMETER num_ctx 3072\n"})
+    held = world.backend(lent=["short", "long"], lender=lender)
+    held.generate("short", _say("hi"))
+    assert held.context_for("long") == 3072 and held.cost_model("long")["weights_gb"] == 0.0, "it takes the other's place"
+    held.generate("long", _say("hi"))
+    assert [(m.name, m.context_length) for m in held.loaded_models()] == [("long", 3072)]
+    held.generate("short", _say("hi"))
+    assert [m.name for m in held.loaded_models()] == ["short"] and len(_heard(file)[0]) == 2, "enough room: not loaded again"
+    assert held.unload_model("long") is False and held.unload_model("short")
+    # Ollama holding the same file under a name nobody gave it lets go of it too; what is not that file stays.
+    lender.said |= {"base:latest": f"FROM {file}\n", "far:latest": f"FROM {file}x\n"}
+    lender.held = ["base:latest"]
+    held.generate("short", _say("hi"))
+    assert lender.held == [] and lender.asked.count("let go") == 1
+    held.unload_all()
+    lender.held = ["far:latest"]
+    lender.asked.clear()
+    held.generate("short", _say("hi"))
+    assert lender.held == ["far:latest"] and "let go" not in lender.asked
+
+
+def test_gg12e_a_model_let_go_of_stops_no_other(world, tmp_path):
+    file = _blob(tmp_path, "aa")
+    lender = _Lender({"mine:latest": f"FROM {file}\n"}, held=["mine:latest"], after=4)
+    held = world.backend(lent=["mine"], lender=lender)
+    held.generate("a.gguf", _say("hi"))
+    said, first = [], held._up[0]
+    one = threading.Thread(target=lambda: said.append(held.generate("mine", _say("hi")).content))
+    one.start()
+    _until(lambda: "held" in lender.asked)
+    # The other model is served while Ollama takes its time, and let go of without a word to the one that waits.
+    began = time.monotonic()
+    assert held.generate("a.gguf", _say("hi")).content and time.monotonic() - began < 0.6 and held._up[0] is first
+    assert held.unload_model("a.gguf") and _gone(first.pid)
+    one.join(20)
+    assert said == ["w0 w1 "]
+
+
+def test_gg12f_where_only_pinned_files_run_ollamas_models_stay_there(world, tmp_path, monkeypatch):
+    file = _blob(tmp_path, "aa")
+    held = world.backend(lent=["mine"], lender=_Lender({"mine:latest": f"FROM {file}\n"}))
+    assert held.model_info("mine") is not None
+    monkeypatch.setattr(world.engine, "_live_mode", lambda: "bulbe")
+    assert held.model_info("mine") is None
+    with pytest.raises(RuntimeError, match="cannot run in this engine now"):
+        held.generate("mine", _say("hi"))
+
+    monkeypatch.setattr(world.engine, "_live_mode", lambda: "daily")
+    assert held.model_info("mine") is not None
+    from opti_oignon import model_provenance
+
+    def broken(**_more):
+        raise RuntimeError("no settings")
+
+    monkeypatch.setattr(model_provenance, "enforcement_mode", broken)
+    assert held.model_info("mine") is None, "what cannot be read is the strict one"
+
+
+def test_gg12d_ollama_away_or_silent_holds_nothing_up(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(world.module, "_ANSWER_WITHIN_S", 0.3)
+    monkeypatch.setattr(world.module, "_LET_GO_WITHIN_S", 1.0)
+    file, shut = _blob(tmp_path, "aa"), _blob(tmp_path / "shut", "bb")
+    lender = _Lender({"mine:latest": f"FROM {file}\n", "shut:latest": f"FROM {shut}\n"})
+    held = world.backend(lent=["mine", "shut", "never"], lender=lender)
+    shut.parent.parent.chmod(0)
+    try:
+        assert set(held.files()) == {"a.gguf", "b.gguf", "mine:latest"}, "a folder that may not be entered breaks the others"
+    finally:
+        shut.parent.parent.chmod(0o755)
+    later = lambda: [held._lent_said.update({name: (0.0, said)}) for name, (_at, said) in list(held._lent_said.items())]  # noqa: E731
+    # Silent: the person's own files are served without a question, and what is known of the model holds.
+    lender.wait = threading.Event()
+    lender.asked.clear()
+    later()
+    began = time.monotonic()
+    assert held.generate("a.gguf", _say("hi")).content == "w0 w1 " and lender.asked == []
+    assert held._file("mine") == file and held._file("mine") == file and lender.asked == ["mine:latest"]
+    with pytest.raises(RuntimeError, match="Ollama does not answer"):
+        held.generate("mine", _say("hi"))
+    assert time.monotonic() - began < 5 and lender.asked.count("held") == 1, "one that hangs is asked once at a time"
+    with pytest.raises(RuntimeError, match="Ollama does not answer"):
+        held.generate("mine", _say("hi"))
+    assert lender.asked.count("held") == 1, "it is asked again before it has answered"
+    # A stop is heard meanwhile, by the next load.
+    lender.wait.set()
+    lender.wait = None
+    lender.held, lender.after = ["mine:latest"], 10 ** 6
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="still in Ollama's memory"):
+        held.generate("mine", _say("hi"))
+    with pytest.raises(world.engine.CallStoppedError):
+        held._take_over("mine:latest", file, held._at("mine:latest"), lambda: True)
+    # Gone from Ollama, its file with it.
+    lender.said.clear()
+    file.unlink()
+    later()
+    lender.asked.clear()
+    assert held._file("mine") is None is held._file("mine") and lender.asked == ["mine:latest"], "it is asked at every step"
+
+
+def test_gg12b_the_settings_choose_the_engine(world, monkeypatch, tmp_path):
+    import yaml
+
+    file = _blob(tmp_path, "aa")
+    monkeypatch.setattr(world.engine, "_registry_instance", world.engine.BackendRegistry())
+    path = tmp_path / "backends.yaml"
+    path.write_text(yaml.safe_dump({"llama_cpp": {"model_dirs": [str(world.folder)]}, "llama_server": {
+        "start": True, "binary": str(world.program), "host": f"http://127.0.0.1:{_port()}"},
+        "per_model_overrides": {"mine": "llama_server", "gone:7b": "llama_server", "theirs": "ollama", "big*": "absent"}}))
+    world.engine._registry_instance.register(world.engine.OllamaBackend())
+    held = world.engine.init_backends_from_config(str(path))
+    files, ollama = held.get("llama_server"), held.get("ollama")
+    assert set(files._lent) == {"mine:latest", "gone:7b"} and files._lender is ollama
+    modelfile = {"mine:latest": f"FROM {file}\n"}
+    for name, value in (("health_check", lambda: True), ("loaded_models", lambda: []), ("unload_model", lambda _name: True),
+                        ("model_info", lambda name: SimpleNamespace(name=name, extra={"modelfile": modelfile.get(name, "")}))):
+        monkeypatch.setattr(ollama, name, value, raising=False)
+    held.activate("ollama")
+    for name in ("mine", "mine:latest", "mine"):
+        assert held.resolve_backend(name) is files, name
+    for left in ("other", "gone:7b", "bigger", "mine:7b"):
+        assert held.resolve_backend(left) is ollama, left
+    # It could not run at first: the engine named for it is asked again, after a while.
+    modelfile["gone:7b"] = f"FROM {file}\n"
+    files._lent_said.clear()
+    assert held.resolve_backend("gone:7b") is ollama, "it is asked at each request"
+    clock = time.monotonic
+    monkeypatch.setattr(world.engine.time, "monotonic", lambda: clock() + world.engine.PASSED_OVER_S + 1)
+    assert held.resolve_backend("gone:7b") is files
+    # Made again as something this engine cannot run, it goes back to Ollama.
+    modelfile["mine:latest"] = f"FROM {file}\nMESSAGE user hi\n"
+    files._lent_said.clear()
+    assert held.resolve_backend("mine") is ollama
+    modelfile["mine:latest"] = f"FROM {file}\n"
+    files._lent_said.clear()
+    held.overrides = {"m*": "ollama", "mine": "llama_server"}
+    held._route_cache.clear()
+    assert held.resolve_backend("mine") is files, "a pattern wins over the name"
+    # The first engine that can, in their order; a pattern reads the name with its tag.
+    held.overrides = {"mine": "absent", "mine:*": "llama_server", "*": "ollama"}
+    held._route_cache.clear()
+    assert held.named_backend("mine") is files and held.named_backend("other") is ollama
+    # Let go of where it is, not where only its name is known.
+    from opti_oignon import resource_governor
+
+    governor = resource_governor.ResourceGovernor.__new__(resource_governor.ResourceGovernor)
+    asked = []
+    monkeypatch.setattr(files, "unload_model", lambda name: asked.append(name) or True)
+    for name, value in (("_resolve_registry", lambda: held), ("invalidate_on_evict", lambda _m: None),
+                        ("_audit_eviction_async", lambda *_a: None), ("_cache_lock", threading.Lock()),
+                        ("_processor_state", SimpleNamespace(ordered=set()))):
+        monkeypatch.setattr(governor, name, value, raising=False)
+    assert governor.evict_model("mine") and asked == ["mine"]

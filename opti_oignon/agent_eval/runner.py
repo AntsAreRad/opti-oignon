@@ -128,6 +128,8 @@ def _evaluation_gate() -> tuple[str, Any, Any]:
 # are small by construction; a check that needs more than this is not a
 # micro check.
 CHECK_TIMEOUT_S = 60
+# The ends of a run whose work is checked (``agent.loop``): it ended by itself or by a bound of its own.
+CHECKED = ("done", "max_rounds", "no_progress", "context_full")
 
 # Tools whose handlers are neutralized on the eval path: every tool that
 # writes the user's state, the network, and the Mycelium's search (it reads the
@@ -757,10 +759,7 @@ class EvalRunner:
 
             check_codes: list[int] | None = None
             any_blocked = False
-            run_checks = stop_reason in (
-                agent_loop.STOP_DONE,
-                agent_loop.STOP_MAX_ROUNDS,
-            )
+            run_checks = stop_reason in CHECKED
             if run_checks:
                 check_codes = []
                 for command in task.checks:

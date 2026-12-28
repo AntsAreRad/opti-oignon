@@ -76,6 +76,15 @@ def programs(sandbox: Any) -> tuple[list[str], list[str]] | None:
     return [name for name in PROGRAMS if name in found], [name for name in PROGRAMS if name not in found]
 
 
+def one_folder(sandbox: Any) -> bool:
+    """Whether the user's files are in one folder of the workspace; False when it cannot be asked."""
+    try:
+        return bool(sandbox.users_folder())
+    except Exception:
+        logger.debug("the workspace could not be listed", exc_info=True)
+        return False
+
+
 def _skills(registry: Any) -> int | None:
     try:
         return len(registry.list(include_drafts=False))
@@ -84,9 +93,10 @@ def _skills(registry: Any) -> int | None:
 
 
 def card(tool_set: Any, *, rounds: int, limits: dict[str, Any] | None = None, present: Any = None,
-         registry: Any = None, verify: bool = False, plan: bool = False) -> str:
+         registry: Any = None, verify: bool = False, plan: bool = False, beneath: bool = False) -> str:
     """The card of one run: ``tool_set`` is what it is offered, ``rounds`` its cap, ``limits`` the loop's
-    hardening configuration, ``present`` what ``programs`` read of its workspace."""
+    hardening configuration, ``present`` what ``programs`` read of its workspace, ``beneath`` what ``one_folder``
+    did."""
     names = [schema.name for schema in tool_set.schemas]
     held = [name for name in names if name not in allowlists.SESSION_STATE_TOOLS | allowlists.SUBAGENT_TOOLS]
     lines = [f"- You have {rounds} rounds. A round is one reply that calls tools: put calls that do not depend on "
@@ -98,6 +108,10 @@ def card(tool_set: Any, *, rounds: int, limits: dict[str, Any] | None = None, pr
     if any(allowlists.is_sandbox_tool(name) for name in names) and not plan:
         lines.append("- The workspace is a copy. The user reads your changes before any reaches their folder, so "
                      "work freely in it, and never ask them to run what you can run.")
+    if beneath:
+        lines.append("- The user's files are in one folder at the root of the workspace: ls gives its name. Every path "
+                     "starts with that name, and a command starts beside the folder: cd into it first. What you make "
+                     "for them goes in it: nothing beside it is written back.")
     if present:
         have, lack = present
         lines.append("- Programs in the workspace: " + ", ".join(have) + "."

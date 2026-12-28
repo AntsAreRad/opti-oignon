@@ -168,6 +168,12 @@ the work, in its sandbox; nothing is written back to the folder without your
 yes to the change you were shown, and deletions are asked for apart. A yes
 serves once: a file changed again after it was written waits for another.
 
+The app need not be open: when nothing answers on this machine, the command
+starts the server alone, asks for the passphrase if your data has one, and
+stops the server when it ends -- or when the last `oo code` that uses it does.
+Closing the terminal's window counts as an end. Only `oo code` is waited for: a
+browser or another `oo` command on that server loses it when it stops.
+
 ```bash
 oo code                                   # the current folder
 oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
@@ -191,6 +197,8 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `/apply` | Show it, then write it to your folder if you say yes |
 | `/plan TASK` | Read and propose how to do the task; nothing can be written or run |
 | `/go` | Do the last plan |
+| `/continue [MORE]` | Go on from where the last task stopped before its end, in a new conversation, with the same copy; `MORE` is added to the task |
+| `/notes` | What the agent noted in this workspace; `/notes drop N` takes line N back |
 | `/undo` | Put the copy back as it was before the last task |
 | `/check COMMAND` | Set the check; `/check off` removes it |
 | `/keep PATH` | Add a file or folder that must stay as it is; `/keep off` removes them all |
@@ -200,6 +208,10 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `/skill NAME TASK` | Give a task with a skill to follow; `/skill` alone lists those that come with the program |
 | `/new` | Forget the earlier tasks of this session; the copy stays |
 | `/quit` | End the session; changes not written are asked about, and a writing that fails does not end it |
+
+The whole folder is copied, less what git ignores: start from one project's
+folder. One that is too large is not copied, and the command says what weighs in
+it and which git projects it holds.
 
 A check that passes does not always show the work. Once it passes, it is run
 again in a second copy, first as the task left it, then with what the task
@@ -244,8 +256,9 @@ name that holds nothing is said, and not held.
 
 Ctrl+C stops the run, a check or a question, not the session; at a question it
 is a no. The built program hears it at the end of a check, or of the look that
-follows one. At the last one, on leaving, the copy stays on the server with its
-changes. The first of `AGENTS.md` and `OO.md`
+follows one. At the last one, on leaving, the copy is kept with its changes,
+encrypted, among the application's saved workspaces; where the machine cannot
+keep one, it goes when the server stops, and the command says so. The first of `AGENTS.md` and `OO.md`
 found in the folder is given to the agent as the project's
 conventions, and the last tasks of the session with their answers; both are
 handed over as data and grant no permission. The folder is copied without what

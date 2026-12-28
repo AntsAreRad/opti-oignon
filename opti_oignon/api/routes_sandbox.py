@@ -418,6 +418,7 @@ def create_sandbox(
         isolation_backend=session.isolation_backend.value,
         degraded=sandbox_manager.degraded_mode,
         label=session.label,
+        lasts=getattr(session, "vault_id", None) is not None,
     )
 
 
@@ -637,6 +638,7 @@ def open_saved_workspace(vault_id: str, current_user: dict = Depends(_get_curren
         isolation_backend=session.isolation_backend.value,
         degraded=sandbox_manager.degraded_mode,
         label=session.label,
+        lasts=True,
     )
 
 
@@ -1152,6 +1154,58 @@ def bind_conversation(
     )
 
 
+class SandboxHandoverRequest(BaseModel):
+    """Give a conversation's workspace, and what its last run left, to another conversation."""
+    conversation_id: str
+    to: str
+
+
+@router.get("/handover")
+def left_to_go_on(conversation_id: str = "", current_user: dict = Depends(_get_current_user)) -> dict:
+    """What the last agent run of this conversation left in its workspace when it stopped before its end, to be read
+    and gone on from; null when there is nothing, or no workspace to go on in. 403 on owner mismatch."""
+    _require_sandbox()
+    held = _require_bindings().get_sandbox_for(conversation_id, manager=sandbox_manager) if conversation_id else None
+    if held is None:
+        return {"handover": None}
+    _require_owned_session(held, current_user)
+    from opti_oignon.api.routes_agent import get_run_manager
+
+    return {"handover": get_run_manager().left(conversation_id)}
+
+
+@router.post("/handover", response_model=SandboxBindingResponse)
+def hand_over(
+    request: SandboxHandoverRequest,
+    current_user: dict = Depends(_get_current_user),
+) -> dict:
+    """Give a conversation's workspace, and what its last agent run left, to another conversation, in one step.
+
+    409 when that run left nothing, a run is at work, or the other conversation already has a workspace; 403 on
+    owner mismatch; 404 when the first conversation has no workspace.
+    """
+    _require_sandbox()
+    bindings = _require_bindings()
+    from opti_oignon.api.routes_agent import get_run_manager
+
+    held: list[str] = []
+    try:
+        moved = get_run_manager().hand_over(request.conversation_id, request.to, lambda: held.append(
+            bindings.move(request.conversation_id, request.to, user_id=_current_uid(current_user),
+                          manager=sandbox_manager)))
+    except _ws.WorkspaceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except _ws.WorkspaceOwnerMismatch as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except _ws.WorkspaceAlreadyBound as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except _ws.WorkspaceBindingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if not moved:
+        raise HTTPException(status_code=409, detail="Nothing was left to go on from here, or a run is at work")
+    return SandboxBindingResponse(conversation_id=request.to, session_id=held[0], bound=True)
+
+
 @router.delete("/bind/{conversation_id}", response_model=SandboxBindingResponse)
 def unbind_conversation(
     conversation_id: str,
@@ -1449,6 +1503,69 @@ def _compute_session_diff(session_id: str):
     except ValueError as exc:
         # Unknown, inactive, or destroyed while it was reviewed
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+class _Files:
+    """A workspace's files for the notebook, read and written as the agent's own tools do."""
+
+    def __init__(self, session_id: str) -> None:
+        self._session_id = session_id
+
+    def view(self, path: str) -> str:
+        from opti_oignon.file_tools import _handle_sandbox_view
+
+        return _handle_sandbox_view(self._session_id, path, _sandbox_manager=sandbox_manager)
+
+    def create_file(self, path: str, content: str) -> str:
+        from opti_oignon.file_tools import _handle_sandbox_create_file
+
+        return _handle_sandbox_create_file(self._session_id, path, content, _sandbox_manager=sandbox_manager)
+
+
+def _notebook_of(session_id: str, current_user: dict) -> tuple:
+    from opti_oignon.agent import notebook, untrusted_context
+
+    _require_sandbox()
+    _require_owned_session(session_id, current_user)
+    files = _Files(session_id)
+    kept = notebook.held(files)
+    if kept is None:
+        raise HTTPException(status_code=409, detail="The notebook of this workspace cannot be read")
+    return files, notebook.Notebook(kept, untrusted_context.UNTRUSTED_SOURCES)
+
+
+@router.get("/{session_id}/notebook")
+def read_notebook(session_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """What the agent noted in this workspace, the last line first. Any program run there can have written it."""
+    return {"lines": _notebook_of(session_id, current_user)[1].shown()}
+
+
+@router.post("/{session_id}/notebook/{number}/take-back")
+def take_back_a_note(session_id: str, number: int, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Strike a line of the notebook that no longer stands: the next task reads that it was taken back.
+
+    409 while a run is at work, whose own notebook would be written over this one; 404 when no such line stands.
+    """
+    from opti_oignon.agent import notebook
+    from opti_oignon.api.routes_agent import get_run_manager
+
+    _require_sandbox()
+    _require_owned_session(session_id, current_user)
+    shown: list[dict] = []
+
+    def strike() -> None:
+        files, held = _notebook_of(session_id, current_user)
+        if not held.strike(number):
+            raise HTTPException(status_code=404, detail="No such line stands in the notebook")
+        said = files.create_file(notebook.PATH, held.file(set()))
+        if said.startswith("Error"):
+            raise HTTPException(status_code=409, detail="The notebook could not be written")
+        shown.extend(held.shown())
+
+    # Read and written with no run between: the last line one leaves would be written over.
+    if not get_run_manager().while_idle(strike):
+        raise HTTPException(status_code=409, detail="A run is at work: wait for its end")
+    return {"lines": shown}
 
 
 @router.get("/{session_id}/diff", response_model=SandboxDiffResponse)

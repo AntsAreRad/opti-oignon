@@ -156,7 +156,7 @@ STORES: tuple[Entry, ...] = (
     Entry("plugin logs (not checked for words)", ("plugin_logs",), ("plugin_subprocess.py",), DRAWN, NOT_COVERED),
     Entry("settings files the user writes (presets, custom pipelines, benchmark profiles, their backups)",
           ("user_config.yaml", "user_presets.yaml", "pipelines_custom.yaml", "execution_pipelines.yaml",
-           "custom_benchmark_profiles.yaml", "config_backups", "cli.yaml"),
+           "custom_benchmark_profiles.yaml", "onboarding.yaml", "config_backups", "cli.yaml"),
           ("config.py", "presets.py", "pipeline_manager.py", "pipelines.py", "benchmark_custom_profiles.py",
            "system_presets.py", "cli/config.py"),
           WORDS, NOT_COVERED),

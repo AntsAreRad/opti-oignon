@@ -5896,6 +5896,11 @@ class ResourceGovernor:
         except Exception as exc:
             logger.debug("Registry backends read failed: %s", exc)
             return False
+        # The engine a model was given to, before Ollama, which knows its name too and says yes of a model it does
+        # not hold.
+        given = getattr(registry, "named_backend", None)
+        first = given(model) if callable(given) else None
+        backends.sort(key=lambda backend: backend is not first)
         for backend in backends:
             unload = getattr(backend, "unload_model", None)
             if not callable(unload):

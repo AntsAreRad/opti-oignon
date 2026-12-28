@@ -992,10 +992,51 @@ class SandboxToolSession:
     ) -> str:
         """Read a file or list a directory in the sandbox."""
         self._check_active()
-        return _handle_sandbox_view(
+        said = _handle_sandbox_view(
             self._session_id, path, start_line, end_line,
             _sandbox_manager=self._mgr,
         )
+        return said + self._where_it_is(path) if said == f"Error: Path not found: {path}" else said
+
+    def users_folder(self) -> str:
+        """The folder of the workspace the user's files were copied into, the only one written back to them; empty
+        when nothing was copied in, or it cannot be told."""
+        try:
+            from opti_oignon.sandbox_workspace import get_workspace_manifests
+
+            workspace = self._mgr.get_workspace_path(self._session_id)
+            return get_workspace_manifests().get_cloned_mount(self._session_id, workspace) or ""
+        except Exception:
+            logger.debug("the folder copied in could not be read", exc_info=True)
+            return ""
+
+    def _beside(self, path: str) -> str:
+        """What is said of a file made beside the user's folder: it is not written back to them."""
+        folder = self.users_folder()
+        ok, workspace, resolved, _err = _resolve_workspace_path(self._mgr, self._session_id, path)
+        if not folder or not ok:
+            return ""
+        made = os.path.relpath(resolved, os.path.realpath(workspace))
+        if made == folder or made.startswith(folder + "/"):
+            return ""
+        return (f"\nIt is beside {folder}/, the user's folder, and will not reach them: what is meant for them goes "
+                f"in it, such as {folder}/{made}")
+
+    def _where_it_is(self, path: str) -> str:
+        """The rest of the answer for a path that was not found, when it is there beneath the user's folder, whose
+        name every path starts with."""
+        folder = self.users_folder()
+        if not folder or os.path.isabs(path):
+            return ""
+        meant = os.path.normpath(os.path.join(folder, path))
+        ok, workspace, resolved, _err = _resolve_workspace_path(self._mgr, self._session_id, meant)
+        try:
+            if ok:
+                os.close(_open_resolved(workspace, resolved, _PATH))
+                return f". It is at {meant}: paths start at the root of the workspace"
+        except OSError:
+            pass
+        return ""
 
     def create_file(self, path: str, content: str) -> str:
         """Create or overwrite a file in the sandbox.
@@ -1010,7 +1051,8 @@ class SandboxToolSession:
             self._session_id, path, content,
             _sandbox_manager=self._mgr,
         )
-        return result + self._maybe_diagnostics(path, result)
+        told = self._beside(path) if result.startswith("File created:") else ""
+        return result + told + self._maybe_diagnostics(path, result)
 
     def str_replace(
         self,

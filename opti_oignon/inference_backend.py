@@ -16,6 +16,7 @@ Architecture:
 Author: Leon
 """
 
+import fnmatch
 import json
 import logging
 import math
@@ -873,6 +874,9 @@ def _reported(entry: Any) -> dict:
         value = _field(entry, key)
         if value is not None:
             out[key] = value
+    # Said only when it says something: the reply did not end, the engine ran out of room for it.
+    if _field(entry, "done_reason") == "length":
+        out["done_reason"] = "length"
     return out
 
 
@@ -2960,6 +2964,10 @@ class LlamaServerBackend(InferenceBackend):
 # Backend registry (singleton)
 # ---------------------------------------------------------------------------
 
+# How long, in seconds, another engine serves a model whose own cannot run it, before that one is asked again.
+PASSED_OVER_S = 30.0
+
+
 class BackendRegistry:
     """Manages available inference backends and active backend selection.
 
@@ -2973,6 +2981,10 @@ class BackendRegistry:
         # BR: model -> backend name, for resolve_backend (positive resolutions
         # only; cleared whenever the backend set changes).
         self._route_cache: dict[str, str] = {}
+        # Until when the engine a model was given to is left passed over, having failed for it.
+        self._passed_over: dict[str, float] = {}
+        # Model name or pattern -> backend name (backends.yaml, per_model_overrides).
+        self.overrides: dict[str, str] = {}
 
     def register(self, backend: InferenceBackend) -> None:
         """Register a backend."""
@@ -3045,6 +3057,42 @@ class BackendRegistry:
             name = self._route_cache.get(model)
             return self._backends.get(name) if name is not None else None
 
+    def _named_for(self, model: str) -> list[str]:
+        """The engines ``per_model_overrides`` names for ``model``: by its name first, one with no tag being Ollama's
+        ``:latest``, then by each pattern it answers to, in their order."""
+        whole = ollama_name(model)
+        found = [engine for key, engine in self.overrides.items() if key == model]
+        found += [engine for key, engine in self.overrides.items() if ollama_name(key) == whole]
+        found += [engine for key, engine in self.overrides.items()
+                  if fnmatch.fnmatchcase(model, key) or fnmatch.fnmatchcase(whole, key)]
+        return list(dict.fromkeys(found))
+
+    def named_backend(self, model: str) -> InferenceBackend | None:
+        """The first engine ``per_model_overrides`` names for ``model`` that can run it: one that is not there, does not
+        answer or does not know the model is passed over. None when none can."""
+        names = self._named_for(model)
+        for name in names:
+            backend = self._backends.get(name)
+            try:
+                if backend is not None and backend.health_check() and backend.model_info(model) is not None:
+                    return backend
+            except Exception as exc:  # noqa: BLE001 - an engine that fails is one that does not answer
+                logger.debug("%s failed for %s: %s", name, model, exc)
+        if names:
+            logger.warning("per_model_overrides gives %s to %s, which cannot run it: the choice is left to the others",
+                           model, ", ".join(names))
+        return None
+
+    def _still_runs(self, backend: InferenceBackend, model: str) -> bool:
+        """Whether the engine last chosen for ``model`` still can: it answers, and a model of Ollama's lent to an
+        engine that runs files is still one it can run."""
+        try:
+            return bool(backend.health_check()) and (
+                getattr(backend, "RUNS_FILES", False) is not True or not self._named_for(model)
+                or backend.model_info(model) is not None)
+        except Exception:  # noqa: BLE001 - an engine that fails is one that does not answer
+            return False
+
     def resolve_backend(self, model: str) -> InferenceBackend | None:
         """Select the backend that should serve ``model`` (BR, per-model routing).
 
@@ -3071,15 +3119,16 @@ class BackendRegistry:
         machine, or unknown, fails ``health_check`` and is never resolved.
         """
         cached_name = self._route_cache.get(model)
-        if cached_name is not None:
+        if cached_name is not None and time.monotonic() < self._passed_over.get(model, float("inf")):
             cached = self._backends.get(cached_name)
-            if cached is not None:
-                try:
-                    if cached.health_check():
-                        return cached
-                except Exception:
-                    pass
-            self._route_cache.pop(model, None)
+            if cached is not None and self._still_runs(cached, model):
+                return cached
+        self._route_cache.pop(model, None)
+        self._passed_over.pop(model, None)
+        named = self.named_backend(model)
+        if named is not None:
+            self._route_cache[model] = named.name
+            return named
         active = self.active
         candidates: list[InferenceBackend] = []
         for backend in self.backends():
@@ -3098,6 +3147,9 @@ class BackendRegistry:
             # A GGUF file both llama.cpp engines know runs in a process of its
             # own: a load that fails there leaves the application up.
             chosen = next((c for c in candidates if getattr(c, "RUNS_FILES", False) is True), candidates[0])
+        if self._named_for(model):
+            # The engine named for it may answer later: it is asked again after a while.
+            self._passed_over[model] = time.monotonic() + PASSED_OVER_S
         self._route_cache[model] = chosen.name
         return chosen
 
@@ -3245,6 +3297,10 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
                 )
             ollama_backend._num_batch = _read_num_batch(ollama_cfg.get("num_batch"))
 
+    # Which engine runs which model, whatever the default one is.
+    named = cfg.get("per_model_overrides")
+    registry.overrides = {str(k): str(v) for k, v in named.items()} if isinstance(named, dict) else {}
+
     # Apply llama.cpp settings
     llama_cfg = cfg.get("llama_cpp", {})
     if llama_cfg:
@@ -3293,6 +3349,10 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
             registry.register(GgufServerBackend(
                 **at, model_dirs=(llama_cfg or {}).get("model_dirs") or [], binary=server_cfg.get("binary") or None,
                 n_ctx=int(server_cfg.get("n_ctx") or 8192), idle_minutes=float(server_cfg.get("idle_minutes", 30)),
+                ahead=server_cfg.get("write_ahead", True) is True,
+                lent=[name for name, engine in registry.overrides.items() if engine == "llama_server"
+                      and not name.endswith(".gguf") and not any(sign in name for sign in "*?[")],
+                lender=registry.get("ollama"),
             ))
         else:
             registry.register(LlamaServerBackend(**at))

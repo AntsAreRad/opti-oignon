@@ -32,11 +32,22 @@
   * CO15 -- a check's verdict holds however much it prints.
   * CO16 -- a session never ends on its own with changes not written: a
     writing that fails, or Ctrl+C during a check or a question, is no yes.
+  * CO20 -- a server that is not started is said in words that tell what to
+    do, and the launchers say which passphrase they ask for.
+  * CO21 -- when nothing answers at the platform's own address, the command
+    starts again beside a server of its own, once, and says it uses one; no
+    file of the folder it is started from is imported.
+  * CO23 -- a folder too large to copy is said so in plain words, with what
+    weighs in it and the projects it holds, each to be given with ``--dir``.
+  * CO22 -- left with its changes, the copy is said to be kept only where the
+    server says that it outlives it.
   * CO9 -- a task and a yes are read from a terminal, never from a pipe.
 
 Local-only (the public distribution ships no tests).
 """
 
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -469,3 +480,150 @@ def test_co18_what_is_written_is_no_change_any_more(tmp_path):
         assert {one.name: one.read_bytes() for one in proj.iterdir()} == {"keep1.txt": b"host-1"}
     finally:
         restore()
+
+
+def test_co20_a_server_that_is_not_started_is_said_so():
+    import socket
+
+    from opti_oignon.cli.client import OOClient
+    from opti_oignon.cli.config import CLIConfig
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        where = f"http://127.0.0.1:{free.getsockname()[1]}"
+    client = OOClient(CLIConfig(api_url=where))
+    for asked in (lambda: client.get("/x"), lambda: client.post("/x", {}), lambda: client.delete("/x")):
+        with pytest.raises(CLIClientError) as said:
+            asked()
+        assert str(said.value).startswith("Opti-Oignon is not started") and "scripts/launch.sh" in str(said.value)
+    root = Path(C.__file__).resolve().parents[2]
+    which = "Type the passphrase you chose when you encrypted it: nothing shows as you type."
+    for launcher, asks in (("scripts/launch.sh", "read -rsp"), ("opti_oignon/ui.py", "getpass.getpass(")):
+        text = (root / launcher).read_text(encoding="utf-8")
+        assert 0 <= text.find(which) < text.index(asks), launcher
+
+
+def test_co21_a_server_starts_with_the_command_when_none_answers(tmp_path, monkeypatch):
+    import fcntl
+
+    import click.testing
+
+    from opti_oignon.cli import beside as B
+    from opti_oignon.cli.main import cli
+
+    run = tmp_path / "run"
+    run.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    monkeypatch.delenv("OO_BESIDE_SERVER", raising=False)
+    monkeypatch.setattr(B, "_held", [])
+    asked, answers = [], [True]
+
+    def connect(where, _timeout):
+        with open(run / "oo" / "server.lock", "a", encoding="ascii") as other, pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        asked.append(where)
+        if not answers[0]:
+            raise ConnectionRefusedError
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(B, "socket", SimpleNamespace(create_connection=connect))
+    ours = "http://localhost:8001"
+    assert B.start_again(ours) is None and asked == [("127.0.0.1", 8001)]
+    answers[0] = False
+    for elsewhere in ("http://10.0.0.2:8001", "https://localhost:8001", "http://localhost:9000"):
+        assert B.start_again(elsewhere) is None, elsewhere
+    monkeypatch.setattr(B.sys, "argv", ["oo", "code", "Do it"])
+    words = B.start_again(ours)
+    assert words[0].endswith("scripts/launch.sh") and words[1:4] == ["--with", B.sys.executable, "-c"]
+    assert words[5:] == ["code", "Do it"]
+    # The folder is the person's project: nothing of it is imported, whatever its name.
+    hostile = tmp_path / "hostile"
+    (hostile / "opti_oignon").mkdir(parents=True)
+    for name in ("click.py", "logging.py", "queue.py", "opti_oignon/__init__.py"):
+        (hostile / name).write_text("raise SystemExit('the project ran')\n", encoding="ascii")
+    again = subprocess.run([*words[2:5], "code", "--help"], cwd=hostile, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "PYTHONPATH": str(Path(B.__file__).resolve().parents[2])})
+    assert again.returncode == 0 and again.stdout.startswith("Usage: oo code"), again.stdout + again.stderr
+    became = []
+
+    def become(words):
+        became.append(words)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(B, "replace_with", become)
+    monkeypatch.setattr(click.testing._NamedTextIOWrapper, "isatty", lambda _self: True, raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    ask = ["--api-url", ours, "code", "--dir"]
+    said = click.testing.CliRunner().invoke(cli, [*ask, str(tmp_path / "none")])
+    assert became == [] and said.exit_code == 2, "a server starts for a folder that is refused"
+    said = click.testing.CliRunner().invoke(cli, [*ask, str(project)])
+    assert became == [words] and "its server starts for this session" in said.output, said.output
+    monkeypatch.setenv("OO_BESIDE_SERVER", "1")
+    assert B.start_again(ours) is None, "a server that stopped is started without end"
+
+
+def test_co23_a_folder_too_large_says_what_weighs_and_which_projects_it_holds(tmp_path, monkeypatch):
+    for name, size in (("old/a.zip", 3_000_000), ("work/one/.git/x", 10), ("work/one/main.py", 20), ("away/b.bin", 9_000_000),
+                       ("two/.git", 5), ("s\x1b[31m/c", 1_000_000), ("note.txt", 7), ("far/a/b/c/d/.git/x", 1)):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"0" * size)
+    (tmp_path / "link").symlink_to(tmp_path / "old")
+    said = C.too_large(tmp_path, ["away"])
+    lines = said.splitlines()
+    assert "is too large to copy" in lines[0] and "\x1b" not in said and "away" not in said and "link" not in said
+    assert lines[1].split() == ["3.0", "MB", "1", "file(s)", "old"] and lines[2].startswith("  1.0 MB")
+    assert lines[-1] == "Projects in it: two, work/one. Give one with --dir, or start oo code from it."
+    (tmp_path / "far" / "link").symlink_to(tmp_path / "old")
+    assert "link" not in C.too_large(tmp_path / "far"), "a link is weighed"
+    with monkeypatch.context() as few:
+        few.setattr(C, "_WEIGHED", 3)
+        assert "at least" in C.too_large(tmp_path).splitlines()[1], "a count cut short is given as the whole"
+    # The command says it, and nothing of the server's own line.
+    import click.testing
+
+    from opti_oignon.cli import beside, main
+
+    class Full(_Server):
+        def post(self, path, body=None, **more):
+            if path.endswith("/clone"):
+                raise C.CLIClientError("HTTP 413: Clone exceeds the byte cap (9 > 8 bytes)", status_code=413)
+            return super().post(path, body, **more)
+
+    monkeypatch.setattr(C, "native_program", lambda: None)
+    monkeypatch.setattr(beside, "start_again", lambda _url: None)
+    monkeypatch.setattr(click.testing._NamedTextIOWrapper, "isatty", lambda _self: True, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda _ctx: Full())
+    ran = click.testing.CliRunner().invoke(main.cli, ["code", "Do it", "--dir", str(tmp_path)])
+    assert ran.exit_code == 1 and "Projects in it: two, work/one." in ran.output and "byte cap" not in ran.output, ran.output
+
+
+def test_co22_what_becomes_of_the_copy_is_said(tmp_path, monkeypatch):
+    from opti_oignon.api import routes_sandbox, schemas
+
+    made = SimpleNamespace(session_id="s1", workspace_path="/w", label="", vault_id=None,
+                           isolation_backend=SimpleNamespace(value="bwrap"))
+    monkeypatch.setattr(routes_sandbox, "_emergency_stop", None)
+    monkeypatch.setattr(routes_sandbox, "_require_sandbox", lambda: None)
+    monkeypatch.setattr(routes_sandbox, "sandbox_manager", SimpleNamespace(degraded_mode=False, create_kept=lambda **_k: made))
+    for vault, kept in ((None, False), ("v-1", True)):
+        made.vault_id = vault
+        answer = routes_sandbox.create_sandbox(schemas.SandboxCreateRequest(), current_user={"id": "local"})
+        assert answer.lasts is kept
+
+        class Server(_Server):
+            def post(self, path, body=None, said=answer, **more):
+                got = super().post(path, body, **more)
+                return said.model_dump() if path == "/api/sandbox/create" else got
+
+        session, _said = _session(tmp_path, Server())
+        session.open()
+        assert ("the copy is kept" in session.left(), "only as long as the server runs" in session.left()) == (kept, not kept)
+    # One opened again is one that was kept.
+    monkeypatch.setattr(routes_sandbox, "_owned_saved", lambda *_a: None)
+    monkeypatch.setattr(routes_sandbox.sandbox_manager, "reopen_workspace", lambda *_a: made, raising=False)
+    assert routes_sandbox.open_saved_workspace("v-1", current_user={"id": "local"}).lasts is True
+    # A server that does not say it promises nothing.
+    session, _said = _session(tmp_path, _Server())
+    session.open()
+    assert "only as long as the server runs" in session.left()

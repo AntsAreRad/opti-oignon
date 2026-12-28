@@ -40,7 +40,8 @@ def reading_tools(tool_set: Any) -> Any:
 class _ReadingOnly:
     """A sandbox session that serves its reading tools and refuses every other call by name."""
 
-    _SERVED = frozenset({"active", "session_id", "sandbox_manager", "view", "grep", "glob", "ls", "detach"})
+    _SERVED = frozenset({"active", "session_id", "sandbox_manager", "view", "grep", "glob", "ls", "detach",
+                         "users_folder"})
 
     def __init__(self, session: Any) -> None:
         self._session = session
@@ -51,6 +52,12 @@ class _ReadingOnly:
         if name in ("bash", "create_file", "str_replace"):
             return self._refuse
         raise AttributeError(name)
+
+    def keep_notes(self, text: str) -> Any:
+        """The harness's own notebook (``agent.notebook``), and no other file; no tool of the model reaches this."""
+        from opti_oignon.agent import notebook
+
+        return self._session.create_file(notebook.PATH, text)
 
     @staticmethod
     def _refuse(*_args: Any, **_kwargs: Any) -> str:

@@ -125,6 +125,12 @@ llama_server:
   # Minutes without a request before the file leaves the memory; 0: never
   idle_minutes: 30
 
+  # Write words ahead, checked by the model: those it repeats from its context,
+  # and those a file made for it guesses. Measured on a 27B: 3.5 times faster to
+  # give a corrected file back, 1.35 on new code, 1.09 on free thinking, for
+  # 240 MB more of the card's memory
+  write_ahead: true
+
 # -----------------------------------------------------------------------------
 # PER-MODEL BACKEND OVERRIDES
 # -----------------------------------------------------------------------------
@@ -134,9 +140,18 @@ llama_server:
 #
 # Format:
 #   "model_name_or_pattern": "backend_name"
+#
+# The name wins over a pattern, and the first pattern over the next. An engine
+# that is not there, or does not know the model, is passed over.
+#
+# A model of Ollama's given to "llama_server" by its whole name runs from
+# Ollama's own file, with words written ahead (above), which Ollama does not
+# do. The file stays Ollama's, and its settings and system words hold. It must
+# be one file that says how it is spoken to: that layout is used, not the one
+# Ollama may have of its own. Its images are not read there.
 # -----------------------------------------------------------------------------
 per_model_overrides: {}
   # Examples:
   # "llama-3.1-8b-Q4_K_M.gguf": "llama_cpp"
-  # "qwen3:32b": "ollama"
+  # "qwen3:32b": "llama_server"
   # "my-finetuned-model.gguf": "llama_cpp"

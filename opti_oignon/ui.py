@@ -343,6 +343,7 @@ def _backend_passphrase(given: str | None, root: Path) -> str | None:
         sys.exit(1)
     import getpass
 
+    print("Your data is encrypted. Type the passphrase you chose when you encrypted it: nothing shows as you type.")
     for _ in range(_PASSPHRASE_TRIES):
         try:
             passphrase = getpass.getpass("Passphrase of the key file: ")
