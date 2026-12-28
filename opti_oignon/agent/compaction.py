@@ -164,6 +164,10 @@ class Keeper:
         tokens, then = self._measured
         return max(0.0, tokens + (chars - then) / CHARS_PER_TOKEN)
 
+    def fill(self, messages: list[dict[str, Any]]) -> dict[str, int]:
+        """How full the thread is, in tokens, for whoever watches it: what it takes, what it may, when it is compacted."""
+        return {"used": int(self.used(messages)), "room": self.room, "window": self.window, "full": int(FULL * self.room)}
+
     def _fixed(self) -> float:
         """The tokens the thread began with, its tools included, counted as the engine counted the last ones."""
         if self._measured is None:

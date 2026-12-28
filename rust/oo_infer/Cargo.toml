@@ -1,0 +1,28 @@
+[package]
+name = "oo_infer"
+version = "0.1.0"
+edition = "2021"
+description = "The inference engine of Opti-Oignon: model files read safely, then text, vectors and graphs over ggml"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "oo_infer"
+path = "src/lib.rs"
+
+[dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "thread"] }
+oo_ggml = { path = "../oo_ggml" }
+# Readers of pictures, without the kinds that need a library in another language.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+overflow-checks = true
+
+# The contracts damage a file many thousands of times: overflow checks stay on in this profile.
+[profile.test]
+opt-level = 2

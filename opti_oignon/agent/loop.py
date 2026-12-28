@@ -1227,6 +1227,7 @@ def _dispatch_with_tasks(
         if subruns is not None:
             subruns["k"] += 1
             subrun = subruns["k"]
+        dispatch.tell(call, True)
         final_text, used = _run_task_child(
             description,
             prompt,
@@ -1618,6 +1619,7 @@ def run(
             break
         if keeper is not None:
             keeper.measured(messages, getattr(model_client, "prompt_tokens", None))
+            _emit(on_event, "context", rounds, keeper.fill(messages))
 
         messages.append({"role": "assistant", "content": content})
         _say_thought(model_client, lambda kind, data, rnd=rounds: _emit(on_event, kind, rnd, data))

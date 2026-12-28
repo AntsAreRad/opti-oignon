@@ -1568,6 +1568,61 @@ def take_back_a_note(session_id: str, number: int, current_user: dict = Depends(
     return {"lines": shown}
 
 
+def _copied_from(session_id: str, current_user: dict) -> tuple[str, dict[str, str]]:
+    """The folder this workspace was copied from, and the files the copy was made of, path in it to digest."""
+    from opti_oignon.mycelium import folders
+    from opti_oignon.sandbox_workspace import get_workspace_manifests
+
+    _require_sandbox()
+    session = _require_owned_session(session_id, current_user)
+    kept, place = get_workspace_manifests(), session.workspace_path
+    root = kept.get_cloned_root(session_id, place)
+    if not root:
+        raise HTTPException(status_code=409, detail="This workspace was not copied from a folder: there is none to index")
+    return root, folders.files_of(kept.get_manifest(session_id, place) or {}, kept.get_cloned_mount(session_id, place))
+
+
+@router.get("/{session_id}/index")
+def read_folder_index(session_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """What the Mycelium holds of the folder this workspace was copied from."""
+    from opti_oignon.mycelium import folders
+
+    return folders.state(_copied_from(session_id, current_user)[0])
+
+
+@router.post("/{session_id}/index")
+def index_folder(session_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Index the files this workspace was copied from, so that its runs can search them; the pass goes on by itself."""
+    from opti_oignon.mycelium import folders
+
+    root, files = _copied_from(session_id, current_user)
+    # As when it is written back to: a share withdrawn since, or a link put in the folder's place, is not read.
+    try:
+        if os.path.realpath(sandbox_manager.resolve_share_target(root)) != root:
+            raise PermissionError("The folder is no longer the one that was copied")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return folders.start(root, files)
+
+
+@router.delete("/{session_id}/index")
+def forget_folder_index(session_id: str, current_user: dict = Depends(_get_current_user)) -> dict:
+    """Remove the index made of that folder; one its owner made by hand stays."""
+    from opti_oignon.mycelium import folders
+    from opti_oignon.mycelium.store import StoreError
+
+    root, _files = _copied_from(session_id, current_user)
+    try:
+        forgotten = folders.forget(root)
+    except StoreError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="The index could not be removed whole: ask again") from exc
+    return {"forgotten": forgotten, **folders.state(root)}
+
+
 @router.get("/{session_id}/diff", response_model=SandboxDiffResponse)
 def get_workspace_diff(
     session_id: str,

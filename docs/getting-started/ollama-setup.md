@@ -96,10 +96,13 @@ Opti-Oignon detects your Ollama models automatically via the
 cases.
 
 
-## GGUF files, with llama.cpp
+## GGUF files
 
-A `.gguf` file runs without Ollama's library, through llama.cpp's own
-server, `llama-server`. Nothing is to be started by hand.
+A `.gguf` file runs in Opti-Oignon's own engine, built once with
+`scripts/build_oo_engine.sh`; until then, or with `engine: "llama.cpp"` under
+`llama_server` in `config/backends.yaml`, it runs through llama.cpp's own
+server, `llama-server`. Both use the ggml libraries that Ollama installs.
+Nothing is to be started by hand.
 
 1. In **Workshop**, **Models and inference**, **Installed models**, paste the
    link to a `.gguf` file, such as one of Hugging Face's, and press
@@ -113,7 +116,8 @@ server, `llama-server`. Nothing is to be started by hand.
 itself. The folders are in `config/backends.yaml` under `llama_cpp`
 (`model_dirs`), the program, the context (8192 tokens) and the idle time
 under `llama_server`. How a model is laid out between the graphics card and
-the memory can be set by file in `config/placement.yaml`.
+the memory can be set by file in `config/placement.yaml`: the own engine reads
+its `n_gpu_layers` alone, `llama-server` all of it.
 
 The server writes words ahead and lets the model check them, several at a time:
 those it repeats from its context, as when it gives a corrected file back, and
@@ -132,9 +136,10 @@ per_model_overrides:
 ```
 
 A model of several files (`-00001-of-00003.gguf`) must have all of them in
-the folder, and is listed once, by the first; the link downloads one file at a time. Images
-are not read by a GGUF file yet, and the automatic choice of a model does not
-pick one: it is used when it is chosen. In Bulbe mode a file runs only if its
+the folder, and is listed once, by the first; the link downloads one file at a time.
+The own engine reads images when the file made for it (`mmproj`) is beside the
+model; `llama-server` does not here. The automatic choice of a model does not
+pick a GGUF file: it is used when it is chosen. In Bulbe mode a file runs only if its
 digest is in the provenance manifest, as any model.
 
 

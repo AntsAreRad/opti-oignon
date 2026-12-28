@@ -72,13 +72,41 @@ pub fn secrets(folder: &Path, left_out: &[String]) -> Vec<PathBuf> {
 /// The entries looked at to say what weighs in a folder.
 pub const WEIGHED: usize = 400_000;
 
+/// The git projects a folder holds, three folders down at most, by name; what a project holds is its own. They are looked
+/// for nearest first, so that a heavy folder beside one does not hide it.
+fn projects(folder: &Path, away: &HashSet<PathBuf>, looked: usize) -> Vec<String> {
+    let (mut found, mut seen, mut level) = (Vec::new(), 0, vec![folder.to_path_buf()]);
+    for depth in 0..4 {
+        let mut below = Vec::new();
+        for place in level {
+            if seen > looked {
+                break;
+            }
+            let Ok(entries) = fs::read_dir(&place) else { continue };
+            let entries: Vec<_> = entries.flatten().collect();
+            seen += entries.len();
+            if depth > 0 && entries.iter().any(|entry| entry.file_name() == ".git") {
+                found.push(show::line(&place.strip_prefix(folder).unwrap_or(&place).to_string_lossy()));
+                continue;
+            }
+            let folders = entries.iter().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path());
+            below.extend(folders.filter(|path| !away.contains(path)));
+        }
+        below.sort();
+        level = below;
+    }
+    found.sort();
+    found
+}
+
 /// What is said of a folder the server finds too large to copy: what weighs in it, and the git projects it holds.
 pub fn too_large(folder: &Path, left_out: &[String], looked: usize) -> String {
     let away: HashSet<PathBuf> = left_out.iter().map(|name| folder.join(name)).collect();
     let mut weights: BTreeMap<String, (u64, usize)> = BTreeMap::new();
-    let (mut projects, mut seen, mut left) = (Vec::new(), 0usize, vec![(folder.to_path_buf(), None::<String>, 0)]);
+    let mut projects = projects(folder, &away, looked);
+    let (mut seen, mut left) = (0usize, vec![(folder.to_path_buf(), None::<String>)]);
     while seen < looked {
-        let Some((place, top, depth)) = left.pop() else { break };
+        let Some((place, top)) = left.pop() else { break };
         let Ok(entries) = fs::read_dir(&place) else { continue };
         for entry in entries.flatten() {
             seen += 1;
@@ -89,13 +117,10 @@ pub fn too_large(folder: &Path, left_out: &[String], looked: usize) -> String {
             if kind.is_symlink() || away.contains(&entry.path()) {
                 continue;
             }
-            if entry.file_name() == ".git" && (1..=3).contains(&depth) {
-                projects.push(show::line(&place.strip_prefix(folder).unwrap_or(&place).to_string_lossy()));
-            }
             let name = top.clone().unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
             let held = weights.entry(name.clone()).or_default();
             if kind.is_dir() {
-                left.push((entry.path(), Some(name), depth + 1));
+                left.push((entry.path(), Some(name)));
             } else if let (true, Ok(seen)) = (kind.is_file(), entry.metadata()) {
                 held.0 = held.0.saturating_add(seen.len());
                 held.1 += 1;
@@ -110,7 +135,6 @@ pub fn too_large(folder: &Path, left_out: &[String], looked: usize) -> String {
         let (size, unit) = if size >= 1_000_000_000 { (size as f64 / 1e9, "GB") } else { (size as f64 / 1e6, "MB") };
         rows.push(format!("  {least}{size:.1} {unit}  {files} file(s)  {}", show::line(&name)));
     }
-    projects.sort();
     projects.truncate(8);
     rows.push(if projects.is_empty() {
         "Give the folder of one project with --dir, or start oo code from it.".into()

@@ -22,13 +22,19 @@ check saw of it, and what nothing observed.
   * IM10 -- the sandbox as shipped accepts every command of the look, and its
     answer stays under what the sandbox returns, however many files moved.
   * IM11 -- a program of Python run in the sandbox leaves no cache among the changes to write back.
+  * IM12 -- nor do pytest, ruff and mypy.
+  * IM13 -- no command of the sandbox reads what is typed where the server runs.
+  * IM14 -- an editor, which would wait for a keyboard until its time is up, is answered at once wherever the command
+    calls it: the agent is told what reads and changes a file here.
 
 Local-only (the public distribution ships no tests).
 """
 
 import re
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -403,3 +409,61 @@ def test_im11_a_run_of_python_leaves_no_cache_to_write_back(tmp_path):
                           text=True, check=False)
     assert done.returncode == 0 and "pycache" in done.stdout, done
     assert not list(tmp_path.rglob("*.pyc"))
+
+
+def test_im12_a_run_of_the_tests_leaves_no_cache_to_write_back(tmp_path):
+    from opti_oignon import sandbox_manager as M
+
+    if not M._detect_bwrap()[0]:
+        pytest.skip("no bubblewrap here")
+    (tmp_path / "test_add.py").write_text("def test_add():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+    work = 'python3 -m pytest -q test_add.py; echo "$PYTEST_ADDOPTS $RUFF_CACHE_DIR $MYPY_CACHE_DIR"; ls -A .agent/cache'
+    done = subprocess.run(M._build_bwrap_command(work, str(tmp_path), M.SandboxConfig()), capture_output=True,
+                          text=True, check=False)
+    # In the folder of the workspace that is never written back, where the next command finds them again.
+    assert "cache/pytest /workspace/.agent/cache/ruff /workspace/.agent/cache/mypy" in done.stdout, done
+    if "No module named pytest" not in done.stderr:
+        assert "1 passed" in done.stdout and done.stdout.splitlines()[-1] == "pytest", done
+        assert (tmp_path / ".agent/cache/pytest/v/cache/nodeids").is_file(), done
+    assert {one.name for one in tmp_path.iterdir()} <= {"test_add.py", ".agent"}
+
+
+def test_im13_no_command_reads_the_keyboard_of_the_server(tmp_path):
+    from opti_oignon import sandbox_manager as M
+
+    # A server started by hand holds the terminal it was started from: what is typed there is no command's to read.
+    work = ("import sys, threading; sys.path.insert(0, sys.argv[1]); from opti_oignon import sandbox_manager as M; "
+            "held = object.__new__(M.SandboxManager); held._lock, held._stopped, held._sessions = threading.RLock(), {}, {}; "
+            "print(repr(held._spawn_tracked(['cat'], timeout=5).stdout))")
+    done = subprocess.run([sys.executable, "-B", "-c", work, str(Path(M.__file__).resolve().parents[1])],
+                          input="a passphrase", capture_output=True, text=True, check=False, timeout=60, cwd=tmp_path)
+    assert done.returncode == 0 and done.stdout.strip().splitlines()[-1] in ("''", "b''"), done
+
+
+def test_im14_an_editor_is_not_waited_for(tmp_path, monkeypatch):
+    from opti_oignon import sandbox_manager as M
+
+    if not M._detect_bwrap()[0]:
+        pytest.skip("no bubblewrap here")
+    (tmp_path / "a.py").write_text("one\n", encoding="utf-8")
+
+    def ran(command):
+        return subprocess.run(M._build_bwrap_command(command, str(tmp_path), M.SandboxConfig()), capture_output=True, text=True,
+                              check=False, stdin=subprocess.DEVNULL, timeout=8)
+
+    for command in ("view a.py", "cd /workspace\nview a.py", "if true; then vim a.py; fi", "TERM=dumb vi a.py", "cat a.py | view -",
+                    "sh -c 'nvim a.py'"):
+        done = ran(command)
+        assert done.returncode == 1 and "waits for a keyboard" in done.stderr and "str_replace" in done.stderr, (command, done)
+    # What only speaks of one is run, and so is one that is told what to do.
+    done = ran("cat > notes.md <<'EOF'\nPick an editor (vim or nano), then view(x).\nEOF\necho view a.py; cat notes.md")
+    assert (done.returncode, done.stderr) == (0, "") and "(vim or nano)" in done.stdout, done
+    if ran("test -x /usr/bin/vim").returncode == 0:
+        assert "IMproved" in ran("vim --version").stdout
+        done = ran("vim -Nu NONE -es -c '%s/one/two/' -c wq a.py")
+        assert (tmp_path / "a.py").read_text(encoding="utf-8") == "two\n", done
+        done = ran("printf '%s\\n' '%s/two/three/' wq | vim -Nu NONE -es a.py")
+        assert (tmp_path / "a.py").read_text(encoding="utf-8") == "three\n", done
+    # The stand-in gone, a command runs as before.
+    monkeypatch.setattr(M, "_EDITOR_STAND_IN", str(tmp_path / "gone"))
+    assert ran("echo there").stdout == "there\n"

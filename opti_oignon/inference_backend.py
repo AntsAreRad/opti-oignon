@@ -791,11 +791,20 @@ class CallStoppedError(RuntimeError):
 class _TurnCall:
     """What a turn says of the model calls its tools make, which are asked whole and carry no word of it."""
 
-    __slots__ = ("think", "stopped", "draft", "enough")
+    __slots__ = ("think", "stopped", "draft", "enough", "_heard")
 
     def __init__(self, think: bool | None, stopped: Callable[[], bool] | None,
-                 draft: Callable[[str, bool], None] | None, enough: Callable[[str], bool] | None = None) -> None:
-        self.think, self.stopped, self.draft, self.enough = think, stopped, draft, enough
+                 draft: Callable[[str, bool], None] | None, enough: Callable[[str], bool] | None = None,
+                 heard: Callable[[str, dict], None] | None = None) -> None:
+        self.think, self.stopped, self.draft, self.enough, self._heard = think, stopped, draft, enough, heard
+
+    def heard(self, what: str, **data: Any) -> None:
+        """Tell whoever watches this turn; what they make of it changes nothing of the answer."""
+        if self._heard is not None:
+            try:
+                self._heard(what, data)
+            except Exception:  # noqa: BLE001 - a watcher never breaks an answer
+                logger.debug("the watcher of a turn failed", exc_info=True)
 
 
 _TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=None)
@@ -804,7 +813,8 @@ _TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=No
 @contextmanager
 def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = None,
               draft: Callable[[str, bool], None] | None = None,
-              enough: Callable[[str], bool] | None = None) -> Iterator[None]:
+              enough: Callable[[str], bool] | None = None,
+              heard: Callable[[str, dict], None] | None = None) -> Iterator[None]:
     """The model calls made inside, by this thread, are a turn's. Ollama's backend alone hears it: the others ask
     and answer as they did.
 
@@ -814,8 +824,10 @@ def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = No
     request: the answer itself still comes whole, once the caller has read whether the model called a tool.
     ``enough`` is handed each piece of the thinking that comes before any answer; the request is closed once it
     says yes, and what was thought so far is the response's.
+    ``heard`` is told, with a name and what goes with it, how an answer comes along: the ``engine`` that makes it, how
+    far its ``reading`` is and what it ``read``, each ``piece`` it writes, and the counts it ``ended`` with.
     """
-    token = _TURN_CALL.set(_TurnCall(think, stopped, draft, enough))
+    token = _TURN_CALL.set(_TurnCall(think, stopped, draft, enough, heard))
     try:
         yield
     finally:
@@ -855,6 +867,8 @@ def _said_as_written(pieces: Any, turn: _TurnCall, drafted: bool, within: float 
             thought = _field(message, "thinking") or ""
             thinking.append(thought)
             calls.extend(_field(message, "tool_calls") or [])
+            if text or thought:
+                turn.heard("piece", text=text or thought, thought=not text, sure=_field(message, "sure"))
             if thought and turn.enough is not None and not content and not calls and turn.enough(thought):
                 break
             ended.update(_reported(piece))
@@ -864,6 +878,7 @@ def _said_as_written(pieces: Any, turn: _TurnCall, drafted: bool, within: float 
         close = getattr(pieces, "close", None)
         if callable(close):
             close()
+    turn.heard("ended", **ended)
     return {**ended, "message": {"content": "".join(content), "thinking": "".join(thinking), "tool_calls": calls or None}}
 
 
@@ -1678,6 +1693,8 @@ class OllamaBackend(InferenceBackend):
         transport = self._transport(timeout)
         # A turn's answer is read as it is written, any other one whole.
         streamed = turn is not None and (turn.stopped is not None or turn.enough is not None)
+        if streamed:
+            turn.heard("engine", name=self.name)
         response: Any = transport.chat(**kwargs, **({"stream": True} if streamed else {}))
         if streamed:
             try:
@@ -3346,8 +3363,17 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
         if server_cfg.get("start") is True:
             from .gguf_server import GgufServerBackend
 
-            registry.register(GgufServerBackend(
-                **at, model_dirs=(llama_cfg or {}).get("model_dirs") or [], binary=server_cfg.get("binary") or None,
+            runs, more = GgufServerBackend, {}
+            if server_cfg.get("engine") == "oo":
+                from .own_engine import OwnEngineBackend, own_libraries, own_program
+
+                if own_program() is not None and own_libraries(server_cfg.get("libraries")) is not None:
+                    runs, more = OwnEngineBackend, {name: server_cfg.get(name) for name in ("libraries", "threads", "cards")}
+                else:
+                    logger.warning("The application's own engine is not there: run scripts/build_oo_engine.sh. "
+                                   "GGUF files are run with llama-server until then")
+            registry.register(runs(
+                **at, **more, model_dirs=(llama_cfg or {}).get("model_dirs") or [], binary=server_cfg.get("binary") or None,
                 n_ctx=int(server_cfg.get("n_ctx") or 8192), idle_minutes=float(server_cfg.get("idle_minutes", 30)),
                 ahead=server_cfg.get("write_ahead", True) is True,
                 lent=[name for name, engine in registry.overrides.items() if engine == "llama_server"

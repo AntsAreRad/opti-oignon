@@ -796,6 +796,12 @@ EXEMPT = {
     ("opti_oignon/mycelium/route.py", "mycelium_cards"): (
         "gesture", "it writes the map's file cards of the corpus the owner names, on the command line (main.py, "
                    "cmd_mycelium)"),
+    ("opti_oignon/mycelium/folders.py", "mycelium"): (
+        "quiet", "it rewrites a folder's store after a pass removed or changed a file, and reads whether a rewrite is "
+                 "owed: it adds nothing"),
+    ("opti_oignon/mycelium/folders.py", "mycelium_index"): (
+        "gesture", "it indexes the files of the folder whose copy the person asked to have indexed (routes_sandbox.py, "
+                   "index_folder), then their vectors"),
     ("opti_oignon/mycelium/projects.py", "mycelium"): (
         "quiet", "it rewrites a project's store after a pass removed or changed a file, and reads whether a rewrite "
                  "is owed: it adds nothing"),
@@ -873,6 +879,8 @@ ARGUED_SITES = {
         ("index", "index"), ("_vectors", "embed"), ("forget", "forget"),),
     ("opti_oignon/mycelium/route.py", "mycelium_cards"): (
         ("cards", "write"),),
+    ("opti_oignon/mycelium/folders.py", "mycelium_index"): (
+        ("index", "index"), ("_vectors", "embed"),),
     ("opti_oignon/mycelium/projects.py", "mycelium_index"): (
         ("index", "index"), ("_vectors", "embed"),),
     ("opti_oignon/project_context.py", "projects"): (

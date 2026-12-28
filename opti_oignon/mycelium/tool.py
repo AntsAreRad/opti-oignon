@@ -62,7 +62,9 @@ NO_WORKSPACE = ("No workspace is bound to this run, so no Mycelium corpus is sea
 UPLOADED = ("This run's workspace was not cloned from a host folder, so no Mycelium corpus belongs to it. A run whose "
             f"workspace is cloned from a folder the owner indexed with `{ROUTE}` searches it.")
 NO_CORPUS = ("No Mycelium corpus is indexed for this run's workspace (cloned from {root}). The owner indexes it with "
-             f"`{ROUTE}`.")
+             f"`{ROUTE}`, or with /index in `oo code`.")
+ANOTHER_COPY = ("The index of this run's folder is of another copy of it, which holds other files or other versions of them: "
+                "it is not searched until /index in `oo code` has brought it to this one.")
 UNREADABLE = ("No readable Mycelium corpus holds this run's workspace (cloned from {root}); the store of {names} could "
               "not be opened ({why}) and may hold it: indexing again does not help, the store is refused as it is.")
 JUDGED_NONE = ("The judge read the first passages and found that none of them answers this question. The judge is "
@@ -88,6 +90,21 @@ def _workspace(sandbox):
     except Exception:  # noqa: BLE001 - a run with no readable workspace searches nothing
         return "none", None
     return ("cloned", os.path.realpath(root)) if root else ("uploaded", None)
+
+
+def _of_this_copy(sandbox, root, corpus, store):
+    """Whether the run may read this store: one made for a folder's copies, only while it holds nothing this copy does
+    not (``folders.serves``). Asked under the store's lock."""
+    from opti_oignon import sandbox_workspace
+
+    from . import folders
+
+    if corpus != folders.corpus_of(root):
+        return True
+    session = sandbox.session_id
+    path, kept = sandbox.sandbox_manager.get_workspace_path(session), sandbox_workspace.get_workspace_manifests()
+    return folders.serves(corpus, root, store, folders.files_of(kept.get_manifest(session, path) or {},
+                                                                kept.get_cloned_mount(session, path)))
 
 
 def workspace_root(sandbox):
@@ -219,6 +236,8 @@ def card(sandbox):
         return "Mycelium: " + _not_found(root, refused)
     corpus, store, names = found
     with store.lock:
+        if not _of_this_copy(sandbox, root, corpus, store):
+            return "Mycelium: " + ANOTHER_COPY
         lines = []
         for source in store.sources():
             if source["name"] not in names:
@@ -457,13 +476,18 @@ def make_handler(sandbox, answer_model=None):
             held = corpus_for(root, refused)
             if held is None:
                 return _not_found(root, refused)
-            _corpus, store, names = held
+            corpus, store, names = held
             with store.lock:        # one search at a time on the store's one connection
+                if not _of_this_copy(sandbox, root, corpus, store):
+                    return ANOTHER_COPY
                 searcher = _searcher(store, names)
                 if getattr(searcher, "deep", None) is not None:     # this call's own: the run's model, for it alone
                     searcher.deep = searcher.deep.for_turn(answer_model)
                 found = searcher.find(query, k, rerank=searcher.reranker is not None)
                 judged = searcher.reranker.found(found.hits) if searcher.reranker is not None else None
+                # Again: another copy's pass may have ended meanwhile.
+                if not _of_this_copy(sandbox, root, corpus, store):
+                    return ANOTHER_COPY
                 return render(searcher, found, judged, shown)
         except Exception as exc:  # noqa: BLE001 - a tool's failure is said to the model, never raised into the run
             logger.warning("mycelium: the agent's search failed (%s)", type(exc).__name__)
@@ -524,7 +548,7 @@ def make_map_handler(sandbox):
             held = corpus_for(root, refused)
             if held is None:
                 return _not_found(root, refused)
-            _corpus, store, names = held
+            corpus, store, names = held
             if not source:
                 if len(names) > 1:
                     return "mycelium_map needs a source: this run's are " + ", ".join(names) + "."
@@ -533,6 +557,8 @@ def make_map_handler(sandbox):
                 return (f"mycelium_map: no source named {json.dumps(source)} among this run's ("
                         + ", ".join(names) + ").")
             with store.lock:        # the store's one connection, one reader at a time
+                if not _of_this_copy(sandbox, root, corpus, store):
+                    return ANOTHER_COPY
                 if opened:
                     return _bounded(mycelium_map.walk(store, source, opened))
                 return _bounded(mycelium_map.branch(store, source, path))

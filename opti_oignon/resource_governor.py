@@ -4046,14 +4046,14 @@ class ResourceGovernor:
 
     def _served_file(self) -> list[LoadedModelView]:
         """The GGUF file this process serves, loaded at the context it holds: its weights and its cache, already in the
-        memory measured. Empty when there is none, or when it cannot be read."""
+        memory measured, and what its engine says it took of the card. Empty when there is none, or when it cannot be read."""
         try:
             from .gguf_server import gguf_backend
 
             backend = gguf_backend()
             held = (backend.loaded_models() or []) if backend is not None else []
             return [LoadedModelView(
-                name=one.name, context_length=one.context_length,
+                name=one.name, context_length=one.context_length, size_vram_bytes=int(one.size_vram or 0),
                 size_bytes=int((one.size or 0) + self.estimate_kv_cache_gb(one.context_length, one.name) * _BYTES_PER_GIB),
             ) for one in held]
         except Exception as exc:  # noqa: BLE001 - a view that fails measures nothing

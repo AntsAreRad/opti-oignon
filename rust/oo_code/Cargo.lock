@@ -551,12 +551,14 @@ name = "oo_code"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "nix 0.29.0",
  "rustix",
  "rustyline",
  "serde_json",
  "similar",
  "tungstenite",
  "unicode-general-category",
+ "unicode-width",
  "ureq",
 ]
 

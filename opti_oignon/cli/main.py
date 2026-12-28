@@ -36,6 +36,7 @@ Usage examples::
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -464,13 +465,15 @@ def terminal(ctx: click.Context, folder: str, window: bool) -> None:
 @click.option("--think", type=click.Choice(["off", "low", "medium", "high"]), default=None,
               help="How long the model may think before each reply; it is told before it starts (default: medium).")
 @click.option("--all", "whole", is_flag=True, default=False, help="Copy the files git ignores too.")
+@click.option("--plain", is_flag=True, default=False, help="Go straight to the prompt, without the opening and its menu.")
 @click.pass_context
 def code(ctx: click.Context, task: str | None, folder: str, model: str | None, verify: bool, check: str,
-         tries: int, whole: bool, keep: tuple[str, ...], contract: bool, think: str | None) -> None:
+         tries: int, whole: bool, keep: tuple[str, ...], contract: bool, think: str | None, plain: bool) -> None:
     """Give the agent tasks on a copy of a folder; nothing is written back without your yes."""
     from .beside import replace_with, start_again
     from .code import (
         CodeSession,
+        chosen_project,
         converse,
         ignored_in,
         native_program,
@@ -485,20 +488,31 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
         # A task is held for the user's own words, and a yes for the user's own: neither is read from a pipe.
         echo_error("oo code asks you questions: run it in a terminal, not from a pipe.", color=cfg.color)
         ctx.exit(2)
-    root = Path(folder).expanduser().resolve()
+    # Started again beside its server, it works in the folder chosen before: nobody is asked twice.
+    chosen = os.environ.pop("OO_CODE_FOLDER", None)
+    beside = "OO_BESIDE_SERVER" in os.environ
+    root = Path(chosen if chosen and beside else folder).expanduser().resolve()
     why = refused_folder(root)
     if why:
         echo_error(why, color=cfg.color)
         ctx.exit(2)
+    # Before a server starts and a passphrase is asked: neither is of use to a folder that cannot be copied.
+    picked = root if beside else chosen_project(root, whole)
+    if picked is None:
+        ctx.exit(1)
+        return
     again = start_again(cfg.api_url)
     if again:
+        if picked != root:
+            os.environ["OO_CODE_FOLDER"] = str(picked)
         click.echo("Opti-Oignon is not started: its server starts for this session, and stops with it.")
         replace_with(again)
+    root = picked
     program = native_program()
     if program is not None:
         ctx.exit(run_native(program, root, task, model=model or cfg.default_model or "", check=check.strip(),
                             verify=verify, whole=whole, tries=tries, api_url=cfg.api_url, color=cfg.color, keep=keep,
-                            contract=contract, think=think or ""))
+                            contract=contract, think=think or "", plain=plain))
     left_out = [] if whole else ignored_in(root)
     held = secrets_in(root, left_out)
     if held:

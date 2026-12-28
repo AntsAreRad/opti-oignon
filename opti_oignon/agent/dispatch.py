@@ -36,8 +36,10 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from opti_oignon.agent import allowlists
 from opti_oignon.agent.tool_parsing import ParsedToolCall, parse_tool_blocks
@@ -433,6 +435,31 @@ def _refusal_text(name: str, decision: allowlists.GateDecision) -> str:
     return f"Tool '{name}' was refused: {decision.reason}."
 
 
+# Who is told of each call as it begins and as it ends, in what runs inside ``watched``.
+_WATCHER: ContextVar[Callable[[ToolCall, bool], None] | None] = ContextVar("oo_dispatch_watcher", default=None)
+
+
+@contextmanager
+def watched(by: Callable[[ToolCall, bool], None]) -> Iterator[None]:
+    """Tell ``by`` of each call dispatched inside, before its gates (True) and once it is over (False). It is told and
+    not asked: what it raises is passed over, and nothing it does reaches the call."""
+    token = _WATCHER.set(by)
+    try:
+        yield
+    finally:
+        _WATCHER.reset(token)
+
+
+def tell(call: ToolCall, begins: bool) -> None:
+    """Say to whoever watches that a call begins, or is over. A subtask's is said where it is run."""
+    by = _WATCHER.get()
+    if by is not None:
+        try:
+            by(ToolCall(call.name, dict(call.arguments), call.source), begins)
+        except Exception:  # noqa: BLE001 - a watcher never reaches the call
+            logger.debug("the watcher of a call failed", exc_info=True)
+
+
 def dispatch_tool_call(
     call: ToolCall,
     *,
@@ -463,11 +490,13 @@ def dispatch_tool_call(
     behalf, so the audit says so. Never raises -- every refusal or error is
     a ``DispatchResult``.
     """
+    tell(call, True)
     allowlists.forget_approved()
     try:
         return _gate_and_run(call, mode, conversation_id, sandbox, approval_fn, tool_handlers, provenance, halt)
     finally:
         allowlists.release_approved()
+        tell(call, False)
 
 
 def _gate_and_run(

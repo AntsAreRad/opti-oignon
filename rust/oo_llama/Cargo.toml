@@ -1,0 +1,21 @@
+[package]
+name = "oo_llama"
+version = "0.1.0"
+edition = "2021"
+description = "Every family of models the installed llama.cpp knows, behind a small checked surface"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+libloading = "0.8"
+oo_ggml = { path = "../oo_ggml" }
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
+
+[profile.test]
+opt-level = 2
+
+[dev-dependencies]
+oo_infer = { path = "../oo_infer" }

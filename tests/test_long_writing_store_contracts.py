@@ -457,7 +457,7 @@ def test_wk6_a_plan_proposed(store):
     project, name = _kept(store, plan.new("Bats", "A report."))
     for said, count in (("# One\ngoal: x\n## Two", 2), ("I cannot.", 0)):
         heard = []
-        worker = desk.Desk(find=None, speak=lambda model, stopped: lambda messages: heard.append(messages) or said,
+        worker = desk.Desk(find=lambda _project, _query: [], speak=lambda model, stopped: lambda messages: heard.append(messages) or said,
                            halted=lambda: (False,))
         worker.propose(store, project, name, "m")
         worker.wait(5)
@@ -469,6 +469,21 @@ def test_wk6_a_plan_proposed(store):
         assert len(worker.job(name)["operations"]) == count
         worker.used(name, job["operations"])
         assert worker.job(name)["operations"] == [], "a plan used is proposed again"
+    # The search asks its own questions of the model that writes, held loaded, and of its own again after.
+    from opti_oignon.mycelium import bridge
+    held = []
+    worker = desk.Desk(find=lambda _project, _query: held.append(list(bridge._working)) or [], speak=lambda model, stopped: lambda messages: "# One",
+                       halted=lambda: (False,))
+    worker.propose(store, project, name, "m")
+    worker.wait(5)
+    assert held == [["m"]] and bridge._working == [], held
+    # Beside what the project's files say of it; files that cannot be searched stop no plan.
+    for found, shown in ((lambda _project, query: _near(query), True), (lambda _project, _query: (_ for _ in ()).throw(desk.Unsearched("no")), False)):
+        heard = []
+        worker = desk.Desk(find=found, speak=lambda model, stopped: lambda messages: heard.append(messages) or "# One", halted=lambda: (False,))
+        worker.propose(store, project, name, "m")
+        worker.wait(5)
+        assert len(worker.job(name)["operations"]) == 1 and ("The colony fell" in heard[0][1]["content"]) is shown, heard
     with pytest.raises(plan.Refused, match="no section to write"):
         worker.write(store, project, name, "m")
 

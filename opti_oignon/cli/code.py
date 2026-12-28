@@ -61,6 +61,8 @@ _LOOKED = 20000
 _OBSERVED = 6
 # The most ignored names a copy is told to leave out.
 _WEIGHED = 400_000
+# The most projects of a folder that are offered.
+_OFFERED = 12
 _IGNORED = 20000
 # The project's own instructions, the first of these names the folder holds.
 _INSTRUCTIONS = ("AGENTS.md", "OO.md")
@@ -104,12 +106,12 @@ def native_program() -> Path | None:
 
 
 def run_native(program: Path, folder: Path, task: str | None, *, model: str, check: str, verify: bool, whole: bool, tries: int,
-               api_url: str, color: bool, keep: Any = (), contract: bool = True, think: str = "") -> int:
+               api_url: str, color: bool, keep: Any = (), contract: bool = True, think: str = "", plain: bool = False) -> int:
     """Hand the terminal to the built program; its exit code."""
     # Each value is joined to its option, and the task follows "--": none can be read as an option.
     words = [str(program), f"--dir={folder}", f"--api-url={api_url}", f"--tries={tries}"]
     words += [f"--{name}={value}" for name, value in (("model", model), ("check", check), ("think", think)) if value]
-    words += (["--verify"] if verify else []) + (["--all"] if whole else [])
+    words += (["--verify"] if verify else []) + (["--all"] if whole else []) + (["--plain"] if plain else [])
     words += [f"--keep={name}" for name in keep] + ([] if contract else ["--no-contract"])
     words += ["--", task] if task else []
     env = child_env()
@@ -169,12 +171,117 @@ def ignored_in(folder: Path) -> list[str]:
     return [name for name in names if name and name != "."][:_IGNORED]
 
 
+def projects_in(folder: Path, left_out: Any = ()) -> list[str]:
+    """The git projects ``folder`` holds, three folders down at most, the one worked on last first; what a project holds
+    is its own. They are looked for nearest first, so that a heavy folder beside one does not hide it."""
+    away, found, seen, level = {str(folder / name) for name in left_out}, [], 0, [str(folder)]
+    for depth in range(4):
+        below: list[str] = []
+        for place in level:
+            if seen > _WEIGHED:
+                break
+            try:
+                entries = sorted(os.scandir(place), key=lambda entry: entry.name)
+            except OSError:
+                continue
+            seen += len(entries)
+            if depth and any(entry.name == ".git" for entry in entries):
+                found.append(place)
+                continue
+            for entry in entries:
+                try:
+                    if entry.path not in away and entry.is_dir(follow_symlinks=False):
+                        below.append(entry.path)
+                except OSError:
+                    continue
+        level = below
+
+    def worked(place: str) -> float:
+        times = [0.0]
+        for name in (".git", ".git/HEAD", ".git/index"):
+            try:
+                times.append(os.lstat(os.path.join(place, name)).st_mtime)
+            except OSError:
+                continue
+        return max(times)
+
+    return [os.path.relpath(place, folder) for place in sorted(found, key=lambda place: (-worked(place), place))]
+
+
+def copy_caps() -> tuple[int, int] | None:
+    """The most bytes and files the server of this installation copies, from the settings it reads; None where they
+    cannot be read: the server then says it itself."""
+    try:
+        import yaml
+
+        said = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "sandbox.yaml").read_text(encoding="utf-8"))
+        return min(int(said["clone_max_bytes"]), 16 * 1024**3), int(said["clone_max_files"])
+    except (ImportError, OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        return None
+
+
+def over_the_caps(folder: Path, left_out: Any = ()) -> str:
+    """By what ``folder`` goes over what is copied, in words, or nothing: the look ends as soon as it does."""
+    caps = copy_caps()
+    if caps is None:
+        return ""
+    away, size, files, left = {str(folder / name) for name in left_out}, 0, 0, [str(folder)]
+    while left:
+        try:
+            entries = list(os.scandir(left.pop()))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.path in away or entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    left.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    size, files = size + entry.stat(follow_symlinks=False).st_size, files + 1
+            except OSError:
+                continue
+            if size > caps[0]:
+                return f"more than {_weight(caps[0])}"
+            if files > caps[1]:
+                return f"more than {caps[1]} files"
+    return ""
+
+
+def chosen_project(folder: Path, whole: bool) -> Path | None:
+    """The folder to work on: ``folder`` where it can be copied, or the project of it chosen by its number; None where
+    there is none, or none was chosen."""
+    while True:
+        left_out = [] if whole else ignored_in(folder)
+        over = over_the_caps(folder, left_out)
+        if not over:
+            return folder
+        projects = projects_in(folder, left_out)[:_OFFERED]
+        if not projects:
+            echo_error(too_large(folder, left_out))
+            return None
+        click.echo(f"{_line(folder)} is too large to copy: {over}. The projects in it, the last worked on first:")
+        for at, name in enumerate(projects, 1):
+            click.echo(f"  {at:>2}  {_line(name)}")
+        while True:
+            try:
+                typed = click.prompt("Which one? Its number, or Enter to leave", default="", show_default=False).strip()
+            except click.Abort:
+                click.echo()
+                return None
+            if not typed:
+                return None
+            if typed.isascii() and typed.isdigit() and 0 < int(typed[:4]) <= len(projects):
+                break
+        folder = folder / projects[int(typed[:4]) - 1]
+
+
 def too_large(folder: Path, left_out: Any = ()) -> str:
     """What is said of a folder the server finds too large to copy: what weighs in it, and the git projects it holds."""
-    away, weights, projects, seen = {str(folder / name) for name in left_out}, {}, [], 0
-    left = [(str(folder), "", 0)]
+    away, weights, seen = {str(folder / name) for name in left_out}, {}, 0
+    left, projects = [(str(folder), "")], projects_in(folder, left_out)
     while left and seen < _WEIGHED:
-        place, top, depth = left.pop()
+        place, top = left.pop()
         try:
             entries = sorted(os.scandir(place), key=lambda entry: entry.name)
         except OSError:
@@ -185,13 +292,11 @@ def too_large(folder: Path, left_out: Any = ()) -> str:
                 break
             if entry.path in away or entry.is_symlink():
                 continue
-            if entry.name == ".git" and 0 < depth <= 3:
-                projects.append(os.path.relpath(place, folder))
             name = top or entry.name
             held = weights.setdefault(name, [0, 0])
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    left.append((entry.path, name, depth + 1))
+                    left.append((entry.path, name))
                 elif entry.is_file(follow_symlinks=False):
                     held[0] += entry.stat(follow_symlinks=False).st_size
                     held[1] += 1
@@ -605,8 +710,8 @@ class CodeSession:
                 self.say(_plain(data["content"]).strip())
             elif kind == "asked_again":
                 self.say("  citations: asked once more for their sentences")
-            elif kind == "done" and data.get("citations"):
-                # What the citations' check adds, and the answer it kept when that is not the last one said.
+            elif kind == "done" and (data.get("citations") or data.get("named")):
+                # What the citations' check and the look at its names add, and the answer it kept when that is not the last one said.
                 final = str(data.get("final_text") or "")
                 rest = final[len(self.spoken):] if self.spoken and final.startswith(self.spoken) else final
                 if rest.strip():

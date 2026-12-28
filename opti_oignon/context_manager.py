@@ -628,6 +628,28 @@ class ContextManager:
     # Model Limits
     # -------------------------------------------------------------------------
 
+    @staticmethod
+    def _limits_of(model: str, context_window: int, source: str) -> ModelLimits:
+        """The limits of a model of which only the context window is known."""
+        max_output = min(context_window // 4, 32768)
+        return ModelLimits(context_window=context_window, max_output=max_output,
+                           recommended_input=context_window - max_output - 1000, chars_per_token=3.5,
+                           display_name=model, source=source)
+
+    @staticmethod
+    def _file_context(model: str) -> int | None:
+        """The context a GGUF file of this machine was made for, as its header says; None for any other model."""
+        if not model.lower().endswith(".gguf"):
+            return None
+        try:
+            from opti_oignon.registry_clients import describe_model
+
+            said = getattr(describe_model(model), "context_length", None)
+        except Exception as exc:  # noqa: BLE001 - a file nobody can describe has the default limits
+            logger.debug("The context of %s could not be read: %s", model, exc)
+            return None
+        return said if isinstance(said, int) and not isinstance(said, bool) and said > 0 else None
+
     def get_model_limits(self, model: str) -> ModelLimits:
         """
         Get context limits for a model.
@@ -637,7 +659,8 @@ class ContextManager:
         2. Config file limits (models.yaml) - user's custom config
         3. Built-in verified defaults
         4. Dynamic Ollama info (for unknown models)
-        5. Universal fallback
+        5. What a GGUF file of this machine says of itself
+        6. Universal fallback
 
         Args:
             model: Model name
@@ -673,19 +696,14 @@ class ContextManager:
         if limits is None:
             ollama_info = self._fetch_ollama_info(model)
             if ollama_info and 'context_length' in ollama_info:
-                context_window = ollama_info['context_length']
-                max_output = min(context_window // 4, 32768)
-                recommended_input = context_window - max_output - 1000
+                limits = self._limits_of(model, ollama_info['context_length'], "ollama")
+                logger.info(f"Got limits for {model} from Ollama: {limits.context_window} context")
 
-                limits = ModelLimits(
-                    context_window=context_window,
-                    max_output=max_output,
-                    recommended_input=recommended_input,
-                    chars_per_token=3.5,
-                    display_name=model,
-                    source="ollama"
-                )
-                logger.info(f"Got limits for {model} from Ollama: {context_window} context")
+        # A file of this machine is unknown to Ollama, and says it itself
+        if limits is None:
+            context_window = self._file_context(model)
+            if context_window is not None:
+                limits = self._limits_of(model, context_window, "file")
 
         # Try to find a similar model (same base name)
         if limits is None:

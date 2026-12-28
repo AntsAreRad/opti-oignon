@@ -2209,6 +2209,14 @@ def _tempdir_env(workspace: str) -> dict[str, str]:
     }
 
 
+# Programs that wait for a keyboard where there is none, until their time is up. ``view`` is one of them: it is vim's,
+# and a model takes it for the tool of that name.
+_EDITORS = ("vi", "vim", "view", "nvim", "vimdiff", "rvim", "rview")
+_EDITOR_STAND_IN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox_editor.sh")
+_BEFORE_THE_REST = "/oo/bin"
+_KEPT = "/workspace/.agent/cache"
+
+
 def _build_bwrap_command(
     command: str,
     workspace: str,
@@ -2263,14 +2271,19 @@ def _build_bwrap_command(
     # --clearenv must precede --setenv: variables set afterwards survive the
     # clear. This mirrors the env scrub the tempdir fallback already performs.
     cmd.append("--clearenv")
-    cmd.extend(["--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"])
+    cmd.extend(["--setenv", "PATH", f"{_BEFORE_THE_REST}:/usr/local/bin:/usr/bin:/bin"])
     cmd.extend(["--setenv", "HOME", "/workspace"])
     cmd.extend(["--setenv", "TMPDIR", "/tmp"])
     cmd.extend(["--setenv", "PWD", "/workspace"])
     cmd.extend(["--setenv", "LANG", "C.UTF-8"])
     cmd.extend(["--setenv", "LC_ALL", "C.UTF-8"])
-    # Python's caches go to the sandbox's own /tmp: beside the sources they would be changes to write back.
+    # Python's caches go to the sandbox's own /tmp: beside the sources they would be changes to write back. Those of the
+    # tools that check a project are kept from one command to the next (``pytest --lf``), in the workspace's folder that
+    # is never written back; pytest's is there even where the project names another.
     cmd.extend(["--setenv", "PYTHONPYCACHEPREFIX", "/tmp/pycache"])
+    cmd.extend(["--setenv", "PYTEST_ADDOPTS", f"-o cache_dir={_KEPT}/pytest"])
+    cmd.extend(["--setenv", "RUFF_CACHE_DIR", f"{_KEPT}/ruff"])
+    cmd.extend(["--setenv", "MYPY_CACHE_DIR", f"{_KEPT}/mypy"])
 
     # Read-only system path bindings
     for bind_path in (config.bwrap_ro_binds or []):
@@ -2290,6 +2303,11 @@ def _build_bwrap_command(
         # Only bind paths that actually exist on the host
         if os.path.exists(bind_path):
             cmd.extend(["--ro-bind", bind_path, bind_path])
+
+    # The editors that would wait for a keyboard, answered at once. Without the stand-in they are found as before.
+    if os.access(_EDITOR_STAND_IN, os.X_OK):
+        for name in _EDITORS:
+            cmd.extend(["--ro-bind", _EDITOR_STAND_IN, f"{_BEFORE_THE_REST}/{name}"])
 
     # Read-write workspace mounted at /workspace
     cmd.extend(["--bind", workspace, "/workspace"])
@@ -5427,6 +5445,8 @@ class SandboxManager:
         """
         proc = subprocess.Popen(
             argv,
+            # Never the server's own: started by hand, it would be the person's terminal.
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             close_fds=True,

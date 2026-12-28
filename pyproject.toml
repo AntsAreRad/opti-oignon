@@ -173,6 +173,7 @@ include = ["opti_oignon*"]
 exclude = ["tests*", "docs*", "frontend*", "scripts*", "opti_oignon.data*"]
 
 [tool.setuptools.package-data]
+"opti_oignon" = ["sandbox_editor.sh"]
 "opti_oignon.cli" = ["contract.sh"]
 "opti_oignon.agent" = ["coding_skills/*.md"]
 

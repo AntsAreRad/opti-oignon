@@ -314,11 +314,12 @@ def _loop(governor, text):
         sent = [call["options"].get("num_ctx") for call in backend.calls[:2] + backend.streams + backend.calls[2:]]
         return sent, backend.held, mod
     finally:
-        restore()
         if before is None:
             sys.modules.pop(governor.__name__, None)
         else:
             sys.modules[governor.__name__] = before
+        # Last: it gives back what was loaded before, the real governor among it.
+        restore()
 
 
 def test_fu9_the_tool_loop_asks_for_the_context_it_needs():

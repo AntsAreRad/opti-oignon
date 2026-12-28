@@ -206,6 +206,10 @@ The running agent is controlled over `/api/agent/*`:
   Bulbe for Daily takes the degradation ceremony, not a request field. A mode
   that does not exist, or a machine mode that cannot be read, runs in Bulbe.
   While the [run journal](run-journal.md) is on, the run is recorded there.
+- The run's last event, `done`, holds its answer. Names of code and files the answer gives between backquotes that are
+  in no file of the copy, nor in anything its model was given, are said after it and listed as `named`. A rule looks for
+  them, with no model, in the paths and in the files read as text (what a compressed file holds is not seen), Git's own
+  folder aside. Nothing is said when the look could not go to its end, and nothing is looked for in a plan.
 - `GET /api/agent/status` returns `{running, rounds, stop_reason}`.
 - `GET /api/agent/coding-skills` lists the methods for code that come with the program.
 - `GET /api/agent/plan?conversation_id=...` returns the plan the last run of that chat made, with its task, or none.

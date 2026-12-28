@@ -21,6 +21,8 @@
     person's; GG12e -- nor does one that is slow, and a model let go of stops no request but its own; GG12f -- where
     only pinned files run, Ollama's models stay with it.
   * GG10 -- in Bulbe an address off this machine is asked nothing, and in any mode no server is started for one;
+  * GG13 -- a file says how much it can read: the agent's window, the governor's bound and the limits the chat keeps to
+    are the file's own, not those of a model nobody knows;
   * GG9 -- the page takes a link, calls a file by its name, and offers no update of it.
 
 The server is a stand-in program, on a free port of this machine; no model and no engine is reached.
@@ -56,6 +58,10 @@ BUDGET_S = {
     "test_gg4d_the_executor_lets_the_engine_hear_the_stop": 2.0,
     "test_gg2c_the_governor_reads_the_file_served": 2.0,
     "test_gg1b_a_model_in_several_files_is_one": 2.0,
+    "test_gg13_a_file_says_how_much_it_can_read": 2.0,
+    "test_gg16_the_applications_own_engine_is_the_one_shipped": 2.0,
+    "test_gg15_the_card_is_found_beside_the_server": 4.0,
+    "test_gg14_a_chat_that_grows_keeps_its_context": 2.0,
     "test_gg7d_a_download_cut_short_is_no_file": 2.0,
     "test_gg5_an_answer_read_as_it_is_written": 2.0,
     "test_gg5b_the_messages_the_server_takes": 2.0,
@@ -98,7 +104,7 @@ if "slow" in model:
     print("srv load_model: failed to load the draft model", file=sys.stderr, flush=True); time.sleep(30)
 key = os.environ.get("LLAMA_API_KEY")
 log = open(os.path.join(os.path.dirname(model), "asked.jsonl"), "a", buffering=1)
-log.write(json.dumps({"argv": given[1:], "pid": os.getpid()}) + "\n")
+log.write(json.dumps({"argv": given[1:], "pid": os.getpid(), "card": os.environ.get("GGML_BACKEND_PATH")}) + "\n")
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def say(self, code, body):
@@ -574,6 +580,80 @@ def test_gg8_a_file_is_a_model_like_any_other(world, monkeypatch, tmp_path):
     assert registry.resolve_backend("a.gguf") is held and registry.resolve_backend("m:1") is engine
 
 
+def test_gg13_a_file_says_how_much_it_can_read(world, monkeypatch):
+    from opti_oignon import context_manager, resource_governor
+    from opti_oignon.api import routes_agent
+
+    _gguf(world.folder / "far.gguf", context=262144)
+    _gguf(world.folder / "near.gguf", context=16384)
+    (world.folder / "not.gguf").write_bytes(b"nothing")
+    registry = world.engine.BackendRegistry()
+    registry.register(world.backend())
+    monkeypatch.setattr(world.engine, "_registry_instance", registry)
+    limits = context_manager.ContextManager()
+    monkeypatch.setattr(limits, "_fetch_ollama_info", lambda _model: None)
+    monkeypatch.setattr(context_manager, "_context_manager", limits)
+    asked = []
+
+    def admit(model, wanted, **_more):
+        asked.append((model, wanted))
+        return SimpleNamespace(admitted=True, num_ctx=min(wanted, limits.get_model_limits(model).context_window))
+
+    monkeypatch.setattr(resource_governor, "get_resource_governor", lambda: SimpleNamespace(admit=admit))
+    assert routes_agent._granted_window("far.gguf") == routes_agent._AGENT_WINDOW
+    assert routes_agent._granted_window("near.gguf") == 16384 and asked[-1] == ("near.gguf", 16384)
+    far = limits.get_model_limits("far.gguf")
+    assert (far.context_window, far.max_output, far.source) == (262144, 32768, "file")
+    near = limits.get_model_limits("near.gguf")
+    assert (near.context_window, near.max_output, near.recommended_input) == (16384, 4096, 16384 - 4096 - 1000)
+    # What a file does not say is not made up.
+    assert limits.get_model_limits("not.gguf").source == "default" and routes_agent._granted_window("not.gguf") is None
+
+
+def test_gg15_the_card_is_found_beside_the_server(world, monkeypatch, tmp_path):
+    from opti_oignon import own_engine
+
+    def told(binary):
+        backend = world.backend(binary=str(binary))
+        list(backend.stream("a.gguf", _say("hi")))
+        return json.loads([line for line in (world.folder / "asked.jsonl").read_text().splitlines() if '"argv"' in line][-1])["card"]
+
+    shown = tmp_path / "nvidiactl"
+    monkeypatch.setattr(own_engine, "CARDS", {"cuda_v13": str(shown), "cuda_v12": str(shown)})
+    # Ollama lays the card's library in a folder its server does not look in: untold, it reads on the processor alone.
+    shipped = world.program.parent / "cuda_v12"
+    shipped.mkdir()
+    (shipped / "libggml-cuda.so").write_bytes(b"")
+    assert told(world.program) is None, "a card this machine does not have"
+    shown.touch()
+    assert told(world.program) == str(shipped / "libggml-cuda.so")
+    link = tmp_path / "bin"
+    link.mkdir()
+    (link / "llama-server").symlink_to(world.program)
+    assert told(link / "llama-server") == str(shipped / "libggml-cuda.so")
+    # A folder without it, or none: a server of the user's own finds its card itself.
+    (shipped / "libggml-cuda.so").unlink()
+    assert told(world.program) is None
+
+
+def test_gg14_a_chat_that_grows_keeps_its_context():
+    from opti_oignon.context_manager import ContextManager
+    from opti_oignon.executor import _turn_context
+
+    ladder = [32768, 16384, 8192, 4096]
+    far, near = (ContextManager._limits_of("x.gguf", window, "file") for window in (262144, 16384))
+    # Each longer context loads the file again: twelve turns ask for one, and an hour of talk for few.
+    assert {_turn_context(600 * turn, far, ladder) for turn in range(1, 13)} == {32768}
+    assert sorted({_turn_context(held, far, ladder) for held in range(100, 80000, 700)}) == [32768, 65536, 98304]
+    assert _turn_context(300, near, ladder) == 8192 and _turn_context(16000, near, ladder) == 16384
+    for held in (100, 5000, 40000):
+        assert _turn_context(held, far, ladder) >= held + 16384, "no room left for the answer"
+    assert _turn_context(500, far, []) == 500 + 16384
+    # What Ollama serves is asked for as it was.
+    other = ContextManager._limits_of("a:1b", 262144, "ollama")
+    assert _turn_context(600, other, ladder) == 600 + 32768
+
+
 def test_gg8b_the_configuration_starts_it(world, monkeypatch, tmp_path):
     import yaml
 
@@ -587,6 +667,26 @@ def test_gg8b_the_configuration_starts_it(world, monkeypatch, tmp_path):
         assert type(held) is kind
         if start:
             assert set(held.files()) == {"a.gguf", "b.gguf"} and held._n_ctx == 1024
+
+
+def test_gg16_the_applications_own_engine_is_the_one_shipped(world, monkeypatch, tmp_path, caplog):
+    import yaml
+
+    from opti_oignon import own_engine
+
+    shipped = yaml.safe_load((Path(world.engine.__file__).parent / "config" / "backends.yaml").read_text())["llama_server"]
+    assert shipped["engine"] == "oo"
+    path = tmp_path / "backends.yaml"
+    path.write_text(yaml.safe_dump({"llama_cpp": {"model_dirs": [str(world.folder)]}, "llama_server": shipped}))
+    # Not built yet, or without its libraries, it leaves the files to llama-server, and says what to do.
+    for program, libraries, kind in ((tmp_path / "oo-engine", tmp_path, own_engine.OwnEngineBackend), (None, tmp_path, world.module.GgufServerBackend),
+                                     (tmp_path / "oo-engine", None, world.module.GgufServerBackend)):
+        monkeypatch.setattr(world.engine, "_registry_instance", world.engine.BackendRegistry())
+        monkeypatch.setattr(own_engine, "own_program", lambda program=program: program)
+        monkeypatch.setattr(own_engine, "own_libraries", lambda _asked=None, libraries=libraries: libraries)
+        caplog.clear()
+        assert type(world.engine.init_backends_from_config(str(path)).get("llama_server")) is kind
+        assert ("build_oo_engine.sh" in caplog.text) is (kind is world.module.GgufServerBackend), caplog.text
 
 
 def test_gg10_nothing_leaves_the_machine(world, monkeypatch):

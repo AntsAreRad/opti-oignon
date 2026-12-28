@@ -3,6 +3,7 @@
 use serde_json::Value;
 use similar::TextDiff;
 use unicode_general_category::{get_general_category, GeneralCategory as G};
+use unicode_width::UnicodeWidthChar;
 
 /// The longest an observation, and a file's diff, is printed: the rest is counted.
 pub const OBSERVED: usize = 6;
@@ -51,6 +52,34 @@ pub fn plain(text: &str) -> String {
 /// `text` printed as itself on one row.
 pub fn line(text: &str) -> String {
     plain(text).replace('\n', "\\n")
+}
+
+/// As much of `text`, on one row, as so many columns of a terminal show: some letters take two.
+pub fn fit(text: &str, columns: usize) -> String {
+    let mut left = columns;
+    line(text).chars().take_while(|one| {
+        let takes = one.width().unwrap_or(0);
+        let fits = takes <= left;
+        left = left.saturating_sub(takes);
+        fits
+    }).collect()
+}
+
+/// `text`, a row already made plain, over as many rows of so many columns as it takes: nothing of it is lost.
+pub fn wrapped(text: &str, columns: usize) -> Vec<String> {
+    let (mut rows, mut left) = (vec![String::new()], columns);
+    for one in text.chars() {
+        let takes = one.width().unwrap_or(0);
+        if takes > left && left < columns {
+            rows.push(String::new());
+            left = columns;
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push(one);
+        }
+        left = left.saturating_sub(takes);
+    }
+    rows
 }
 
 fn cut(text: &str, longest: usize) -> String {
@@ -103,6 +132,25 @@ pub fn held(call: &Value) -> Vec<String> {
     rows
 }
 
+/// The most rows of an edit shown as it is made: /diff shows the whole.
+pub const EDITED: usize = 24;
+
+/// An edit as it was asked for: how many lines it adds and takes away, and its rows, without the places, which are
+/// those of the text it was given and not of the file.
+pub fn edit(old: &str, new: &str) -> (usize, usize, Vec<String>) {
+    let diff = TextDiff::from_lines(old, new);
+    let mut rows: Vec<String> = diff.unified_diff().context_radius(2).missing_newline_hint(false).to_string().lines()
+        .filter(|row| !row.starts_with("@@")).map(plain).collect();
+    let count = |sign: char| rows.iter().filter(|row| row.starts_with(sign)).count();
+    let (more, less) = (count('+'), count('-'));
+    if rows.len() > EDITED {
+        let over = rows.len() - EDITED;
+        rows.truncate(EDITED);
+        rows.push(format!(" ({over} more lines: /diff shows them)"));
+    }
+    (more, less, rows)
+}
+
 /// The change from `old` to `new` as the rows of a unified diff, without its two file rows.
 pub fn change(old: &str, new: &str) -> Vec<String> {
     let diff = TextDiff::from_lines(old, new);
@@ -139,6 +187,22 @@ mod tests {
         assert!(rows.contains(&"    | b".to_string()));
         assert!(rows.iter().any(|row| row == "    name | x\\ny"), "{rows:?}");
         assert!(rows.iter().any(|row| row.ends_with("[chosen by the model]")));
+    }
+
+    #[test]
+    fn a_row_is_measured_in_columns() {
+        assert_eq!(wrapped("a\u{6a21}bcd", 3), ["a\u{6a21}", "bcd"]);
+        assert_eq!((wrapped("", 3), wrapped("ab", 0).concat()), (vec![String::new()], "ab".to_string()));
+        assert_eq!([fit("\u{6a21}\u{578b}ab", 5), fit("\u{6a21}\u{578b}", 3), fit("a\x1b", 9)], ["\u{6a21}\u{578b}a", "\u{6a21}", "a\\x1b"]);
+    }
+
+    #[test]
+    fn an_edit_is_counted_and_shown() {
+        assert_eq!(edit("a\nold\n", "a\nnew\nmore\n"), (2, 1, vec![" a".into(), "-old".into(), "+new".into(), "+more".into()]));
+        let long: String = (0..100).map(|n| format!("{n}\x1b\n")).collect();
+        let (more, less, rows) = edit("", &long);
+        assert!((more, less, rows.len()) == (100, 0, EDITED + 1) && !rows.concat().contains('\x1b'), "{more} {less}");
+        assert_eq!(edit("same", "same"), (0, 0, vec![]));
     }
 
     #[test]

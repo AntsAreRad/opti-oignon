@@ -12,6 +12,7 @@ Local-only (the public distribution ships no tests).
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import threading
 from pathlib import Path
@@ -391,6 +392,9 @@ def test_qe15_the_runs_are_listed_newest_first_without_their_texts(tmp_path, mon
 
     # A deleted chat is forgotten by its branches too: a store of this test's own, whatever ran before it.
     monkeypatch.setattr(branches, "branch_manager", branches.ConversationBranchManager(db_path=tmp_path / "b.db"))
+    # And by the audit of the sandbox: one of this test's own, never the one an application that runs beside it keeps.
+    audit = importlib.import_module("opti_oignon.sandbox_manager").AuditLog(str(tmp_path / "audit.db"))
+    monkeypatch.setattr("opti_oignon.sandbox_manager.forget_conversation", audit.forget_conversation)
     store = conversation.ConversationManager(db_path=tmp_path / "c.db")
     steps = [{"index": 0, "label": "Plan", "step_type": "direct", "state": "done", "model": "m", "reason": None,
               "duration_ms": 12, "output": "A plan."}]

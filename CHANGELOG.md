@@ -11,6 +11,32 @@ package costs.
 
 ### Added
 
+- The engine of the application looks at pictures by itself, with a model of the
+  Qwen 3.5 kind and the file that sees for it: PNG, JPEG, GIF, BMP and WebP, on
+  the card when there is room, else on the processor. Another kind of eyes still
+  goes through llama.cpp (contracts EY1-EY6, AN11, TK8).
+- The engine of the application writes ahead the words it repeats from its
+  context, checked by the model itself, and stops where that is no faster
+  and where a seed is given; `llama_server.write_ahead` turns it off (contracts RD6, RD7, TK12).
+- `/index` in `oo code` has the folder indexed in its Mycelium: the files the
+  copy was made of and no other, brought up to date each time the folder is
+  opened, removed by `/index forget` (contracts FI1-FI8, IX1).
+- `/write` in `oo code` plans a long document, writes it section by section from
+  a project's files, and shows the sentences their source does not bear out with
+  what that source says, then what the text says two ways. It is saved in the
+  folder after a yes, never over a file. Files of the project that are not
+  indexed are indexed first, after a yes (contracts WL1-WL5).
+- The plan of a long document is proposed from what the project's files say, as
+  questions they answer: planned from its title alone, most of its sections
+  found nothing to stand on (contracts PF10, WK6).
+- A section is written from the sentences its model chooses among a few, each
+  then judged alone. They were judged one by one, for "a result or a figure":
+  right for a study, it left out most of what a user's guide or a note answers.
+  A restated sentence that speaks of its source ("the report states") gives way
+  to the source's own words, in the usual turns of English and French
+  (contracts PF11, PF12).
+- An agent's answer that names code or a file found nowhere in its copy, nor in
+  what its model was given, says so after it (contracts NA1-NA6).
 - A GGUF file runs with words written ahead and checked by the model itself:
   those it repeats from its context, and those a file made for it guesses. On a
   27B, 3.5 times faster to give a corrected file back, 1.35 on new code, 1.09 on
@@ -19,6 +45,20 @@ package costs.
 - `per_model_overrides` in `backends.yaml`, documented and never read, chooses
   the engine of a model. A model of Ollama's given to `llama_server` runs there
   from Ollama's own file, with its settings (contracts GG12, GG12b).
+- `oo code` says what a run is doing while it does it: reading, thinking or
+  writing and how fast, each tool as it begins and on what, how full the
+  context is, and each change to a file as it is made. `/tools` lists what the
+  agent can use, `/status` how the session is set (contracts LV1-LV6,
+  CO24-CO26).
+- A chat is renamed from the sidebar, from its own title and from its menu, as
+  it was from the chats index (contract CN2).
+- `oo code` without a task opens on an onion that grows and a menu: work, plan
+  first, the model, its thinking, the check, an introduction. A run shows that
+  it goes on. Its colours are the terminal's own, whatever its theme. `--plain`
+  goes straight to the prompt; NO_COLOR is heeded (contracts LK1-LK3, MN1-MN5).
+- A model that runs in a process of its own never takes the machine down: it is
+  not started without room, is the first the system would stop, and is ended,
+  with the reason told, when memory runs short because of it (contracts MM1-MM4).
 - `oo code` works with the application closed: it starts the server for the
   session and stops it at the end (contracts CO21, UL16).
 - An agent run is told when the user's files are all in one folder of its
@@ -62,6 +102,35 @@ package costs.
   `/skill NAME TASK` gives one to a task in `oo code`, and the agent can open
   them itself. Every run that can write is told briefly how code is written
   here: a test seen red first, small steps, the whole suite at the end.
+- A GGUF file is asked how much it can read. The agent took its window for
+  unknown, never compacted, and failed once 8192 tokens were full; its window is
+  now the file's own, up to 32768, as the memory governor grants it (contract
+  GG13).
+- The agent's commands have no keyboard: a server started by hand no longer lends
+  them its terminal, an editor such as `view` is answered at once wherever a
+  command calls it, and the caches of pytest, ruff and mypy are no changes to
+  write back (contracts IM12-IM14).
+- GGUF files run in the application's own engine, once it is built
+  (`scripts/build_oo_engine.sh`), and with llama-server until then
+  (contract GG16).
+- The llama-server Ollama ships did not see the graphics card when started from
+  here, and ran files on the processor alone: it is told where the card's
+  library is (contract GG15).
+- A GGUF file on the card counts for the place it holds there. It counted for
+  none, so opening it again for a longer text left more than half of it to the
+  processor, on a card with room for all of it (contract OE18).
+- A chat with a GGUF file asks for its context by steps: each turn asked for a
+  little more, and loaded the file again (contract GG14).
+- While a long document is written, the search asks its own questions of the
+  model that writes: a second one was loaded beside it, and neither had room on
+  the card (contract MB22).
+- The application's own engine saves a reading only where another question will
+  start from: three to four times faster on many short questions, 39 ms each
+  where they took 138 (contract RD8).
+- `oo code` started in a folder too large to copy says so at once, before a
+  server starts and a passphrase is asked, and offers the projects it holds: one
+  is chosen by its number. They are looked for nearest first, so a heavy folder
+  no longer hides one (contracts CO27, CO28).
 - `oo code` says what weighs in a folder too large to copy, and which projects
   it holds, instead of the server's own refusal (contract CO23).
 - `oo code` says what a check that passes saw of the work (contracts IM1-IM10).
@@ -3214,6 +3283,9 @@ package costs.
 
 ### Changed
 
+- A tile of Home that holds one chat or one project opens it wherever it is
+  pressed, its drawing included, and the mark beside the name is a cut onion
+  (contracts CN1, CN3).
 - **The Mycelium's search, repaired where ordinary files and questions met it**
   (contracts MR1-MR14).
   - A French question is asked of the names and the words in both languages, the

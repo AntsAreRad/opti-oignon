@@ -43,6 +43,8 @@ export type AgentEventKind =
 	| 'notebook'
 	| 'compaction'
 	| 'asked_again'
+	| 'tool_started'
+	| 'context'
 	| 'todo_updated';
 
 /** The full set of event kinds, in loop order. */
@@ -60,6 +62,8 @@ export const AGENT_EVENT_KINDS: AgentEventKind[] = [
 	'notebook',
 	'compaction',
 	'asked_again',
+	'tool_started',
+	'context',
 	'todo_updated'
 ];
 

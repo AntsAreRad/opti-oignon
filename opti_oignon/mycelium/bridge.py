@@ -20,6 +20,7 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 # The registry and the governor are reached through the vectors' seams, by the module: one place for both.
@@ -183,8 +184,29 @@ def load_settings(path=None):
                                                  MAX_TIMEOUT_S)), cache)
 
 
+# The models a long work holds on the machine, the last to come last.
+_working = []
+
+
+@contextmanager
+def read_by(model):
+    """While it lasts, the search's own small questions (the bridge's, the reranker's) are asked of ``model``, which the
+    work that searches holds loaded: a second model beside it would push both off the card at each search."""
+    with _lock:
+        _working.append(model)
+    try:
+        yield
+    finally:
+        with _lock:
+            _working.remove(model)
+
+
 class Asker:
     """One model, asked through the registry under the governor; ``ask`` gives its text or raises AskError."""
+
+    # Whether a model at work is asked in place of this one (``read_by``). What keeps answers under a model's name, or
+    # was asked for one, says no.
+    follows = False
 
     def __init__(self, model, timeout_s, caller=CALLER, processor=False):
         # ``processor``: the admission may place the model on the processor; the bridge's asker alone says so (the
@@ -197,7 +219,8 @@ class Asker:
         admission given --, sends nothing, the admission handed back (a chat turn past its deadline, 263).
         ``schema``, a JSON schema the answer must follow (the engine's constrained decoding); ``keep_alive``, the
         residence sent when the admission names none (the caller's: the deep search sends the answer calls')."""
-        model = self.model
+        with _lock:
+            model = _working[-1] if self.follows and _working else self.model
         seconds = self.timeout_s if timeout_s is None else timeout_s
         vectors.machine_rule()      # its first import paid here, never on the call's own time
         deadline = time.monotonic() + seconds
@@ -221,7 +244,8 @@ class Asker:
         governor = vectors._governor()
         if governor is not None:
             try:
-                with vectors._processor(self.processor):    # on the processor when the card cannot hold it
+                # On the processor when the card cannot hold it: the bridge's own model alone, never the one at work.
+                with vectors._processor(self.processor and model == self.model):
                     decision = governor.admit(model, caller=self.caller)
             except Exception as exc:  # noqa: BLE001 - an admission that fails sends nothing
                 raise AskError(f"the admission of {model} failed: {exc}") from exc
@@ -272,6 +296,7 @@ class Bridge:
             asker = Asker(settings.model, settings.timeout_s)
             # The bridge's own asker alone may place its model on the processor (its stand-ins take no flag).
             asker.processor = True
+            asker.follows = True
         self.asker = asker
         self.silent = {}
         self._kept = OrderedDict()

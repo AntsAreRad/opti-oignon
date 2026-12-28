@@ -1,11 +1,11 @@
 <!--
-  ChatMoreMenu.svelte -- the conversation's rarer actions: export it, or wipe
-  it from the server's memory.
+  ChatMoreMenu.svelte -- the conversation's rarer actions: rename it, export
+  it, or wipe it from the server's memory.
 
   Wiping asks first, about the conversation open when it was asked; the
   confirmation wipes that one, wherever the page is by then, and shows why it
   failed if it does. Another conversation opened meanwhile withdraws the
-  question. In a phone's sheet the actions are rows (`rows`), and the export
+  question. In a phone's sheet the actions are rows (`rows`), and a
   dialog opens once the sheet is shut (`leave`).
 -->
 <script lang="ts">
@@ -17,8 +17,9 @@
 	import type { MenuItem } from '$lib/ds/types';
 	import { getHardeningStatus, wipeConversation } from '$lib/api/hardening';
 	import { parseApiError } from '$lib/api/errorHandler';
-	import { activeConversation, activeConversationId } from '$lib/stores/conversations';
+	import { activeConversation, activeConversationId, titleElsewhere } from '$lib/stores/conversations';
 	import { openExportDialog } from '$lib/stores/exportDialog';
+	import { openRenameDialog } from '$lib/stores/renameDialog';
 	import { toastError } from '$lib/stores/notifications';
 	import { isPhone } from '$lib/stores/ui';
 
@@ -34,6 +35,7 @@
 	let wipeTarget: { id: string; title: string } | null = null;
 
 	$: items = [
+		{ id: 'rename', label: 'Rename', icon: 'pencil' },
 		{ id: 'export', label: 'Export the conversation', icon: 'download' },
 		...(wipeAvailable ? [{ id: 'wipe', label: 'Wipe from memory', icon: 'trash', danger: true, disabled: wipeBusy }] : [])
 	] as MenuItem[];
@@ -49,7 +51,11 @@
 	async function choose(action: string) {
 		const id = $activeConversationId;
 		if (!id) return;
-		if (action === 'export') {
+		if (action === 'rename') {
+			await leave();
+			// An older chat than those of the list has its title asked for.
+			openRenameDialog(id, $activeConversation?.title ?? (await titleElsewhere(id)));
+		} else if (action === 'export') {
 			await leave();
 			openExportDialog(id, $activeConversation?.title ?? 'conversation');
 		} else if (action === 'wipe') {

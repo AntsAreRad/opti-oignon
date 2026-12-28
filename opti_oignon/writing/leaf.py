@@ -35,6 +35,21 @@ PLANNED = """You propose the plan of a long document. Write it in these forms on
 goal: what the section must show, in one line
 - a point it must cover
 Use ## or ### under a part. No text of the document, no comment."""
+# The same beside passages of the files it will be written from: what they do not say would stay empty. The passages
+# come first, what is asked last.
+FROM_FILES = """You propose the plan of a long document, which will be written from the user's files and nothing else. \
+Passages of these files are given."""
+ASKED = """Write the plan of this document in these forms only:
+# title of a part
+## title of a section (length in words)
+goal: what the section must show, in one line
+- a question
+Use ## or ### under a part. Each line that begins with "-" is one short question on one thing, which ends with a \
+question mark and which a sentence of the passages answers. Two to five questions a section. What no passage says has \
+no place in the plan. Write it in the language of the document asked for. No text of the document, no comment."""
+ASKS = 8                    # questions one section keeps, of a plan made from files
+AGAIN = """This plan gives one section too many questions. Write it whole again: several sections, two to five questions \
+each, no question twice."""
 _TITLE = re.compile(r"(#{1,6})[ \t]{1,4}(\S[^\n]*)")
 _LENGTH = re.compile(r"\((\d{1,5})[ \t]{0,2}(?:words|mots)?\)$")
 _NUMBERED = re.compile(r"(?:\d{1,3}\.){1,6}\d{0,3}[ \t]+|\d{1,3}[ \t]*[).:-][ \t]+")
@@ -147,9 +162,38 @@ def write(document, name, passages, say, stopped=lambda: False, room=ROOM):
     return gone + [{"op": "add_block", "in": name, "sentences": sentences} for sentences in paragraphs], report
 
 
-def propose(brief, say):
-    """The operations of the plan a model proposes for ``brief``, for the person to read before any is applied."""
-    return outline(say([{"role": "system", "content": PLANNED}, {"role": "user", "content": brief}]))
+def propose(brief, say, passages=()):
+    """The operations of the plan a model proposes for ``brief``, for the person to read before any is applied. Beside
+    ``passages`` of the files it will be written from, its points are questions they answer: each once, a few a section. A
+    model that lists them all in one is asked again, once."""
+    from ..agent import untrusted_context
+
+    passages, _left = kept(passages)
+    if not passages:
+        return outline(say([{"role": "system", "content": PLANNED}, {"role": "user", "content": brief}]))
+    data = untrusted_context.wrap_items([("file", "\n\n".join(f"{_label(one)}\n{one['text']}" for one in passages))])
+    sent = [{"role": "system", "content": FROM_FILES},
+            {"role": "user", "content": f"{data}\n\nThe document asked for:\n{brief}\n\n{ASKED}"}]
+    said = say(sent)
+    planned = outline(said)
+    if any(len(one["points"]) > ASKS for one in planned):
+        try:
+            more = outline(say([*sent, {"role": "assistant", "content": _shown(planned)}, {"role": "user", "content": AGAIN}]))
+        except Exception:  # noqa: BLE001 - the first plan stands, its questions bounded
+            logger.warning("the plan was not asked for again", exc_info=True)
+            more = []
+        planned = more if sum(bool(one["points"]) for one in more) > sum(bool(one["points"]) for one in planned) else planned
+    asked = set()
+    for one in planned:
+        new = [point for point in dict.fromkeys(one["points"]) if point.casefold() not in asked][:ASKS]
+        asked.update(point.casefold() for point in new)
+        one["points"] = new
+    return planned
+
+
+def _shown(planned):
+    """A plan as it was asked for, each section with its first questions: a model shown its own endless list goes on."""
+    return "\n".join("\n".join([f"## {one['title']}", f"goal: {one['goal']}", *("- " + point for point in one["points"][:ASKS])]) for one in planned)
 
 
 def outline(text):

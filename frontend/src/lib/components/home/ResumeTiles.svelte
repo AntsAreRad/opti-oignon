@@ -4,6 +4,7 @@
   A tile with nothing to show is not drawn; a list that could not be read is
   nothing to show here, its own page says why. On Home's sheet each tile takes
   the squares it is given, under the drawing of its first thing's specimen.
+  A tile that holds one thing is, whole, the way to it: its drawing too.
 -->
 <script lang="ts">
 	import Sprite from '$lib/components/sheet/Sprite.svelte';
@@ -21,7 +22,7 @@
 {#if tiles.length}
 	<div class="oo-resume" data-sheet={boxes.length ? 'true' : undefined}>
 		{#each tiles as tile, i (tile.id)}
-			<section class="oo-resume-tile" aria-labelledby={`oo-resume-${tile.id}`} use:place={boxes[i]}>
+			<section class="oo-resume-tile" data-whole={tile.links.length === 1 ? 'true' : undefined} aria-labelledby={`oo-resume-${tile.id}`} use:place={boxes[i]}>
 				{#if boxes[i]}
 					<span class="oo-resume-number" aria-hidden="true">{boxes[i].number ?? ''}</span>
 					<span class="oo-resume-drawing" aria-hidden="true">
@@ -75,6 +76,18 @@
 	}
 	a:hover .oo-resume-label {
 		text-decoration: underline;
+	}
+	/* One thing: its link covers the tile. */
+	.oo-resume-tile[data-whole] {
+		position: relative;
+	}
+	.oo-resume-tile[data-whole] a::after {
+		position: absolute;
+		inset: 0;
+		content: '';
+	}
+	.oo-resume-tile[data-whole]:hover {
+		background-color: var(--oo-bg-hover);
 	}
 	.oo-resume-label {
 		overflow: hidden;

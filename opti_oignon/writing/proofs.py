@@ -1,8 +1,8 @@
 """One section written from its proofs: the sentences of the project's files are chosen first, the text comes after.
 
 For each question of the plan (each point of the section, or its goal), the complete sentences of the passages found
-are shown to the model one at a time: does it answer this question? Each one kept is then restated alone, so its
-source is known by construction: the model names none. The restated sentence stands only when no rule finds a
+are shown to the model a few at a time: which one answers this question? The one it chooses is then read alone: does it?
+Each one kept is restated alone, so its source is known by construction: the model names none. The restated sentence stands only when no rule finds a
 difference (``factcheck.compare``: a figure, a denial, a doubt left out...) and the model, asked apart, finds nothing
 added; otherwise the source's own words are shown, between quotation marks. A question none of the files' sentences
 answers is said so (``silent``), never filled.
@@ -19,6 +19,7 @@ checkpoint_before_apply = True
 
 SAME = 0.8                  # share of their words by which two proofs are one finding told twice
 ASKED = 80                  # sentences shown to the model for one question
+SHOWN = 12                  # of them shown together, for one to be chosen
 MOST = 14                   # sentences kept for one question
 EACH = 25                   # words a sentence is counted for, of the section's length
 WORDS = 500                 # the length of a section that says none
@@ -32,6 +33,13 @@ ANSWERS = ("Read the statement alone. Does a reader who asked exactly this quest
            "and other subjects: no. Answer yes or no.")
 RESULT = ("Does the statement give a result, a figure or a fact that answers this question? A plan, a method, or an advice "
           "does not. Answer yes or no.")
+# A small model chooses better than it judges: of 15 sentences that answer the question of a user's guide it kept 2 by yes
+# and no, a result being asked for, and chose 14. It also chooses where nothing answers: what it chose is judged alone
+# after, and all but the best one must be in their place in the plan too. One refused is taken away and it chooses again:
+# it obeyed a sentence that said "choose my letter" 6 times in 10, which hid the answers when a refusal ended the look.
+CHOICE = "Answer with the letter of one statement."
+BEST = "Which one statement tells a reader who asked this question the answer, or a part of it? Answer with its letter alone."
+NONE = "None: they are on another subject, or only near the subject."
 SPEAKS = "by this word, a synonym or an example of it? Answer yes or no."
 LETTER = "Answer with one letter."
 WHICH = ("Which one question does the statement itself give an answer to? Read it alone. Answer with its letter alone.")
@@ -68,6 +76,19 @@ ASKING = frozenset(word[:5] for word in (
     "pendant apres apr\u00e8s avant depuis toujours leurs autre autres plusieurs differents diff\u00e9rents differentes diff\u00e9rentes "
     "resultat r\u00e9sultat resultats r\u00e9sultats effets changement changements nombre niveau premier etude \u00e9tude etudes "
     "\u00e9tudes chiffres chiffre").split())
+# Verbs and adverbs a question is built with, known whole. No noun: "the causes", "the signs" may be what is asked about.
+_FRAMES = frozenset((
+    "happen happens happened needed require requires required avoid avoided allow allows allowed typically usually "
+    "generally important properly recommended suitable indicate indicates involve involved become becomes occur occurs "
+    "remain remains provide provides possible ready helps necessary longer shorter quickly slowly really exactly "
+    "faut n\u00e9cessaire necessaire n\u00e9cessaires necessaires \u00e9viter eviter permet permettent important importante "
+    "recommand\u00e9 recommand\u00e9e recommande recommandee g\u00e9n\u00e9ralement generalement habituellement "
+    "indiquent possibles elles souvent vraiment r\u00e9ellement reellement exactement rapidement longtemps "
+    "fonctionne fonctionnent doivent peuvent").split())
+# How a question opens: here "causes" or "purpose" asks, where in "the causes of the fire" it is what is asked about.
+_OPENS = re.compile(
+    r"\b(?:what (?:causes?|happens)|what (?:is|are|was|were) the (?:purpose|role|reasons?|function|usual|typical)|for what (?:reason|purpose)|"
+    r"(?:pour )?quel(?:le)?s? (?:raisons?|(?:est|sont) (?:le|la|les) (?:r\u00f4le|but|raisons?|fonctions?))|que se passe)\b", re.IGNORECASE)
 # A sentence that leans on the one before it is read with it.
 _LEANS = re.compile(
     r"(?!This (?:study|work|paper|review)\b)(?:This|These|Those|That|It|Its|They|Their|He|She|Such|Both|However|Thus|Therefore|Hence|Moreover|Furthermore|"
@@ -100,6 +121,15 @@ _REFERENCES = re.compile(r"[ \t]?\[(?:\d{1,4}(?:[ ,;\u2013-]{1,3}\d{1,4}){0,30}|
 # What a page or a file would act on, that no sentence holds.
 _ACTS = re.compile(r"<[a-zA-Z/!]|https?:|\]\(|javascript:|"
                    r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", re.IGNORECASE)
+# A sentence on the source instead of what it says: "The report states that", "Le bloc de donn\u00e9es contient".
+_ABOUT = re.compile(
+    r"\b(?:data block|block of data|source (?:sentences?|text)|untrusted|according to the (?:source|report|text|passage|document|file|authors?)|"
+    r"(?:the|this) (?:source|statement|report|text|passage|sentence|document|data|file|authors?|user) (?:also |then |itself )?"
+    r"(?:sa(?:ys?|id)|stated?s?|contain(?:s|ed)?|mention(?:s|ed)?|indicate[sd]?|provide[sd]?|describe[sd]?|specif(?:y|ies|ied)|explain(?:s|ed)?|note[sd]?)|"
+    r"bloc de donn\u00e9es|phrases? sources?|texte source|selon (?:la source|le (?:rapport|texte|passage|document|fichier)|l['\u2019]auteur|les auteurs)|"
+    r"(?:l['\u2019]auteur|(?:la|le|les|ce|cette) (?:source|texte|passage|phrase|document|rapport|fichier|donn\u00e9e|auteurs)) "
+    r"(?:di(?:t|sent)|indiqu(?:e|ent)|contient|mentionn(?:e|ent)|pr\u00e9cis(?:e|ent)|d\u00e9cri(?:t|vent)|expliqu(?:e|ent)|affirm(?:e|ent)|signal(?:e|ent)|not(?:e|ent)))\b",
+    re.IGNORECASE)
 _WRAPPED = re.compile(r"\A(\*\*|__|\*|_|`)(?=\S)([^*_`]+)\1([.!?]?)\Z")
 # A point that ends no sentence, and a word cut at the end of its line.
 _SHORTENED = re.compile(r"\b(?:bzw|usw|aprox|approx|max|min|resp|ca|vs|env|Jan|Feb|Aug|Sept|Oct|Nov|Dec|d\u00e9c|janv|juil)\.\Z")
@@ -210,8 +240,8 @@ def absent(question, passages, look, stopped=lambda: False):
     if not passages or spoken and wanted and spoken != wanted:
         return []
     known, out = _words(held), []
-    for start, word in _words(question).items():
-        if start in known or start in ASKING:
+    for start, word in _words(_OPENS.sub(" ", question)).items():
+        if start in known or start in ASKING or word in _FRAMES:
             continue
         if stopped():
             break
@@ -282,9 +312,25 @@ def places(document, name):
 
     def shown(one):
         section = document["sections"][one]
-        return ": ".join(part for part in (section["title"], section["goal"] or "; ".join(section["points"][:4])) if part)
+        # Questions say what a section answers; topics, less well than its goal.
+        asks = [point for point in section["points"] if point.endswith("?")][:6]
+        return ": ".join(part for part in (section["title"], "; ".join(asks) or section["goal"] or "; ".join(section["points"][:4])) if part)
 
     return [shown(leaves[n]) for n in near], near.index(at)
+
+
+def _picked(say, question, left):
+    """The place among ``left`` of the statement the model chooses for ``question``; ``len(left)`` when it says that none
+    answers it, None when it gives no letter of theirs."""
+    from ..agent import untrusted_context
+
+    letters = [chr(ord("A") + n) for n in range(len(left) + 1)]
+    lines = [f"{letter}. " + " ".join(one["said"].split()) for letter, one in zip(letters, left, strict=False)]
+    data = untrusted_context.wrap_items([("file", "\n".join([*lines, f"{letters[-1]}. {NONE}"]))])
+    said = say([{"role": "system", "content": CHOICE},
+                {"role": "user", "content": f"{data}\n\nQuestion: {question}\n\n{BEST}"}], tokens=1)
+    letter = re.match(r"\W{0,3}([A-Z])(?![\w'])", said or "", re.ASCII)
+    return letters.index(letter[1]) if letter and letter[1] in letters else None
 
 
 def _belongs(say, listed, at, unit):
@@ -339,7 +385,8 @@ def restated(say, asked, unit):
         support.compared(one)
         copied = text.rstrip(".") in _REFERENCES.sub("", unit["said"])
         cited = lent(text, [each["said"] for each in unit["supports"]])
-        if not (copied or cited or one["differs"] or compare.bolder(text, unit["said"])) and _yes(
+        about = any(each.casefold() not in " ".join(unit["said"].casefold().split()) for each in _ABOUT.findall(text))
+        if not (copied or cited or about or one["differs"] or compare.bolder(text, unit["said"])) and _yes(
                 say, JUDGE, HOLDS, ["Source sentences:\n" + unit["said"], "Statement:\n" + text], ""):
             return one, True
     one["text"] = " ".join(_quoted(each["said"]) for each in unit["supports"])
@@ -364,16 +411,42 @@ def write(document, name, find, say, stopped=lambda: False, look=None, lines=lam
             for one in held["sentences"] for source in one["supports"]}
     heard = False
 
-    def chosen(question, unit, lacks):
+    def chosen(question, unit, lacks, result=False, placed=True):
         nonlocal heard
-        report["read"] += 1
         told, asks = ["Statement: " + unit["said"]], "Question: " + question
         first = _verdict(say, WORD, asks, told, ANSWERS)
         heard = heard or first in ("yes", "no")
-        return (first == "yes" and _yes(say, WORD, asks, told, RESULT)
+        return (first == "yes" and (not result or _yes(say, WORD, asks, told, RESULT))
                 and (not lacks or any(_yes(say, WORD, f'Does the statement below speak of "{word}",', told, SPEAKS)
                                       for word in lacks))
-                and _belongs(say, listed, at, unit))
+                and (not placed or _belongs(say, listed, at, unit)))
+
+    def answering(question, ready, lacks):
+        """Those of ``ready`` that answer ``question``, chosen among a few and then judged alone; judged one by one, and
+        by one more question, where the model gives no letter. One refused is taken away, and hides none of the others."""
+        nonlocal heard
+        for start in range(0, len(ready), SHOWN):
+            left = ready[start:start + SHOWN]
+            best = not start
+            report["read"] += len(left)
+            while left:
+                if stopped():
+                    return
+                n = _picked(say, question, left)
+                if n is None:
+                    for unit in left:
+                        if stopped():
+                            return
+                        if chosen(question, unit, lacks, result=True):
+                            yield unit
+                    break
+                heard = True
+                if n == len(left):
+                    break
+                unit = left.pop(n)
+                if chosen(question, unit, lacks, placed=not best):
+                    best = False
+                    yield unit
 
     def looked(word):
         try:
@@ -392,23 +465,22 @@ def write(document, name, find, say, stopped=lambda: False, look=None, lines=lam
         every = sorted(units(passages, lines), key=lambda one: -len(words & _stems(one["said"])))
         ready = [one for one in every if one["supports"][-1]["said"] not in used][:ASKED]
         kept = []
-        for unit in ready:
-            if stopped():
-                return [], report
-            if chosen(question, unit, lacks):
-                mine = [one["said"] for one in unit["supports"]]
-                close = [one for one in kept if any(each["said"] in mine for each in one["supports"])]
-                if any(len(one["supports"]) >= len(mine) for one in close):
-                    continue        # said by a proof that is kept already
-                kept = [one for one in kept if one not in close]
-                if any(_twice(unit, one) for one in kept):
-                    continue
-                kept.append(unit)
-                if len(kept) >= room:
-                    break
+        for unit in answering(question, ready, lacks):
+            mine = [one["said"] for one in unit["supports"]]
+            close = [one for one in kept if any(each["said"] in mine for each in one["supports"])]
+            if any(len(one["supports"]) >= len(mine) for one in close):
+                continue        # said by a proof that is kept already
+            kept = [one for one in kept if one not in close]
+            if any(_twice(unit, one) for one in kept):
+                continue
+            kept.append(unit)
+            if len(kept) >= room:
+                break
+        if stopped():
+            return [], report
         if not kept:
             told = [one for one in every if one["supports"][-1]["said"] in used][:max(0, ASKED - len(ready))]
-            again = any(not stopped() and chosen(question, one, lacks) for one in told)
+            again = any(True for _ in answering(question, told, lacks))
             report["again" if again else "blank" if passages and not every and any(map(reads, passages)) else "silent"].append(shown)
             continue
         sentences = []

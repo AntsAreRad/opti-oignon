@@ -175,7 +175,8 @@ Closing the terminal's window counts as an end. Only `oo code` is waited for: a
 browser or another `oo` command on that server loses it when it stops.
 
 ```bash
-oo code                                   # the current folder
+oo code                                   # the current folder, from a menu
+oo code --plain                           # straight to the prompt
 oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 ```
 
@@ -199,6 +200,8 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `/go` | Do the last plan |
 | `/continue [MORE]` | Go on from where the last task stopped before its end, in a new conversation, with the same copy; `MORE` is added to the task |
 | `/notes` | What the agent noted in this workspace; `/notes drop N` takes line N back |
+| `/index` | Let the agent search the whole folder through its Mycelium: the files the copy was made of are indexed, and the index follows the folder each time it is opened; `/index forget` removes it |
+| `/write PROJECT: ABOUT` | Plan a long document, write it section by section from the project's files, those not indexed yet being indexed first if you say yes, and show the sentences their source does not bear out, with what the source says: the first twelve in full, all of them marked in the page; saved in your folder if you say yes. `/write` alone lists the projects, `/write PROJECT` its documents, `/write PROJECT N` goes on with one |
 | `/undo` | Put the copy back as it was before the last task |
 | `/check COMMAND` | Set the check; `/check off` removes it |
 | `/keep PATH` | Add a file or folder that must stay as it is; `/keep off` removes them all |
@@ -210,8 +213,10 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `/quit` | End the session; changes not written are asked about, and a writing that fails does not end it |
 
 The whole folder is copied, less what git ignores: start from one project's
-folder. One that is too large is not copied, and the command says what weighs in
-it and which git projects it holds.
+folder. One that is too large is not copied: before a server starts or a
+passphrase is asked, the command lists the git projects it holds, the last
+worked on first, and works in the one whose number you type. Where it holds
+none, it says what weighs most in it.
 
 A check that passes does not always show the work. Once it passes, it is run
 again in a second copy, first as the task left it, then with what the task
@@ -267,7 +272,7 @@ listed before the copy. The home folder is refused.
 
 The command runs a small program of its own when it is built
 (`scripts/build_oo_code.sh`, which needs cargo), and its Python version where
-it is not.
+it is not; that one has neither `/index` nor `/write`.
 
 ### oo models
 

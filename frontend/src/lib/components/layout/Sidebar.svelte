@@ -1,9 +1,9 @@
 <!--
   Sidebar.svelte
   The sidebar of both spaces, on the page's ground. From the top: the
-  onion mark and the name, New chat, Search, the destinations of the space
+  cut onion and the name, New chat, Search, the destinations of the space
   on screen (from the destination table, lib/nav/destinations.ts), the six
-  most recent chats, then at the foot Preferences, the space switch and the
+  most recent chats, each with a pencil that renames it, then at the foot Preferences, the space switch and the
   status card with Stop all.
 
   Search opens the command palette through its store
@@ -28,6 +28,7 @@
 	import Button from '$lib/ds/Button.svelte';
 	import IconButton from '$lib/ds/IconButton.svelte';
 	import Icon from '$lib/ds/Icon.svelte';
+	import OnionMark from './OnionMark.svelte';
 	import StatusCard from './StatusCard.svelte';
 	import SpaceSwitch from './SpaceSwitch.svelte';
 	import StopAllButton from './StopAllButton.svelte';
@@ -38,6 +39,7 @@
 	import { newChat } from '$lib/nav/newChat';
 	import { spaceOf } from '$lib/nav/space';
 	import { conversations, loadConversations } from '$lib/stores/conversations';
+	import { openRenameDialog } from '$lib/stores/renameDialog';
 	import { sidebarOpen } from '$lib/stores/ui';
 	import { openPalette } from '$lib/stores/palette';
 	import { shortcutKeys } from '$lib/stores/shortcutKeys';
@@ -101,7 +103,7 @@
 	<div class="oo-side-scroll">
 		<div class="oo-side-brand">
 			<a class="oo-brand" href={home} aria-label={`Opti-Oignon, ${homeLabel}`} on:click={afterNavigate}>
-				<span class="oo-brand-mark"><Icon name="onion" size="lg" /></span>
+				<OnionMark height={collapsed ? 36 : 40} />
 				{#if !collapsed}<span class="oo-brand-name">Opti-Oignon</span>{/if}
 			</a>
 			{#if !phone && !collapsed}
@@ -170,7 +172,7 @@
 				<ul class="oo-side-list" role="list">
 					{#each recent as chat (chat.id)}
 						{@const state = stateOf(`/chat/${chat.id}`, pathname, hrefs)}
-						<li>
+						<li class="oo-recent-row">
 							<a
 								class="oo-recent-link"
 								href={`/chat/${chat.id}`}
@@ -180,6 +182,11 @@
 								<SpecimenMark id={chat.id} made={chat.created_at} />
 								<span class="oo-recent-title">{chat.title || 'Untitled chat'}</span>
 							</a>
+							{#if !phone}
+								<span class="oo-recent-rename">
+									<IconButton icon="pencil" label={`Rename ${chat.title || 'Untitled chat'}`} on:click={() => openRenameDialog(chat.id, chat.title)} />
+								</span>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -268,10 +275,6 @@
 	}
 	.oo-sidebar[data-phone='true'] .oo-brand {
 		min-height: 44px;
-	}
-	.oo-brand-mark {
-		display: inline-flex;
-		color: var(--oo-acc-ink);
 	}
 	.oo-brand-name {
 		font-family: var(--oo-font-serif);
@@ -373,6 +376,29 @@
 		color: var(--oo-fg-muted);
 		font-size: var(--oo-text-sm);
 		font-weight: 500;
+	}
+	/* The pencil shows on the row the pointer or the keyboard is on, over the title's end. */
+	.oo-recent-row {
+		position: relative;
+	}
+	.oo-recent-rename {
+		position: absolute;
+		top: 50%;
+		right: 2px;
+		border-radius: var(--oo-radius-full);
+		background-color: var(--oo-bg-base);
+		opacity: 0;
+		transform: translateY(-50%);
+	}
+	.oo-recent-row:hover .oo-recent-rename,
+	.oo-recent-row:focus-within .oo-recent-rename {
+		opacity: 1;
+	}
+	/* No pointer to hover with: always in sight. */
+	@media (hover: none) {
+		.oo-recent-rename {
+			opacity: 1;
+		}
 	}
 	.oo-recent-link {
 		display: block;

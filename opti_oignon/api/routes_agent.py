@@ -50,6 +50,7 @@ import json
 import logging
 import threading
 import uuid
+from contextlib import nullcontext, suppress
 from typing import Any, Callable, Literal
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,19 @@ except Exception:  # pragma: no cover - constrained environments only
     agent_skills = None  # type: ignore[assignment]
     agent_tools = None  # type: ignore[assignment]
     _AGENT_OK = False
+
+# What a run is doing is shown when this can be loaded; a run does without it.
+try:
+    from opti_oignon.agent import dispatch as agent_dispatch
+    from opti_oignon.agent import live as agent_live
+except Exception:  # noqa: BLE001 - a view, never a condition of a run
+    agent_dispatch = agent_live = None  # type: ignore[assignment]
+
+# The names an answer gives that are nowhere are told when this can be loaded.
+try:
+    from opti_oignon.agent import named as agent_named
+except Exception:  # noqa: BLE001 - a look at the answer, never a condition of it
+    agent_named = None  # type: ignore[assignment]
 
 # Emergency-stop admission guard (a stopped system refuses honestly)
 try:
@@ -257,6 +271,9 @@ class AgentRunManager:
         self._mapped = False
         # The run's answer whose citations were asked for once more, with their verdicts.
         self._first_answer: tuple[str, dict] | None = None
+        # What the active run's model is given (``agent.named.Given``); None for a run that only plans: what it names is
+        # to come.
+        self._names: Any = None
         self._second_kept = False
         # The task the active run plans, when it only plans, and the last plan that ended well with the conversation
         # it was made in: in memory alone, until a run of that conversation takes its place.
@@ -267,6 +284,8 @@ class AgentRunManager:
         self._left: dict[str, dict[str, Any]] = {}
         # What the active run goes on from.
         self._resumed: dict[str, Any] | None = None
+        # What the active run is doing at this moment, for its status alone.
+        self._live = agent_live.Live() if agent_live is not None else None
         # The conversations deleted since this process started: a run that was at work in one leaves nothing.
         self._deleted: set[str] = set()
 
@@ -336,10 +355,13 @@ class AgentRunManager:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
+            # What was being done while it goes; what it took, its last answer counted, once it has ended.
+            told = {} if self._live is None else {"live": self._live.view()} if self._running else {"spent": self._live.spent()}
             return {
                 "running": self._running,
                 "rounds": self._rounds,
                 "stop_reason": self._stop_reason,
+                **{key: value for key, value in told.items() if value},
             }
 
     def is_running(self) -> bool:
@@ -404,8 +426,10 @@ class AgentRunManager:
             if getattr(event, "kind", "") == "tool_result":
                 self._note_read(getattr(event, "data", {}) or {})
             data = getattr(event, "data", {}) or {}
+            if self._live is not None:
+                self._live.event(getattr(event, "kind", ""), data)
             if getattr(event, "kind", "") == "done":
-                data = self._citations_checked(data)
+                data = self._names_checked(self._citations_checked(data), str(data.get("final_text") or ""))
             payload = json.dumps(
                 _strict_frame({
                     "kind": getattr(event, "kind", ""),
@@ -416,6 +440,16 @@ class AgentRunManager:
         except Exception:  # pragma: no cover - defensive
             return
         self._broadcast(payload)
+
+    def _on_call(self, call: Any, begins: bool) -> None:
+        """A tool's call begins or is over: said in the status, and its beginning to whoever follows the run."""
+        if not begins:
+            self._live.tool_ended()
+            return
+        self._live.tool(call.name, call.arguments)
+        change = agent_live.edit(call.name, call.arguments)
+        self._on_event(agent_loop.AgentEvent("tool_started", self.rounds, {
+            "tool_name": str(call.name)[:80], "on": agent_live.works_on(call.arguments), **({"edit": change} if change else {})}))
 
     def _citations_checked(self, data: dict) -> dict:
         """The ``done`` event's data with the citation gate's verdict: when the run's Mycelium search gave the model
@@ -443,6 +477,24 @@ class AgentRunManager:
             return dict(data, final_text=(text + "\n\n" + paragraph) if text else paragraph, citations=result)
         except Exception:  # noqa: BLE001 - the gate never breaks the run's end
             logger.debug("the citation gate could not check the run's answer", exc_info=True)
+            return data
+
+    def _names_checked(self, data: dict, answer: str) -> dict:
+        """``data`` with the names of ``answer`` that are in no file of the run's copy and in nothing its model was
+        given, said after the final text and listed as ``named``; unchanged when there is none, and for a run with no
+        copy."""
+        with self._lock:
+            given, owned = self._names, self._owned_sandbox
+        if given is None or owned is None or not answer.strip():
+            return data
+        try:
+            with owned.sandbox_manager.in_use(owned.session_id) as session:
+                found = agent_named.absent(answer, given.besides(answer), session.workspace_path)
+            if not found:
+                return data
+            return dict(data, final_text=str(data.get("final_text") or "") + "\n\n" + agent_named.told(found), named=found)
+        except Exception:  # noqa: BLE001 - a look at the answer never breaks the run's end
+            logger.debug("the names of the run's answer could not be looked for", exc_info=True)
             return data
 
     def _gate_reads(self, text: str) -> tuple[dict, bool] | None:
@@ -659,8 +711,13 @@ class AgentRunManager:
             self._journal = None
             self._shown = None
             self._mapped = False
+            self._names = None
             self._first_answer = None
             self._second_kept = False
+            if self._live is not None:
+                # Nothing of the run before is seen while this one is made ready.
+                with suppress(Exception):
+                    self._live.begins(model or "", agent_loop._clamp_rounds(max_rounds))
         run_id = uuid.uuid4().hex[:12]
         try:
             tool_set = agent_tools.build_tool_set(mode)
@@ -748,6 +805,7 @@ class AgentRunManager:
             if isinstance(model_client, _OllamaModelClient):
                 # A stop closes the request being answered, not only the next one.
                 model_client.stopped, model_client.think = self._cancel.is_set, think
+                model_client.heard = self._live.heard if self._live is not None else None
                 if think:
                     prompt += "\n" + model_client.told()
             if to_follow:
@@ -808,6 +866,9 @@ class AgentRunManager:
             kwargs["documents"] = list(documents)
         if _MYCELIUM_SEARCH in handlers or _MYCELIUM_MAP in handlers:
             kwargs["on_final"] = self._final_answer
+        given = not plan and agent_named is not None and self._owned_sandbox is not None
+        if given:
+            kwargs["model_client"] = agent_named.Given(model_client)
         journal = _open_journal(task, turn_origin, run_id=run_id, conversation_id=conversation_id, model=model,
                                 mode=mode, tool_set=tool_set, verify=verify, consult=consult,
                                 include_memory=include_memory, max_rounds=max_rounds)
@@ -816,11 +877,16 @@ class AgentRunManager:
         with self._lock:
             self._journal = journal
             self._planning = task if plan else None
+            self._names = kwargs["model_client"] if given else None
             self._resumed = left
             if left is None and not plan and conversation_id:
                 self._keep(conversation_id, None)
             if self._planned is not None and self._planned["conversation_id"] == conversation_id:
                 self._planned = None
+        if self._live is not None:
+            # A view alone: what it cannot say never keeps a run from starting.
+            with suppress(Exception):
+                self._live.begins(model or str(getattr(model_client, "_model", "") or ""), agent_loop._clamp_rounds(max_rounds))
         self._thread = threading.Thread(target=self._run, kwargs=kwargs, daemon=True)
         self._thread.start()
         return {"started": True}
@@ -829,11 +895,12 @@ class AgentRunManager:
         with self._lock:
             journal = self._journal
         try:
-            result = agent_loop.run(
-                on_event=self._on_event,
-                should_continue=lambda: not self._cancel.is_set(),
-                **kwargs,
-            )
+            with agent_dispatch.watched(self._on_call) if self._live is not None else nullcontext():
+                result = agent_loop.run(
+                    on_event=self._on_event,
+                    should_continue=lambda: not self._cancel.is_set(),
+                    **kwargs,
+                )
             # The run is written as the loop returns it, before anything the
             # run's end triggers; a journal never raises into the run.
             if journal is not None:
@@ -860,6 +927,7 @@ class AgentRunManager:
                 self._journal = None
                 self._shown = None
                 self._mapped = False
+                self._names = None
                 self._first_answer = None
                 self._second_kept = False
 
@@ -1086,6 +1154,7 @@ class _OllamaModelClient:
         # What a reply may think (``agent.thinking``), the run's stop, and the thought the last reply was ended for.
         self.think: str = ""
         self.stopped: Callable[[], bool] | None = None
+        self.heard: Callable[[str, dict], None] | None = None
         self.thought: dict[str, Any] | None = None
 
     def context_window(self) -> int | None:
@@ -1130,14 +1199,17 @@ class _OllamaModelClient:
         self.thought = None
         most = (thinking.budget(self.think, window) or thinking.budget("low", window)) if self.think else 0
         spent = thinking.Budget(most) if most else None
-        with turn_call(think=False if self.think == "off" else None, stopped=self.stopped, enough=spent):
+        if self.heard is not None:
+            self.heard("limit", {"tokens": most})
+        with turn_call(think=False if self.think == "off" else None, stopped=self.stopped, enough=spent,
+                       heard=self.heard):
             said = list(client.stream(messages, tools))
         if spent is None or not spent.ended:
             return said
         back = thinking.handed_back(spent.text)
         self.thought = {**spent.report(), "handed": len(back["content"])}
         again = thinking.Budget(most)
-        with turn_call(think=False, stopped=self.stopped, enough=again):
+        with turn_call(think=False, stopped=self.stopped, enough=again, heard=self.heard):
             said = list(client.stream([*messages, back], tools))
         if again.ended:
             raise RuntimeError("the model thought past its limit twice and did nothing: try a higher thinking "
@@ -1519,6 +1591,15 @@ try:
     def agent_status() -> dict[str, Any]:
         """The current run snapshot."""
         return get_run_manager().status()
+
+    @router.get("/tools")
+    def agent_tools_offered() -> dict[str, Any]:
+        """What a run started now could use, each tool with the first sentence of what it does, and in which mode."""
+        _require_agent()
+        mode = _run_mode(None)
+        schemas = agent_tools.build_tool_set(mode, include_handlers=False).schemas
+        return {"mode": mode, "tools": [{"name": one.name, "what": one.description.split(". ")[0].rstrip("."),
+                                         "sandboxed": one.sandboxed} for one in schemas]}
 
     @router.get("/coding-skills")
     def agent_coding_skills() -> dict[str, Any]:

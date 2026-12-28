@@ -32,8 +32,11 @@ MB18 the bridge and the reranker never send to a backend that is not on this mac
 MB19 a call does not start when a call given up came to live while it was being resolved
 MB20 a call whose thread cannot start leaves the question as typed and hands its admission back
 MB21 a call's resolution and answer share one timeout, and a reranking's judges share one
+MB22 a work that holds a model loaded has the search's own questions asked of it, as long as it lasts; an asker made
+    for one model asks that one
 """
 
+import contextlib
 import inspect
 import sqlite3
 
@@ -69,6 +72,7 @@ BUDGET_S = {
     "test_mb19_a_call_does_not_start_beside_a_call_given_up_meanwhile": 3.0,
     "test_mb20_a_call_that_cannot_start_hands_its_admission_back": 1.5,
     "test_mb21_a_call_and_a_reranking_each_keep_one_timeout": 3.0,
+    "test_mb22_a_work_that_holds_a_model_has_the_searchs_questions_asked_of_it": 3.0,
 }
 
 PEELS = '''"""Peels: summaries of evicted spans."""
@@ -858,3 +862,42 @@ def test_mb21_a_call_and_a_reranking_each_keep_one_timeout(corpus, seams):
     deadline = time.time() + 5
     while module._hanging("m-4b") and time.time() < deadline:
         time.sleep(0.02)
+
+
+def test_mb22_a_work_that_holds_a_model_has_the_searchs_questions_asked_of_it(seams, monkeypatch):
+    """MB22 -- a second model loaded beside the one that writes pushes both off the card at each search. The bridge and
+    the judge ask the one at work, the last begun, and their own again after it, even when it fails; what keeps
+    answers under a model's name (the map's cards) asks the model it names. -> RED on any other."""
+    asked = {name: Model() for name in ("m-4b", "writer", "other")}
+    seams(Registry(asked), Governor())
+    judge = bridge_module.Asker("m-4b", 3.0)
+    hits = [{"path": "a.md", "first": 1, "last": 1, "why": []}]
+
+    def heard():
+        said = {name: len(one.calls) for name, one in asked.items() if one.calls}
+        for one in asked.values():
+            one.calls.clear()
+        return said
+
+    def questions():
+        bridge().english(FRENCH_QUESTION)
+        Reranker(RerankSettings("m-4b", 5, 2, 500, 3.0))("bats", hits, lambda hit: "bats")
+
+    with pytest.raises(KeyError), bridge_module.read_by("writer"):
+        questions()
+        assert heard() == {"writer": 2}
+        with bridge_module.read_by("other"):
+            questions()
+            assert heard() == {"other": 2}
+        judge.ask("a card", 5)
+        assert heard() == {"m-4b": 1}
+        raise KeyError
+    questions()
+    assert heard() == {"m-4b": 2}
+    # What may put the bridge's small model on the processor says nothing of the model at work.
+    allowed = []
+    monkeypatch.setattr(bridge_module.vectors, "_processor", lambda may: allowed.append(may) or contextlib.nullcontext())
+    bridge().english(FRENCH_QUESTION)
+    with bridge_module.read_by("writer"):
+        bridge().english(FRENCH_QUESTION)
+    assert allowed == [True, False], allowed

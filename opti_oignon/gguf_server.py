@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from . import inference_backend as _engine
+from . import spare_memory
 from .inference_backend import (
     BackendLoadedModel,
     BackendModelInfo,
@@ -89,6 +90,17 @@ def find_server(configured: str | None = None) -> str | None:
     return shutil.which("llama-server") or next((p for p in BESIDE_OLLAMA if os.access(p, os.X_OK)), None)
 
 
+def card_library(server: str) -> str | None:
+    """The library that lets ``server`` compute on this machine's card, where it lies in a folder beside it, as Ollama
+    ships it: the server does not look there, and runs on the processor alone without a word. None when it needs none."""
+    from .own_engine import own_cards
+
+    beside = Path(os.path.realpath(server)).parent
+    card = own_cards(beside)
+    library = beside / (card or "") / f"libggml-{(card or '').partition('_')[0]}.so"
+    return str(library) if card and library.is_file() else None
+
+
 def in_order(messages: list[dict]) -> list[dict]:
     """``messages`` for a template that refuses any other order: one system message, at the head, holding every system
     message in turn as Ollama gathers them, then no two of the user's, nor two plain ones of the assistant's, in a row.
@@ -114,6 +126,9 @@ def in_order(messages: list[dict]) -> list[dict]:
         plain = not message.get("tool_calls") and not last.get("tool_calls")
         if role in ("user", "assistant") and last.get("role") == role and plain:
             out[-1] = {**last, "content": joined(last.get("content"), message.get("content"))}
+            pictures = [*(last.get("images") or []), *(message.get("images") or [])]
+            if pictures:
+                out[-1]["images"] = pictures
         else:
             out.append(message)
     return out
@@ -242,6 +257,9 @@ class GgufServerBackend(LlamaServerBackend):
         self._last_used = 0.0
         self._idle: threading.Timer | None = None
         self._said: deque[str] = deque(maxlen=60)
+        # Why it was ended for want of memory, if it was; and what each file, with its context, held then.
+        self._short = ""
+        self._needed: dict[tuple[Path, int], int] = {}
         # Raised by a stop: a request that came before it, waiting or loading, ends there.
         self._stops = 0
         self._let_go: dict[str, int] = {}
@@ -392,6 +410,7 @@ class GgufServerBackend(LlamaServerBackend):
         header = self._header(path)
         info.backend = self.name
         info.family = header.get("family")
+        info.context_length = header.get("context")
         # The whole model, over its files.
         info.extra = {**(info.extra or {}), "size_bytes": _weight(path)}
         info.quantization_level = header.get("quantization") or info.quantization_level
@@ -504,6 +523,8 @@ class GgufServerBackend(LlamaServerBackend):
                 self._launch(path, context, layers, stops, stopped, guesses, name)
                 return
             except _EndedError:
+                if self._short:
+                    raise
                 # The file's own name says nothing of the server.
                 said = [line.replace(str(path), "").replace(path.name, "") for line in self._said]
                 unknown = any(all(word.search(line) for word in _UNKNOWN) for line in said)
@@ -531,20 +552,27 @@ class GgufServerBackend(LlamaServerBackend):
         self._end()
         self._said.clear()
         self._served = self._adapters = None
+        self._short = ""
+        spare_memory.room_to_start(path.name, self._needed.get((path, context), 0))
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         command = self.command(path, context, port, layers, name) + guesses
+        surroundings = child_env({"LLAMA_API_KEY": self._key})
+        card = card_library(command[0])
+        if card:
+            surroundings["GGML_BACKEND_PATH"] = card
         self._still_wanted(stops, stopped)
         logger.info("Starting llama-server on %s (%d tokens)", path.name, context)
         process = subprocess.Popen(
-            ["/bin/sh", "-c", _TIED, "llama-server", *command],
-            env=child_env({"LLAMA_API_KEY": self._key}), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            ["/bin/sh", "-c", spare_memory.FIRST_TO_GO, "sh", "/bin/sh", "-c", _TIED, "llama-server", *command],
+            env=surroundings, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, start_new_session=True,
         )
         self._as = name or path.name
         self._up = (process, path, context, f"http://127.0.0.1:{port}")
         threading.Thread(target=self._listen, args=(process,), daemon=True, name="llama-server-says").start()
+        spare_memory.watch(process, lambda held: self._ran_short(path, context, held))
         until = time.monotonic() + LOAD_WITHIN_S
         try:
             while True:
@@ -563,8 +591,16 @@ class GgufServerBackend(LlamaServerBackend):
     def _listen(self, process: subprocess.Popen) -> None:
         """Keep the server's last lines, for the reason of a load that fails."""
         with process.stderr as said:
-            for line in said:
+            for line in iter(lambda: said.readline(4096), b""):
                 self._said.append(line.decode("utf-8", errors="replace").strip())
+
+    def _ran_short(self, path: Path, context: int, held: int) -> None:
+        # The same text of the same file is not begun again until there is more than it had.
+        self._needed[path, context] = held
+        self._short = spare_memory.RAN_SHORT.removeprefix("error: ")
+        # Its first line is the reason that is told.
+        self._said.clear()
+        self._said.append(spare_memory.RAN_SHORT)
 
     def _reason(self) -> str:
         """The server's own words for its failure: the first line that names an error."""
@@ -781,6 +817,7 @@ class GgufServerBackend(LlamaServerBackend):
             think = turn.think
         engine_options, schema, tools = _engine._split_extras(options)
         engine_options, within = _engine._pop_timeout(engine_options)
+        turn = turn or _engine._TurnCall(None, None, None)
         with self._serving(model, options, stopped):
             self._provenance_gate(model)
             started = time.time()
@@ -788,7 +825,8 @@ class GgufServerBackend(LlamaServerBackend):
             ended: dict[str, Any] = {}
             pieces = self._pieces(payload, within or FIRST_WORD_WITHIN_S, ended)
             whole = _engine._said_as_written(
-                pieces, turn or _engine._TurnCall(None, None, None), drafted=schema is None, within=within)
+                pieces, turn, drafted=schema is None, within=within)
+        turn.heard("ended", **ended)
         calls = _engine._normalise_tool_calls(whole["message"]["tool_calls"])
         reported = {"backend": self.name, **ended}
         if calls:
@@ -797,9 +835,25 @@ class GgufServerBackend(LlamaServerBackend):
                             done=True, total_duration=int((time.time() - started) * 1e9), extra=reported, tool_calls=calls)
 
     def _pieces(self, payload: dict, timeout_s: float, ended: dict[str, Any]) -> Iterator[dict]:
+        try:
+            yield from self._streamed(payload, timeout_s, ended)
+        except Exception as exc:
+            if self._short:
+                raise RuntimeError(f"The answer stopped: {self._short}") from exc
+            raise
+
+    @staticmethod
+    def _told(what: str, **data: Any) -> None:
+        """Tell whoever watches the turn this answer is for, if it is for one that is watched."""
+        turn = _engine._TURN_CALL.get()
+        if turn is not None:
+            turn.heard(what, **data)
+
+    def _streamed(self, payload: dict, timeout_s: float, ended: dict[str, Any]) -> Iterator[dict]:
         """The server's stream in the shape of Ollama's: each piece's words and thinking, the calls whole at the end.
         What the server reports of the answer goes into ``ended``."""
         self._bulbe_gate()
+        self._told("engine", name="llama.cpp")
         request = urllib.request.Request(
             f"{self._host}/v1/chat/completions", data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._headers()})

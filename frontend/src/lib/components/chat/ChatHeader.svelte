@@ -5,7 +5,7 @@
   looks at the conversation and Automate acts beside it; each button says
   whether its panel is open. The rest is in the More menu. A linked project
   is named under the title. In the Sheet style the chat's specimen stands beside
-  its title.
+  its title. The pencil at the title's end renames the chat.
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
@@ -20,6 +20,7 @@
 	import { activeConversation, conversations } from '$lib/stores/conversations';
 	import { conversationProject } from '$lib/stores/projects';
 	import { dispatchPanel, panels } from '$lib/stores/panels';
+	import { openRenameDialog } from '$lib/stores/renameDialog';
 	import { isPhone } from '$lib/stores/ui';
 	import type { PanelName } from '$lib/chat/panelState';
 	import type { IconName } from '$lib/ds/types';
@@ -52,7 +53,12 @@
 		<RowSquare id={$activeConversation.id} made={$activeConversation.created_at} number={numberOf($activeConversation.id, $conversations)} />
 	{/if}
 	<div class="oo-chat-heading">
-		<h1>{start}{#if aside}<span class="oo-title-aside">{aside}</span>{/if}</h1>
+		<div class="oo-chat-name">
+			<h1>{start}{#if aside}<span class="oo-title-aside">{aside}</span>{/if}</h1>
+			{#if $activeConversation && !$isPhone}
+				<IconButton icon="pencil" label="Rename this chat" on:click={() => openRenameDialog($activeConversation?.id ?? '', $activeConversation?.title)} />
+			{/if}
+		</div>
 		{#if $conversationProject}
 			<a href={'/projects/' + encodeURIComponent($conversationProject.id)}>In {$conversationProject.name}</a>
 		{/if}
@@ -91,6 +97,11 @@
 	.oo-chat-heading {
 		flex: 1 1 12rem;
 		min-width: 0;
+	}
+	.oo-chat-name {
+		display: flex;
+		align-items: center;
+		gap: var(--oo-space-2);
 	}
 	.oo-chat-heading h1 {
 		overflow: hidden;

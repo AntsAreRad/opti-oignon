@@ -259,6 +259,23 @@ HOMES = {
             "machine alone, and both its start and every request ask the local rule for the endpoint first"
         ),
     ),
+    "opti_oignon/own_engine.py": Home(
+        classes=("local",),
+        gates=("_bulbe_gate",),
+        factories=(),
+        callers_in=(),
+        ungated={
+            "_lays_over": (
+                "/usr/bin/true, shut in without a network, to know whether this system lays one folder over another"
+            ),
+        },
+        sinks=2,
+        contracts=("oe5",),
+        reason=(
+            "the engine of ours: it is started shut in, without a network, on files of this machine, is spoken to "
+            "on its pipes alone, and its start asks the local rule first"
+        ),
+    ),
 }
 
 # Debt found when this guard was written: module -> {sink kind: count}.

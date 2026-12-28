@@ -7,7 +7,9 @@ its long documents.
 Measured on 27 December 2026 with a model of 4 billion parameters, on four
 subjects of 13 to 25 open articles the rules had not seen, each sentence read by
 hand by one reader. The rules grew between the subjects, and those added after
-the last one, for the errors it showed, have not been measured.
+the last one, for the errors it showed, have not been measured. The sentences
+were then judged one by one; since 28 December they are chosen among a few (see
+below), which this table does not measure.
 
 | Subject | Restated | Supported | In part | False | On the question |
 |---|---|---|---|---|---|
@@ -72,18 +74,22 @@ each point of the section, or its goal when it has none:
    and the like comes with the one before it. Figure legends, titles, entries of
    a bibliography, the aims of a study and sentences cut by the edge of a
    passage or a page are left out.
-2. The model is shown one sentence at a time (80 at most) and asked three
-   times: does it answer the question, is it a result rather than a method or a
-   plan, and which section of the plan it answers, or none. The ones that pass
-   all three make one paragraph; a finding told twice in nearly the same words
-   is kept once.
+2. The model is shown twelve sentences at a time (80 at most) and names the one
+   that answers best, or none. That one is judged alone: does it answer the
+   question, and, for all but the best one, which section of the plan does it
+   answer. Kept or refused, it is taken away and the model chooses again, so a
+   sentence that talks the model into choosing it hides none of the others. The
+   ones kept make one paragraph; a finding told twice in nearly the same words
+   is kept once. A model that gives no letter is asked about each sentence by
+   itself, and also whether it is a result rather than a method or a plan.
 3. Each sentence kept is restated alone, in the language of the question. The
    model never names a source, so it cannot invent one: the link is known by
    construction. It is not shown the question, whose words would come back as
    the source's.
 4. The restated sentence stands only when `factcheck.compare` finds no
    difference, nothing says more than the source (a "may" or a "linked to"
-   left out, a rise, a fall or a cause added: `compare.bolder`), and the model,
+   left out, a rise, a fall or a cause added: `compare.bolder`), it does not
+   speak of its source ("the report states"), and the model,
    asked apart, finds nothing added. Otherwise the source's own words are shown
    between quotation marks.
 
@@ -174,7 +180,11 @@ with its project deleted, and keeps what it wrote before. A section the person
 changed while it was being written, or filled while it waited, keeps their
 words. A search that could not look is said, and is not a search that found
 nothing. A proposed plan is
-shown and applied only when the person says so.
+shown and applied only when the person says so. The model that proposes it is
+shown the passages the project's search gives for the title and the brief, and
+asked for questions those passages answer: a plan made without them asks for
+what no file says, and its sections stay empty. With no passage, the plan is
+made from the brief alone.
 
 A paragraph changed by hand is read sentence by sentence. A sentence left as it
 was keeps its source, one that is reworded keeps it and is compared again, and

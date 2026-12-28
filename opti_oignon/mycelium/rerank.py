@@ -75,7 +75,10 @@ def verdict_of(text):
 class Reranker:
     def __init__(self, settings, asker=None):
         self.settings = settings
-        self.asker = asker or Asker(settings.model, settings.timeout_s)
+        if asker is None:
+            asker = Asker(settings.model, settings.timeout_s)
+            asker.follows = True
+        self.asker = asker
         self.silent = {}
 
     def _judge(self, question, document, deadline):

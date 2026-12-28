@@ -169,7 +169,11 @@ data/sandbox_exports/
 opti_oignon/native/*.so
 opti_oignon/native/oo-code
 opti_oignon/native/.oo-code-*
+opti_oignon/native/oo-engine
+opti_oignon/native/.oo-engine-*
 rust/oo_code/target/
+rust/oo_infer/target/
+rust/oo_ggml/target/
 rust/oo_core/target/
 rust/allium/target/
 

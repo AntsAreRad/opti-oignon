@@ -1,0 +1,24 @@
+[package]
+name = "oo_engine"
+version = "0.1.0"
+edition = "2021"
+description = "One model, loaded and served to Opti-Oignon alone: read, write, take up again"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "oo_engine"
+path = "src/lib.rs"
+
+[dependencies]
+oo_ggml = { path = "../oo_ggml" }
+oo_infer = { path = "../oo_infer" }
+oo_llama = { path = "../oo_llama" }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
+
+[profile.test]
+opt-level = 2

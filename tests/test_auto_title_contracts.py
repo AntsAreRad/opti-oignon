@@ -1358,8 +1358,10 @@ def test_tt29_the_chats_index_offers_the_automatic_title_for_a_manual_one():
     verb = page[page.index("async function autoTitle"):]
     verb = verb[: verb.index("\n\t}\n")]
     assert "summary.title" in verb and "summary.title_source" in verb, "the row takes the title the verb wrote"
-    renamed = page[page.index("async function rename()"):]
-    assert "const summary = await renameConv(" in renamed and "title: summary.title" in renamed, \
+    dialog = (front / "lib" / "components" / "chat" / "RenameChatDialog.svelte").read_text(encoding="utf-8")
+    followed = page[page.index("function follow("):]
+    followed = followed[: followed.index("\n\t}\n")]
+    assert "lastRenamed.set(await renameConv(" in dialog and "lastRenamed.subscribe(follow)" in page and "title: done.title" in followed, \
         "a rename shows the title the server kept"
     assert "export async function automaticTitleConv" in store and "api.automaticTitle(id)" in store
     listed = store[store.index("export async function renameConv"):]

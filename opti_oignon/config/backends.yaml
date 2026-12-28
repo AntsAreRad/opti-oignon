@@ -114,6 +114,22 @@ llama_server:
   # Start the server when a GGUF file is asked for
   start: true
 
+  # What runs a file once "start" is true. "oo": Opti-Oignon's own engine
+  # (scripts/build_oo_engine.sh), shut in with no network and nothing to see but
+  # the file; it holds a tool call to the tools given, and reads pictures for a
+  # model that has a file made for it beside it (mmproj). Until it is built, and
+  # with "llama.cpp", the llama-server program below runs the file. Outside the
+  # Daily mode it needs bubblewrap to be shut in, and runs no file without it
+  engine: "oo"
+
+  # The folder of ggml's libraries for "oo". null: the ones Ollama ships
+  libraries: null
+
+  # The graphics card for "oo". "auto": the one that is there, with as many
+  # layers as have room; "none": the processor alone; or the name of a folder of
+  # ggml's (cuda_v13, cuda_v12, vulkan)
+  cards: "auto"
+
   # The llama-server program. null: the one on the PATH, else the one Ollama
   # ships beside itself
   binary: null
@@ -128,7 +144,8 @@ llama_server:
   # Write words ahead, checked by the model: those it repeats from its context,
   # and those a file made for it guesses. Measured on a 27B: 3.5 times faster to
   # give a corrected file back, 1.35 on new code, 1.09 on free thinking, for
-  # 240 MB more of the card's memory
+  # 240 MB more of the card's memory. "oo" writes ahead those it repeats, for as
+  # long as it finds that faster on this machine, and never when a seed is given
   write_ahead: true
 
 # -----------------------------------------------------------------------------

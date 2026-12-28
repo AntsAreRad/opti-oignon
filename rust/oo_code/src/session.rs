@@ -8,21 +8,25 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::api::{in_path, Api};
-use crate::{contract, folder, show};
+use crate::{contract, folder, live, show};
 
 pub const HELP: &str = "\
 /diff      show what changed since the folder was copied, or last written
 /apply     show it, then write it to your folder if you say yes
 /plan TASK reads and proposes how to do it; nothing can be written or run
 /go        do the last plan
+/status    how this session is set
+/tools     what the agent can use here, and what each does
 /continue  go on from where the last task stopped, in a new conversation, with the same copy;
            what follows it is added to the task
 /notes     what it noted here; /notes drop N takes line N back
+/index     let it search the whole folder by its Mycelium, kept up to date; /index forget removes it
+/write     a long document from a project's files, each sentence checked against its source
 /undo      put the copy back as it was before the last task
 /check CMD the command that must pass after each task (/check off to stop)
 /keep PATH a file or folder that must stay as it is (/keep off to stop)
@@ -51,16 +55,33 @@ pub trait Screen {
     fn say(&mut self, text: &str);
     fn wrong(&mut self, text: &str);
     fn confirm(&mut self, question: &str) -> bool;
+    /// A run begins.
+    fn begins(&mut self) {}
+    /// A run goes on: what the server says it is doing now.
+    fn waits(&mut self, _status: &Value) {}
+    /// A tool begins, on what it works on.
+    fn calls(&mut self, tool: &str, on: &str) {
+        self.say(&format!("  {} {}", show::line(live::doing(tool)), show::line(on)));
+    }
+    /// One line of a list: a name, and what is said of it.
+    fn names(&mut self, name: &str, said: &str) {
+        self.say(&format!("  {name:<18} {said}"));
+    }
+    /// A file was changed: its rows are those of `show::edit`.
+    fn edited(&mut self, path: &str, whole: bool, (more, less, rows): (usize, usize, Vec<String>)) {
+        self.say(&format!("  {} {}  +{more} -{less}", if whole { "wrote" } else { "edited" }, show::line(path)));
+        rows.iter().for_each(|row| self.say(row));
+    }
 }
 
-type Done<T> = Result<T, String>;
+pub(crate) type Done<T> = Result<T, String>;
 
 pub struct Session<A: Api, S: Screen> {
     pub api: A,
     pub screen: S,
-    folder: PathBuf,
+    pub(crate) folder: PathBuf,
     name: String,
-    model: String,
+    pub(crate) model: String,
     pub verify: bool,
     /// How long the model may think before each reply; the server's own choice when empty.
     pub think: String,
@@ -87,17 +108,23 @@ pub struct Session<A: Api, S: Screen> {
     before: String,
     /// The model's last words, as they came.
     spoken: String,
+    /// The calls that began and whose end is not told yet: each tool, and the change it asks for. Then whether more
+    /// than one waits, which makes each end say whose it is.
+    begun: Vec<(String, Value)>,
+    several: bool,
+    /// The machine's mode, as the server said it; empty when it did not.
+    pub mode: String,
     planned: Option<String>,
     saved: bool,
-    stop: Arc<AtomicBool>,
+    pub(crate) stop: Arc<AtomicBool>,
     pub pause: Duration,
 }
 
-fn text(value: &Value, key: &str) -> String {
+pub(crate) fn text(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn rows<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn rows<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
@@ -123,6 +150,20 @@ fn ending(name: &str) -> &'static str {
     }
 }
 
+/// What the server says of the folder's index, in one line.
+fn indexed(said: &Value) -> String {
+    let files = said.get("files").and_then(Value::as_u64).unwrap_or(0);
+    let more = show::line(&text(said, "said"));
+    let and = if more.is_empty() { more.clone() } else { format!(" ({more})") };
+    match text(said, "state").as_str() {
+        "working" => format!("Mycelium: indexing this folder{and}."),
+        "ready" => format!("Mycelium: {files} files of this folder can be searched{and}."),
+        "yours" => format!("Mycelium: {files} files can be searched, in your own corpus {}, which you keep up to date yourself.", show::line(&text(said, "corpus"))),
+        "failed" => format!("Mycelium: this folder is not indexed: {more}"),
+        _ => "Mycelium: this folder is not indexed.".into(),
+    }
+}
+
 /// The ends a task can be gone on from.
 const GOES_ON: [&str; 5] = ["context_full", "max_rounds", "no_progress", "doom_loop", "cancelled"];
 
@@ -139,6 +180,7 @@ impl<A: Api, S: Screen> Session<A, S> {
             contract: true, seal: String::new(), failed: String::new(), answered: false,
             id: text(&made, "session_id"), lasts: made.get("lasts").and_then(Value::as_bool).unwrap_or(false),
             conversation: String::new(), told: Vec::new(), spoken: String::new(), planned: None,
+            begun: Vec::new(), several: false, mode: String::new(),
             saved: false, stop,
             pause: Duration::from_millis(250),
         };
@@ -416,6 +458,44 @@ impl<A: Api, S: Screen> Session<A, S> {
         Ok(())
     }
 
+    /// Have the folder indexed, say how far that is, or have the index removed ("forget").
+    fn index(&mut self, rest: &str) -> Done<()> {
+        let place = format!("/api/sandbox/{}/index", self.id);
+        match rest {
+            "" => {
+                let now = self.api.get(&place)?;
+                let there = text(&now, "state");
+                if there != "none" {
+                    self.screen.say(&indexed(&now));
+                }
+                if !matches!(there.as_str(), "working" | "yours") {
+                    let said = self.api.post(&place, json!({}))?;
+                    self.screen.say(&if there == "ready" { "It is brought up to date now.".into() } else { indexed(&said) });
+                    self.screen.say("It goes on by itself; /index again says where it is.");
+                }
+            }
+            "forget" => {
+                let said = self.api.delete(&place)?;
+                let gone = said.get("forgotten").and_then(Value::as_bool).unwrap_or(false);
+                self.screen.say(if gone { "The index of this folder is removed." } else { "There was no index made here to remove." });
+            }
+            _ => self.screen.say("/index has this folder indexed; /index forget removes that index."),
+        }
+        Ok(())
+    }
+
+    /// An index there already is follows the folder as it is now; where there is none, how to have one is said.
+    pub fn follow(&mut self) {
+        let place = format!("/api/sandbox/{}/index", self.id);
+        let Ok(said) = self.api.get(&place) else { return };
+        match text(&said, "state").as_str() {
+            "ready" if self.api.post(&place, json!({})).is_ok() => self.screen.say("Mycelium: the index of this folder is brought up to date."),
+            "none" => self.screen.say("Mycelium: this folder is not indexed; /index lets the model search all of it."),
+            "yours" | "failed" => self.screen.say(&indexed(&said)),
+            _ => {}
+        }
+    }
+
     /// Show the notebook of the workspace, or take a line of it back ("drop N").
     fn notes(&mut self, rest: &str) -> Done<()> {
         let place = format!("/api/sandbox/{}/notebook", self.id);
@@ -501,6 +581,9 @@ impl<A: Api, S: Screen> Session<A, S> {
             asking["resume"] = json!(true);
         }
         self.api.post("/api/agent/run", asking)?;
+        self.screen.begins();
+        self.begun.clear();
+        let (began, mut live) = (Instant::now(), Value::Null);
         let (mut asked, mut answer) = (HashSet::new(), String::new());
         loop {
             if self.stop.swap(false, Ordering::SeqCst) {
@@ -509,6 +592,10 @@ impl<A: Api, S: Screen> Session<A, S> {
             }
             let status = self.api.get("/api/agent/status")?;
             let running = status.get("running").and_then(Value::as_bool).unwrap_or(false);
+            // The last answer is counted as the run ends: what it took in all is said then.
+            if let Some(now) = status.get("live").or_else(|| status.get("spent")) {
+                live.clone_from(now);
+            }
             if running {
                 self.answer(&mut asked)?;
             } else {
@@ -520,6 +607,9 @@ impl<A: Api, S: Screen> Session<A, S> {
                 let ended = text(&status, "stop_reason");
                 let rounds = status.get("rounds").and_then(Value::as_u64).unwrap_or(0);
                 self.screen.say(&format!("[{}, {rounds} rounds]", ending(&ended)));
+                if let Some(sum) = live::sum(&live, began.elapsed().as_secs()) {
+                    self.screen.say(&sum);
+                }
                 self.answered = !answer.trim().is_empty();
                 if self.answered {
                     self.told.retain(|(earlier, _)| earlier != task);
@@ -532,6 +622,7 @@ impl<A: Api, S: Screen> Session<A, S> {
                 }
                 return Ok(ended);
             }
+            self.screen.waits(&status);
             std::thread::sleep(self.pause);
         }
     }
@@ -546,7 +637,14 @@ impl<A: Api, S: Screen> Session<A, S> {
                     self.screen.say(content.trim());
                 }
                 "asked_again" => self.screen.say("  citations: asked once more for their sentences"),
-                "tool_result" => show::call(&data).iter().for_each(|row| self.screen.say(row)),
+                "round_start" if data.get("task").is_none() => self.begun.clear(),
+                "tool_started" => {
+                    let tool = text(&data, "tool_name");
+                    self.screen.calls(&tool, &text(&data, "on"));
+                    self.begun.push((tool, data.get("edit").cloned().unwrap_or(Value::Null)));
+                    self.several = self.begun.len() > 1;
+                }
+                "tool_result" => self.ended(&data),
                 "verifier_output" if !content.trim().is_empty() => {
                     self.screen.say(&format!("  check: {}", content.trim()));
                 }
@@ -579,8 +677,9 @@ impl<A: Api, S: Screen> Session<A, S> {
                 }
                 "done" => {
                     *answer = text(&data, "final_text");
-                    // What the citations' check adds, and the answer it kept when that is not the last one said.
-                    if data.get("citations").is_some_and(|found| !found.is_null()) {
+                    // What the citations' check and the look at its names add, and the answer kept when that is not the
+                    // last one said.
+                    if ["citations", "named"].iter().any(|key| data.get(key).is_some_and(|found| !found.is_null())) {
                         let rest = if self.spoken.is_empty() { None } else { answer.strip_prefix(self.spoken.as_str()) };
                         let rest = show::plain(rest.unwrap_or(answer.as_str()));
                         if !rest.trim().is_empty() {
@@ -591,6 +690,77 @@ impl<A: Api, S: Screen> Session<A, S> {
                 _ => {}
             }
         }
+    }
+
+    /// A call's end: the change it made to a file, or what it gave. One that began in sight, alone, is not named again.
+    fn ended(&mut self, result: &Value) {
+        let tool = text(result, "tool_name");
+        let begun = self.begun.iter().position(|(one, _)| *one == tool).map(|at| self.begun.remove(at).1);
+        let ran = result.get("executed").and_then(Value::as_bool).unwrap_or(false);
+        let given = text(result, "observation");
+        if let Some(edit) = begun.as_ref().filter(|edit| edit.is_object() && ran && !given.trim_start().starts_with("Error")) {
+            let whole = edit.get("whole").and_then(Value::as_bool).unwrap_or(false);
+            self.screen.edited(&text(edit, "path"), whole, show::edit(&text(edit, "old"), &text(edit, "new")));
+            // What the file's own checker found in it.
+            if let Some((_, found)) = given.split_once("[diagnostics]") {
+                show::plain(found).trim().lines().take(show::OBSERVED)
+                    .for_each(|row| self.screen.say(&format!("    | {}", row.chars().take(200).collect::<String>())));
+            }
+            return;
+        }
+        let named = begun.is_some() && ran && !self.several;
+        show::call(result).iter().skip(usize::from(named)).for_each(|row| self.screen.say(row));
+    }
+
+    /// Learn what the server is set to; one that does not say is taken as it is.
+    pub fn learn(&mut self) {
+        if let Ok(said) = self.api.get("/api/agent/tools") {
+            self.mode = show::line(&text(&said, "mode"));
+        }
+    }
+
+    /// How this session is set, one thing after the other.
+    pub fn about(&self) -> Vec<(&'static str, String)> {
+        let or = |one: &str, none: &str| show::line(if one.is_empty() { none } else { one });
+        let on = |one: bool| if one { "on" } else { "off" }.to_string();
+        let mut all = vec![
+            ("model", or(&self.model, "the application's choice")), ("think", or(&self.think, "medium")),
+            ("check", or(&self.check, "none")), ("verify", on(self.verify)),
+        ];
+        if !self.mode.is_empty() {
+            all.insert(0, ("mode", self.mode.clone()));
+        }
+        all
+    }
+
+    fn status(&mut self) -> Done<()> {
+        self.learn();
+        let kept = self.names(", ", show::line);
+        let mut all = self.about();
+        all.extend([
+            ("look at the check", if self.contract { "on" } else { "off" }.to_string()), ("attempts", self.tries.to_string()),
+            ("must stay", if kept.is_empty() { "nothing".to_string() } else { kept }),
+            ("tasks remembered", self.told.len().to_string()),
+            ("changed files", rows(&self.changes()?, "entries").len().to_string()),
+            ("folder", show::line(&self.folder.to_string_lossy())),
+        ]);
+        all.iter().for_each(|(name, said)| self.screen.names(name, said));
+        Ok(())
+    }
+
+    fn tools(&mut self) -> Done<()> {
+        let said = self.api.get("/api/agent/tools")?;
+        for (sandboxed, title) in [(true, "On the copy, shut in:"), (false, "Beside it, each under its own rule:")] {
+            self.screen.say(title);
+            for one in rows(&said, "tools") {
+                if one.get("sandboxed").and_then(Value::as_bool).unwrap_or(false) == sandboxed {
+                    let (name, what) = (text(one, "name"), text(one, "what"));
+                    self.screen.names(&show::line(&name), &show::line(live::purpose(&name).unwrap_or(&what)));
+                }
+            }
+        }
+        self.screen.say(&format!("In {} mode. /skill lists the skills, /status how the session is set.", show::line(&text(&said, "mode"))));
+        Ok(())
     }
 
     /// Ask for each call of this session the server holds; each is asked once.
@@ -693,6 +863,11 @@ impl<A: Api, S: Screen> Session<A, S> {
         }
         self.screen.say(&format!(
             "{} written, {} deleted", rows(&done, "applied").len(), rows(&done, "deleted").len()));
+        // The index follows what was written, where there is one: until then no search reads it.
+        let place = format!("{at}/index");
+        if self.api.get(&place).is_ok_and(|said| text(&said, "state") == "ready") {
+            let _ = self.api.post(&place, json!({}));
+        }
         Ok(rows(&done, "refused").is_empty() && yes != writes.is_empty() && drop != gone.is_empty())
     }
 
@@ -738,6 +913,8 @@ impl<A: Api, S: Screen> Session<A, S> {
                 self.apply()?;
             }
             "/undo" => self.undo()?,
+            "/status" => self.status()?,
+            "/tools" => self.tools()?,
             "/new" => {
                 self.told.clear();
                 self.planned = None;
@@ -804,6 +981,8 @@ impl<A: Api, S: Screen> Session<A, S> {
                 None => self.screen.say("There is no plan to do: /plan TASK makes one."),
             },
             "/notes" => self.notes(rest)?,
+            "/index" => self.index(rest)?,
+            "/write" => self.long(rest)?,
             "/continue" => {
                 if let Some(task) = self.go_on(rest)? {
                     self.task(&task)?;

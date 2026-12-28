@@ -12,13 +12,13 @@
 
   Every row keeps its actions in sight: a menu button, always drawn, opens
   Rename, Export and Delete, and, for a title the user gave, Use automatic
-  title, which gives it back to the server's rule. Rename and Delete ask in a
-  dialog, which shows
-  why the server refused, if it does; Export opens the shell's export
-  dialog. A rename or a delete goes through the conversations store, so the
+  title, which gives it back to the server's rule. Delete asks in a dialog,
+  which shows why the server refused, if it does; Rename and Export open the
+  shell's own. A rename or a delete goes through the conversations store, so the
   sidebar's recent chats follow.
 -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Button from '$lib/ds/Button.svelte';
@@ -40,8 +40,9 @@
 		morePages,
 		whenOf
 	} from '$lib/chat/chatsIndex';
-	import { automaticTitleConv, deleteConv, renameConv } from '$lib/stores/conversations';
+	import { automaticTitleConv, deleteConv } from '$lib/stores/conversations';
 	import { openExportDialog } from '$lib/stores/exportDialog';
+	import { lastRenamed, openRenameDialog } from '$lib/stores/renameDialog';
 	import { isPhone } from '$lib/stores/ui';
 	import { toastError } from '$lib/stores/notifications';
 	import type { ConversationSummary } from '$lib/types';
@@ -149,18 +150,23 @@
 		if (ticket === 0 || next !== query) load(next);
 	});
 
-	// -- Rename and delete, each asked in its dialog. ----------------------------
-	let renaming: ConversationSummary | null = null;
+	// The shell's dialog renames: this list keeps rows of its own, and follows what it did. Not in a reactive line:
+	// what one changes is not drawn again by the lines above it.
+	onDestroy(lastRenamed.subscribe(follow));
+
+	function follow(done: ConversationSummary | null) {
+		if (done) chats = chats.map((c) => (c.id === done.id ? { ...c, title: done.title, title_source: done.title_source } : c));
+	}
+
+	// -- Delete, asked in its dialog. ----------------------------
 	let deleting: ConversationSummary | null = null;
-	let newTitle = '';
 	let busy = false;
 	let dialogError: string | null = null;
 
 	function act(action: string, chat: ConversationSummary) {
 		dialogError = null;
 		if (action === 'rename') {
-			newTitle = chat.title ?? '';
-			renaming = chat;
+			openRenameDialog(chat.id, chat.title);
 		} else if (action === 'delete') {
 			deleting = chat;
 		} else if (action === 'export') {
@@ -183,36 +189,8 @@
 
 	function closeDialogs() {
 		if (busy) return;
-		renaming = null;
 		deleting = null;
 		dialogError = null;
-	}
-
-	async function rename() {
-		const chat = renaming;
-		const title = newTitle.trim();
-		if (!chat) return;
-		if (!title) {
-			dialogError = 'A chat needs a title.';
-			return;
-		}
-		if (title === chat.title) {
-			closeDialogs();
-			return;
-		}
-		busy = true;
-		dialogError = null;
-		try {
-			const summary = await renameConv(chat.id, title);
-			chats = chats.map((c) =>
-				c.id === chat.id ? { ...c, title: summary.title, title_source: summary.title_source } : c
-			);
-			busy = false;
-			closeDialogs();
-		} catch (err: unknown) {
-			dialogError = err instanceof Error ? err.message : 'The chat could not be renamed';
-			busy = false;
-		}
 	}
 
 	async function remove() {
@@ -327,18 +305,6 @@
 		{/if}
 	</div>
 </div>
-
-<ConfirmDialog
-	open={renaming !== null}
-	title="Rename this chat"
-	confirmLabel="Rename"
-	{busy}
-	error={dialogError}
-	onConfirm={rename}
-	onCancel={closeDialogs}
->
-	<Input label="Title" bind:value={newTitle} autofocus />
-</ConfirmDialog>
 
 <ConfirmDialog
 	open={deleting !== null}

@@ -847,6 +847,29 @@ except ImportError:
     _governor_answer_scope = None
 
 
+def _governor_ladder() -> list[int]:
+    """The steps of context the governor goes by; none without it."""
+    if not RESOURCE_GOVERNOR_AVAILABLE or _get_resource_governor is None:
+        return []
+    try:
+        return [int(step) for step in _get_resource_governor().config.ctx_ladder]
+    except Exception as exc:  # noqa: BLE001 - no ladder asks for what is needed, as before
+        logger.debug("The governor's ladder could not be read: %s", exc)
+        return []
+
+
+def _turn_context(measured: int, limits, ladder: list[int]) -> int:
+    """The context a turn asks for: what it holds and the answer's room. A GGUF file is loaded again for a longer
+    context, minutes for a large one: it asks for a step of the governor's ``ladder``, past the last a multiple of it,
+    so that a chat that grows keeps the same one over many turns."""
+    if getattr(limits, "source", "") != "file":
+        return measured + int(limits.max_output)
+    need, last = measured + min(int(limits.max_output), 16384), max(ladder, default=0)
+    if last <= 0:
+        return need
+    return min(int(limits.context_window), min((step for step in ladder if step >= need), default=-(-need // last) * last))
+
+
 def _governor_admit(
     model: str,
     requested_ctx: int | None,
@@ -4790,12 +4813,11 @@ class Executor:
                     )
                     for m in messages
                 )
-            _gov_reserve = 4096
+            _gov_requested_ctx = _gov_measured + 4096
             if CONTEXT_MANAGER_AVAILABLE:
-                _gov_reserve = int(
-                    cm_get_model_limits(routing.model).max_output
+                _gov_requested_ctx = _turn_context(
+                    _gov_measured, cm_get_model_limits(routing.model), _governor_ladder()
                 )
-            _gov_requested_ctx = _gov_measured + _gov_reserve
         except Exception as e:
             logger.debug(f"requested_ctx estimate failed open: {e}")
         # The journal was admitted at its plan's rung, once, before its

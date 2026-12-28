@@ -39,6 +39,10 @@
     file of the folder it is started from is imported.
   * CO23 -- a folder too large to copy is said so in plain words, with what
     weighs in it and the projects it holds, each to be given with ``--dir``.
+  * CO27 -- the projects of a folder are found nearest first: a heavy folder
+    beside one does not hide it.
+  * CO28 -- a folder too large to copy is told before a server starts and a
+    passphrase is asked, and one of its projects is chosen there by its number.
   * CO22 -- left with its changes, the copy is said to be kept only where the
     server says that it outlives it.
   * CO9 -- a task and a yes are read from a terminal, never from a pipe.
@@ -596,6 +600,86 @@ def test_co23_a_folder_too_large_says_what_weighs_and_which_projects_it_holds(tm
     monkeypatch.setattr(main, "_get_client", lambda _ctx: Full())
     ran = click.testing.CliRunner().invoke(main.cli, ["code", "Do it", "--dir", str(tmp_path)])
     assert ran.exit_code == 1 and "Projects in it: two, work/one." in ran.output and "byte cap" not in ran.output, ran.output
+
+
+def test_co27_a_project_is_found_beside_a_heavy_folder(tmp_path, monkeypatch):
+    for name in ("git/tool/.git/HEAD", "git/tool/part/.git/HEAD", "away/x/.git/HEAD", "zz/a/b/.git/HEAD", "far/a/b/c/.git/HEAD"):
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_text("x")
+    for at in range(40):
+        (tmp_path / "zz" / "heavy" / str(at)).mkdir(parents=True)
+        (tmp_path / "zz" / "heavy" / str(at) / "part").write_text("x")
+    (tmp_path / "link").symlink_to(tmp_path / "git")
+    assert sorted(C.projects_in(tmp_path, ["away"])) == ["git/tool", "zz/a/b"], "nearest first, a project's own parts aside"
+    monkeypatch.setattr(C, "_WEIGHED", 12)
+    assert "Projects in it: git/tool" in C.too_large(tmp_path, ["away"])
+    # The one worked on last comes first.
+    os.utime(tmp_path / "git/tool/.git", (9, 9))
+    os.utime(tmp_path / "git/tool/.git/HEAD", (9, 9))
+    monkeypatch.undo()
+    assert C.projects_in(tmp_path, ["away"]) == ["zz/a/b", "git/tool"]
+
+
+def test_co28_a_folder_too_large_is_told_before_a_server_starts(tmp_path, monkeypatch):
+    import click.testing
+
+    from opti_oignon.cli import beside, main
+
+    for name, size in (("one/.git/HEAD", 1), ("one/a.py", 5), ("two/.git/HEAD", 1), ("two/a.py", 5), ("big/a", 900)):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"0" * size)
+    os.utime(tmp_path / "one/.git", (9, 9))
+    os.utime(tmp_path / "one/.git/HEAD", (9, 9))
+    started, ran = [], []
+
+    def become(words):
+        started.append((words, os.environ.get("OO_CODE_FOLDER")))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(beside, "start_again", lambda _url: ["launcher"])
+    monkeypatch.setattr(beside, "replace_with", become)
+    monkeypatch.setattr(click.testing._NamedTextIOWrapper, "isatty", lambda _self: True, raising=False)
+    monkeypatch.setattr(C, "copy_caps", lambda: (100, 50))
+    monkeypatch.delenv("OO_BESIDE_SERVER", raising=False)
+    monkeypatch.setenv("OO_CODE_FOLDER", "/elsewhere")
+
+    def ask(typed, *more):
+        started.clear()
+        return click.testing.CliRunner().invoke(main.cli, ["code", "--dir", str(tmp_path), *more], input=typed)
+
+    said = ask("2\n")
+    assert started == [(["launcher"], str(tmp_path / "one"))], said.output
+    assert said.output.index("too large to copy") < said.output.index("1  two") < said.output.index("2  one")
+    assert said.output.index("2  one") < said.output.index("its server starts"), said.output
+    # A number that is none of them is asked again; nothing typed starts nothing.
+    assert "2  one" in ask("7\nx\n1\n").output and started == [(["launcher"], str(tmp_path / "two"))]
+    for typed in ("\n", ""):
+        left = ask(typed)
+        assert started == [] and left.exit_code == 1 and "server starts" not in left.output, left.output
+    # One that fits is not asked about, and no older choice is taken for this one.
+    monkeypatch.setattr(C, "copy_caps", lambda: (5000, 50))
+    assert "too large" not in ask("").output and started == [(["launcher"], None)]
+    monkeypatch.setattr(C, "copy_caps", lambda: (5000, 3))
+    assert "too large" in ask("\n").output, "too many files are not seen"
+    # With no project in it, what weighs is said, and nothing starts.
+    monkeypatch.setattr(C, "copy_caps", lambda: (100, 50))
+    said = click.testing.CliRunner().invoke(main.cli, ["code", "--dir", str(tmp_path / "big")])
+    assert started == [] and said.exit_code == 1 and "What weighs most in it" in said.output, said.output
+    # Beside its server, the command works in the folder that was chosen.
+    monkeypatch.setenv("OO_BESIDE_SERVER", "1")
+    monkeypatch.setenv("OO_CODE_FOLDER", str(tmp_path / "one"))
+    monkeypatch.setattr(beside, "start_again", lambda _url: None)
+    monkeypatch.setattr(C, "native_program", lambda: "program")
+    monkeypatch.setattr(C, "run_native", lambda _program, root, *_a, **_k: ran.append((root, os.environ.get("OO_CODE_FOLDER"))) or 0)
+    ask("")
+    assert ran == [(tmp_path / "one", None)]
+
+
+def test_co28_the_caps_are_those_the_server_reads():
+    from opti_oignon import sandbox_manager as M
+
+    read = M._load_config()
+    assert C.copy_caps() == (read.clone_max_bytes, read.clone_max_files)
 
 
 def test_co22_what_becomes_of_the_copy_is_said(tmp_path, monkeypatch):

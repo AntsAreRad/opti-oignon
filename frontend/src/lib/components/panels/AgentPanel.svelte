@@ -337,6 +337,8 @@
 	}
 
 	function pushEvent(event: AgentEvent) {
+		// Said for whoever follows the run live: the list shows a call once it has ended.
+		if (event.kind === 'tool_started' || event.kind === 'context') return;
 		const listed = agentSteps(event);
 		if (listed) {
 			if (event.data.task === undefined && !settling) steps = listed;

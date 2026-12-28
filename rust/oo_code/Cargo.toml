@@ -22,6 +22,8 @@ ureq = { version = "3", default-features = false, features = ["json", "rustls"] 
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 rustyline = { version = "15", default-features = false, features = ["with-file-history"] }
 ctrlc = "3"
+unicode-width = "0.2"
+nix = { version = "0.29", default-features = false, features = ["signal"] }
 rustix = { version = "1", features = ["net", "process", "termios"] }
 
 [profile.release]

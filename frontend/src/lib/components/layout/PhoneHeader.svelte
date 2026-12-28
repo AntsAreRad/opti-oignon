@@ -22,12 +22,12 @@
 	import { tick } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import Button from '$lib/ds/Button.svelte';
-	import Icon from '$lib/ds/Icon.svelte';
 	import IconButton from '$lib/ds/IconButton.svelte';
 	import ChatMoreSheet from '$lib/components/chat/ChatMoreSheet.svelte';
 	import ChatPhoneTitle from '$lib/components/chat/ChatPhoneTitle.svelte';
 	import type { PhoneHeaderVariant } from '$lib/nav/phone';
 	import { backendLine } from '$lib/stores/backendStatus';
+	import OnionMark from './OnionMark.svelte';
 	import StopAllButton from './StopAllButton.svelte';
 	import ApprovalsPill from './ApprovalsPill.svelte';
 	import SpaceSheet from './SpaceSheet.svelte';
@@ -56,7 +56,7 @@
 <header class="oo-phone-header" data-variant={variant}>
 	{#if variant === 'home'}
 		<div class="oo-phone-brand">
-			<span class="oo-phone-name"><Icon name="onion" size="md" /><span class="oo-phone-line">Opti-Oignon</span></span>
+			<span class="oo-phone-name"><OnionMark height={28} /><span class="oo-phone-line">Opti-Oignon</span></span>
 			<span class="oo-phone-machine">
 				<span class="oo-phone-dot" data-health={$backendLine.health} aria-hidden="true"></span>
 				<span class="oo-phone-line">{$backendLine.headline}</span>

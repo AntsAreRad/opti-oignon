@@ -164,6 +164,13 @@ def owned(document, block, at, own):
 # -- The project's files ---------------------------------------------------------------------------------------------
 
 
+def _reading(model):
+    """The project's search asks its own questions of ``model`` too, which is loaded to write."""
+    from ..mycelium import bridge
+
+    return bridge.read_by(model)
+
+
 def passages(project_id, query):
     """The passages the project's search gives for ``query``, as a chat's turn is given them; ``Unsearched`` when it
     gives none because it could not look."""
@@ -419,7 +426,14 @@ class Desk:
         asked = "\n\n".join(part for part in (document["title"], document["brief"]) if part)
 
         def work(stopped, tell):
-            operations = leaf.propose(asked, self._speak(model, stopped))
+            try:
+                with _reading(model):
+                    given = self._find(project_id, asked)
+            except RuntimeError:
+                # A plan can be made without the files; writing from them will say why they cannot be searched.
+                logger.warning("the plan is made without the project's files", exc_info=True)
+                given = []
+            operations = leaf.propose(asked, self._speak(model, stopped), given) if not stopped() else []
             if not stopped():
                 tell(operations=operations, done=1, **({} if operations else {"said": "The model gave no plan"}))
 
@@ -449,7 +463,8 @@ class Desk:
                 if stopped():
                     return
                 tell(section=name, done=done)
-                report = self._section(store, project_id, document_id, name, say, stopped, section is None)
+                with _reading(model):
+                    report = self._section(store, project_id, document_id, name, say, stopped, section is None)
                 if report is not None:
                     tell(reports={name: report})
             if not stopped():
