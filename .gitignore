@@ -176,6 +176,7 @@ rust/oo_infer/target/
 rust/oo_ggml/target/
 rust/oo_core/target/
 rust/allium/target/
+rust/hortus/target/
 
 # A machine's own switches (the onion memory, the run journal), never committed.
 opti_oignon/config/local.yaml

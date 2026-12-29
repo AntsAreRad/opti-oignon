@@ -23,6 +23,7 @@
 //! byte, and served in its stead when the core is built.
 
 mod allium;
+mod hortus;
 mod linear;
 mod probes;
 mod trust;
@@ -296,6 +297,7 @@ fn oo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(probes::probe_letter_folds, m)?)?;
     m.add_function(wrap_pyfunction!(allium::allium_call, m)?)?;
     m.add_function(wrap_pyfunction!(allium::allium_engine, m)?)?;
+    m.add_function(wrap_pyfunction!(hortus::hortus_call, m)?)?;
     m.add("LINEAR_FORMAT", linear::FORMAT)?;
     m.add("TRUST_FORMAT", trust::FORMAT)?;
     m.add_function(wrap_pyfunction!(trust::trust_labels, m)?)?;

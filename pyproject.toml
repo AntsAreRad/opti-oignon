@@ -1530,6 +1530,13 @@ fail_under = 0
 # tests/test_statement_differences_contracts.py holds every other clause and
 # names the two importers. It stays in the tree word for word.
 #
+# ao4 of tests/test_allium_offpath_contracts.py named every module that reads
+# the componion's. The garden around it (opti_oignon/hortus) draws, writes and
+# counts its days with the componion's own arithmetic: jv9 of
+# tests/test_hortus_sky_contracts.py runs the same assertions with those
+# modules named, and holds that they read its draws, its codec, its law files
+# and its calendar and nothing else. It stays in the tree word for word.
+
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -2131,4 +2138,5 @@ addopts = """
     --deselect=tests/test_allium_genome_contracts.py::test_gn12_the_greenhouse_draws_beards_and_moustaches_at_the_pools_frequencies
     --deselect=tests/test_allium_genome_contracts.py::test_gn14_one_locus_per_beard_trait_each_last_on_its_pair_and_absence_reads_as_cream
     --deselect=tests/test_allium_equivalence_contracts.py::test_ae15_both_engines_answer_every_genome_request_with_the_same_bytes_for_each_enzyme_locus
+    --deselect=tests/test_allium_offpath_contracts.py::test_ao4_the_being_is_entered_only_through_the_terminal_and_the_read_route_by_named_producers
 """

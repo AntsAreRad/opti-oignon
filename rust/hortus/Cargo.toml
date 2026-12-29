@@ -1,0 +1,19 @@
+[package]
+name = "hortus"
+version = "0.1.0"
+edition = "2021"
+description = "The garden around the componion: its sky, its ground and what lives there"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "hortus"
+path = "src/lib.rs"
+
+[dependencies]
+allium = { path = "../allium" }
+sha2 = { version = "=0.10.9", default-features = false }
+
+# Whole years are lived in the tests: fast, and with every overflow caught.
+[profile.test]
+opt-level = 3

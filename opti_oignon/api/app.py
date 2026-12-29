@@ -57,6 +57,7 @@ from .routes_export import router as export_router
 from .routes_feedback import router as feedback_router
 from .routes_files import router as files_router
 from .routes_fine_tune import router as fine_tune_router
+from .routes_garden import router as garden_router
 from .routes_governor import router as governor_router
 from .routes_health import router as health_router
 from .routes_humanizer import router as humanizer_router
@@ -486,6 +487,7 @@ app.include_router(feedback_router)
 app.include_router(projects_router)
 app.include_router(mycelium_router)
 app.include_router(oo_code_router)
+app.include_router(garden_router)
 app.include_router(writing_router)
 app.include_router(running_router)
 app.include_router(prompt_router)

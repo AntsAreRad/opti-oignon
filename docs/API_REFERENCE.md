@@ -746,6 +746,18 @@ output's.
 **Errors:** 404 if the file is not this project's, or its bytes are not
 there.
 
+### /api/garden
+
+The garden everybody has until something is sown (`docs/architecture/garden.md`).
+Both answers follow from this machine's date and hour; nothing is stored.
+
+| Method and path | What it gives |
+|---|---|
+| `GET /sky` | the garden's weather in closed words: `day`, `part`, `tenths`, `low`, `high`, `sky`, `falling`, `wind`, `ground`, `light`, `moon`, `lit`, and the beetle's `line` or null |
+| `GET /life` | the garden square by square (`plot`, `wet`, `pond`, `snow`, `green`, `moss`, `height`, `worms`), its `birds`, and the `events` since midnight |
+
+**Errors:** `/life` answers 503 where the native core is not built.
+
 ### /api/projects/{project_id}/documents
 
 A project's long documents (`docs/architecture/long-writing.md`). Every change

@@ -92,7 +92,7 @@ Opti-Oignon is under active development. Current version: **v3.3.0**.
 |--------|-------|
 | Backend modules | ~255 |
 | Svelte components | ~137 |
-| API endpoints | 596 |
+| API endpoints | 598 |
 | Tests | 9,000+ |
 
 ## License

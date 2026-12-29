@@ -11,6 +11,18 @@ package costs.
 
 ### Added
 
+- The garden begins to live, under its page's drawing. It has a sky of its own, with
+  the habits of real days (made from thirty-three years of the German weather
+  service's station of Potsdam), and the real moon. Its earth drinks the rain and
+  dries in the sun, square by square; its lawn browns in a drought and greens after
+  it; its worms rise in the rain, its blackbirds come down for them, a downpour or a
+  crow sends them into the hedge. Black ants nest in it, fly on a warm afternoon after
+  rain and keep the elder's aphids from the ladybirds; a young queen digs in the open,
+  and a downpour may save her from a bird. The plot shows its ground, its birds and
+  its ants as they are now and tells the day so far; the beetle says a line of the sky when one is true.
+  It is one garden for everybody until something is sown, follows from the date
+  alone, and stores nothing (contracts JV1-JV9, JD1-JD6, JL1-JL8, GV1-GV9, GI1-GI6; AO4 gives
+  way to JV9).
 - The componion's shape grows. Thirty-four genes each set a rule of growth within
   bounds, for its bulb, hat, leaves, beard and moustache, and its drawing comes of
   them: no list of shapes, no two alike, a plait now and then. Home shows a new

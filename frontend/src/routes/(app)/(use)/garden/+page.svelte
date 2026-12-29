@@ -3,14 +3,22 @@
   the title and the choice of a view laid on it and no band above. By night
   the page has a sky.
 
-  What is drawn and where is lib/garden/views.ts's. The garden does not live
-  yet, and the page says so: a name is shown on the drawing it is in, and
-  nothing is told as if it had happened.
+  What is drawn and where is lib/garden/views.ts's. Under the drawings a
+  first garden lives: its sky, its water, its grass, its worms and its birds
+  (`/api/garden/life`). The plot shows its ground and its birds as they are
+  now, and tells what happened there today; everything else is still a
+  drawing, and the page says so.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import { readGardenLife, readGardenSky } from '$lib/api/garden';
+	import LivingGround from '$lib/components/garden/LivingGround.svelte';
+	import Sprite from '$lib/components/sheet/Sprite.svelte';
 	import Tabs from '$lib/ds/Tabs.svelte';
+	import { birdsNow, smallNow, told, type GardenLife } from '$lib/garden/ground';
+	import { dayOf, lightSaid, skySaid, type GardenSky } from '$lib/garden/weather';
 	import { SIGNS, VIEWS, drawingSource, scaleIn, thingAt, thingsOf, viewOf, type Thing } from '$lib/garden/views';
 	import { RowButton } from '$lib/ds';
 	import { placed } from '$lib/placed';
@@ -46,6 +54,32 @@
 		return thingAt(things, (event.clientX - box.left) / scale, (event.clientY - box.top) / scale);
 	}
 	const choose = (thing: Thing | null) => (chosen = thing === chosen ? null : thing);
+
+	let sky: GardenSky | null = null;
+	let life: GardenLife | null = null;
+	$: today = life ? [...birdsNow(life), ...smallNow(life), ...told(life.events)] : [];
+	// The sky moves by quarters of an hour, and is asked again at each, and when the page is looked at again.
+	onMount(() => {
+		let timer: ReturnType<typeof setTimeout>;
+		let gone = false;
+		const look = async () => {
+			clearTimeout(timer);
+			if (document.hidden) return;
+			const [seen, lives] = await Promise.all([readGardenSky().catch(() => null), readGardenLife().catch(() => null)]);
+			if (gone) return;
+			sky = seen;
+			life = lives;
+			clearTimeout(timer);
+			timer = setTimeout(look, 900_000 - (Date.now() % 900_000) + 1000);
+		};
+		void look();
+		document.addEventListener('visibilitychange', look);
+		return () => {
+			gone = true;
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', look);
+		};
+	});
 </script>
 
 <svelte:head>
@@ -67,6 +101,14 @@
 			/>
 		{/if}
 		<h1>The garden, <span class="oo-title-aside">before day 1</span></h1>
+		{#if sky}
+			<div class="oo-garden-today">
+				<p><b>{dayOf(sky.day)}</b> {skySaid(sky)} {lightSaid(sky)}</p>
+				{#if sky.line}
+					<p class="oo-garden-line"><Sprite name="m_beetle" alt="The beetle:" /><q>{sky.line}</q></p>
+				{/if}
+			</div>
+		{/if}
 		<Tabs variant="pill" size="sm" {tabs} value={view.id} on:change={(event) => show(event.detail)}>
 			<div class="oo-garden-view">
 				<div class="oo-garden-stage" bind:clientWidth={room}>
@@ -85,6 +127,9 @@
 							alt={view.said}
 							draggable="false"
 						/>
+						{#if life && view.id === 'plot'}
+							<LivingGround {life} source={drawingSource('plot', $darkMode)} night={$darkMode} {scale} />
+						{/if}
 						{#if named}
 							<span
 								class="oo-garden-name"
@@ -112,6 +157,16 @@
 							{/each}
 						</ul>
 					{:else}
+						{#if view.id === 'plot' && life}
+							<h2 class="oo-title-aside">Today</h2>
+							<ul class="oo-garden-told">
+								{#each today as line}
+									<li>{line}</li>
+								{:else}
+									<li>Nothing has happened yet today.</li>
+								{/each}
+							</ul>
+						{/if}
 						<h2 class="oo-title-aside">In the garden</h2>
 						<ul class="oo-garden-things">
 							{#each things as thing (thing.name)}
@@ -135,7 +190,13 @@
 			<footer>
 				<p>{view.said}</p>
 				<p class="oo-garden-note">
-					A drawing for now. The garden starts living on its first day, on this PC, and nothing here has happened yet.
+					{#if life && view.id === 'plot'}
+						The earth, the grass, the birds, the ants and the elder's aphids and ladybirds are alive, as they are now. The rest is
+						still a summer drawing.
+					{:else}
+						A drawing for now. The onion's garden starts on its first day, on this PC, and nothing here has happened yet.
+					{/if}
+					{#if sky}Its sky is its own, not the one at your window.{/if}
 				</p>
 			</footer>
 		</Tabs>
@@ -179,6 +240,33 @@
 		display: block;
 		font-family: var(--oo-font-aside);
 		font-style: italic;
+	}
+	.oo-garden-today {
+		position: relative;
+		display: grid;
+		gap: var(--oo-space-1);
+		padding: 0 var(--oo-space-4) var(--oo-space-3);
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-garden-today p {
+		margin: 0;
+	}
+	.oo-garden-today b {
+		color: var(--oo-fg-primary);
+		font-weight: 500;
+	}
+	.oo-garden-line {
+		display: flex;
+		align-items: center;
+		gap: var(--oo-space-2);
+		color: var(--oo-fg-primary);
+		font-family: var(--oo-font-aside);
+		font-size: var(--oo-text-lg);
+		font-style: italic;
+	}
+	.oo-garden-line q {
+		quotes: none;
 	}
 	.oo-garden :global(.oo-tabs) {
 		position: relative;
@@ -236,6 +324,12 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+	.oo-garden-told {
+		margin-bottom: var(--oo-space-5);
+		color: var(--oo-fg-muted);
+		font-size: var(--oo-text-sm);
+		line-height: 1.6;
 	}
 	.oo-garden-lit {
 		color: var(--oo-acc-ink);

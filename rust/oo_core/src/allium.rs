@@ -21,7 +21,7 @@ use pyo3::types::PyBytes;
 const PANIC_ANSWER: &[u8] = br#"{"detail":"panic","refused":"engine_panic"}"#;
 
 /// Runs the engine and turns a panic inside it into the `engine_panic` refusal.
-fn guarded(run: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
+pub(crate) fn guarded(run: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
     std::panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| PANIC_ANSWER.to_vec())
 }
 
