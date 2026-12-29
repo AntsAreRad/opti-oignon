@@ -56,6 +56,7 @@ import os
 import re
 import resource
 import secrets
+import selectors
 import shutil
 import signal
 import sqlite3
@@ -268,6 +269,9 @@ _CAP_MEMORY_BYTES_MAX = 16 * 1024 ** 3         # 16 GiB
 _NPROC_ROOM_DEFAULT = 2048
 _NPROC_ROOM_MIN = 16
 _NPROC_ROOM_MAX = 8192
+# The memory of a command and all it starts, together (a scope's MemoryMax; swap excluded).
+_CAP_TOTAL_MEMORY_DEFAULT = 4 * 1024 ** 3      # 4 GiB
+_CAP_TOTAL_MEMORY_MAX = 256 * 1024 ** 3        # 256 GiB
 _CAP_FSIZE_BYTES_DEFAULT = 1 * 1024 ** 3       # 1 GiB (RLIMIT_FSIZE, per file)
 _CAP_FSIZE_BYTES_MIN = 1 * 1024 ** 2           # 1 MiB
 _CAP_FSIZE_BYTES_MAX = 16 * 1024 ** 3          # 16 GiB
@@ -285,6 +289,7 @@ _TTL_SECONDS_DEFAULT = 3600                     # 1 hour idle -> destroyed
 _TTL_SECONDS_MIN = 0                            # 0 disables the idle TTL
 _TTL_SECONDS_MAX = 30 * 86400                   # 30 days
 _DISK_SOFT_BYTES_DEFAULT = 512 * 1024 ** 2     # 512 MiB per workspace
+_PLAIN_LIMIT_DEFAULT = 2 * 1024 ** 3           # 2 GiB: what a command may bring a plain workspace to
 _DISK_SOFT_BYTES_MIN = 1 * 1024 ** 2           # 1 MiB
 _DISK_SOFT_BYTES_MAX = 16 * 1024 ** 3          # 16 GiB
 
@@ -342,7 +347,7 @@ _PROVISION_TIMEOUT_DEFAULT = 600
 _PROVISION_TIMEOUT_MIN = 30
 _PROVISION_TIMEOUT_MAX = 3600
 
-_RESOURCE_BACKENDS = ("rlimit", "cgroup")
+_RESOURCE_BACKENDS = ("auto", "rlimit", "cgroup")
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -692,6 +697,10 @@ class SandboxConfig:
     audit_db_path: str = "sandbox_audit.db"
     blocked_commands: list[str] = field(default_factory=list)
     blocked_patterns: list[str] = field(default_factory=list)
+    # What is still refused where bubblewrap holds the command, its filter and its limits on: the words that could
+    # not work there, refused for a clear answer. None (a configuration written before them): the two lists above.
+    isolated_blocked_commands: list[str] | None = None
+    isolated_blocked_patterns: list[str] | None = None
     bwrap_ro_binds: list[str] = field(default_factory=lambda: [
         "/usr", "/bin", "/lib", "/lib64",
         "/etc/ld.so.cache", "/etc/alternatives",
@@ -704,11 +713,12 @@ class SandboxConfig:
     # Strict mode -- refuse ALL code execution if bwrap is unavailable
     strict_mode: bool = True
     # Per-sandbox resource caps. limits_enabled gates the caps;
-    # resource_backend selects the mechanism. "rlimit" (default) installs
-    # RLIMIT_* via a preexec hook (dependency-free, native, per-process AS and
-    # per-uid NPROC semantics). "cgroup" wraps the launch in a transient
-    # systemd --user scope (stronger aggregate accounting) when systemd-run is
-    # available, and falls back to rlimit otherwise -- it never disables caps.
+    # resource_backend selects the mechanism. "rlimit" installs RLIMIT_* via a
+    # preexec hook (dependency-free, native, per-process AS and per-uid NPROC
+    # semantics). "auto", what sandbox.yaml ships, and "cgroup" add a transient
+    # systemd --user scope, which bounds the memory and the tasks of the
+    # command and all it starts together, where one can be started; elsewhere
+    # they are "rlimit", said once -- the caps are never disabled.
     # nproc_room is the tasks a command may add above the real user's tasks
     # counted at its launch (RLIMIT_NPROC counts all of them; the room is not
     # reserved: the user's tasks born meanwhile eat it); the cgroup backend's
@@ -716,6 +726,8 @@ class SandboxConfig:
     limits_enabled: bool = True
     resource_backend: str = "rlimit"
     limit_memory_bytes: int = _CAP_MEMORY_BYTES_DEFAULT
+    # The memory of the command and all it starts together, which only a scope can hold.
+    limit_total_memory_bytes: int = _CAP_TOTAL_MEMORY_DEFAULT
     nproc_room: int = _NPROC_ROOM_DEFAULT
     limit_fsize_bytes: int = _CAP_FSIZE_BYTES_DEFAULT
     limit_cpu_seconds: int = _CAP_CPU_SECONDS_DEFAULT
@@ -739,6 +751,8 @@ class SandboxConfig:
     reconcile_on_start: bool = True
     idle_ttl_seconds: int = _TTL_SECONDS_DEFAULT
     disk_soft_limit_bytes: int = _DISK_SOFT_BYTES_DEFAULT
+    # What a command may bring a plain workspace to: under /tmp it is memory.
+    plain_limit_bytes: int = _PLAIN_LIMIT_DEFAULT
     # Copy-in. host_share_roots is the allowlist the host
     # browse and clone are confined to (normalized at load: expanduser +
     # realpath, "/" refused, non-directories dropped; empty/unset defaults to
@@ -775,6 +789,16 @@ class SandboxConfig:
         self.limit_memory_bytes = _clamp(
             self.limit_memory_bytes, _CAP_MEMORY_BYTES_MIN, _CAP_MEMORY_BYTES_MAX
         )
+        for name, default in (("limit_total_memory_bytes", _CAP_TOTAL_MEMORY_DEFAULT),
+                              ("plain_limit_bytes", _PLAIN_LIMIT_DEFAULT)):
+            held = getattr(self, name)
+            if isinstance(held, bool) or not isinstance(held, int):
+                logger.warning("sandbox.yaml: %s is not a number of bytes (%r): using %d", name, held, default)
+                setattr(self, name, default)
+        self.limit_total_memory_bytes = _clamp(
+            self.limit_total_memory_bytes, _CAP_MEMORY_BYTES_MIN, _CAP_TOTAL_MEMORY_MAX
+        )
+        self.plain_limit_bytes = _clamp(self.plain_limit_bytes, 1024**2, 1024**4)
         if isinstance(self.nproc_room, bool) or not isinstance(self.nproc_room, int):
             logger.warning(
                 "sandbox.yaml: nproc_room is not an integer (%r): using %d",
@@ -868,10 +892,16 @@ def _load_config() -> SandboxConfig:
                 ),
                 strict_mode=raw.get("strict_mode", True),
                 limits_enabled=raw.get("limits_enabled", True),
-                resource_backend=raw.get("resource_backend", "rlimit"),
+                resource_backend=raw.get("resource_backend", "auto"),
                 limit_memory_bytes=raw.get(
                     "limit_memory_bytes", _CAP_MEMORY_BYTES_DEFAULT
                 ),
+                limit_total_memory_bytes=raw.get(
+                    "limit_total_memory_bytes", _CAP_TOTAL_MEMORY_DEFAULT
+                ),
+                plain_limit_bytes=raw.get("plain_limit_bytes", _PLAIN_LIMIT_DEFAULT),
+                isolated_blocked_commands=raw.get("isolated_blocked_commands"),
+                isolated_blocked_patterns=raw.get("isolated_blocked_patterns"),
                 nproc_room=raw.get("nproc_room", _NPROC_ROOM_DEFAULT),
                 limit_fsize_bytes=raw.get(
                     "limit_fsize_bytes", _CAP_FSIZE_BYTES_DEFAULT
@@ -1032,7 +1062,156 @@ _STOPPED_LINES = {
     "stop": "Command stopped by the stop button",
     "destroy": "Command stopped: its sandbox was destroyed",
     "disk": "Command stopped: too little room is left on the disk",
+    "room": "Command stopped: its workspace is full ({limit}): remove files to go on",
 }
+
+
+def _size_words(size: int) -> str:
+    return f"{size / 1024**3:.3g} GB" if size >= 1024**3 else f"{size // 1024**2} MB"
+
+
+def _whole_characters(raw: bytes, *, end: bool) -> bytes:
+    """``raw`` without the piece of a UTF-8 character its cut left at its end, or at its start."""
+    if not end:
+        at = 0
+        while at < min(3, len(raw)) and raw[at] & 0xC0 == 0x80:
+            at += 1
+        return raw[at:]
+    for back in range(1, min(4, len(raw)) + 1):
+        byte = raw[-back]
+        if byte & 0xC0 != 0x80:
+            needs = 4 if byte >= 0xF0 else 3 if byte >= 0xE0 else 2 if byte >= 0xC0 else 1
+            return raw[:-back] if needs > back else raw
+    return raw
+
+
+class _Ends:
+    """What is kept of a stream while it is read: all of it up to ``cap`` bytes, then its two ends."""
+
+    def __init__(self, cap: int) -> None:
+        self.cap = max(2, int(cap))
+        self.total = 0
+        self._head = bytearray()
+        self._tail = bytearray()
+
+    def add(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        room = self.cap - len(self._head)
+        if room > 0:
+            self._head += chunk[:room]
+            chunk = chunk[room:]
+        self._tail += chunk
+        if len(self._tail) > 2 * self.cap:
+            del self._tail[:-self.cap]
+
+    def told(self, name: str) -> tuple[bytes, bool]:
+        """(what to show, whether something was left out). Both ends stop at a line's, where one is near."""
+        if self.total <= self.cap:
+            return bytes(self._head), False
+        half = self.cap // 2
+        first, last = bytes(self._head[:half]), bytes((self._head + self._tail)[-half:])
+        at = first.rfind(b"\n")
+        first = first[:at] if at >= half * 3 // 4 else _whole_characters(first, end=True)
+        at = last.find(b"\n", 0, half // 4)
+        last = last[at + 1:] if at >= 0 else _whole_characters(last, end=False)
+        # The line's end the first part stops at is in the mark
+        left_out = self.total - len(first) - len(last) - (self._head[len(first):len(first) + 1] == b"\n")
+        if left_out <= 0:
+            return bytes(self._head + self._tail), False
+        mark = f"\n... [{name} TRUNCATED: {left_out} bytes left out here] ...\n"
+        return first + mark.encode("ascii") + last, True
+
+
+def _held_bytes(path: str) -> tuple[int, bool]:
+    """(the room the files of a folder take, whether all of it could be read): each file once whatever its names, and
+    what it holds, not its length. Links are not followed."""
+    total, whole, seen, left = 0, True, set(), [path]
+    while left:
+        try:
+            with os.scandir(left.pop()) as entries:
+                for entry in entries:
+                    try:
+                        found = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(found.st_mode):
+                        left.append(entry.path)
+                    elif found.st_nlink > 1:
+                        if (found.st_dev, found.st_ino) in seen:
+                            continue
+                        seen.add((found.st_dev, found.st_ino))
+                    total += found.st_blocks * 512
+        except FileNotFoundError:
+            continue
+        except OSError:
+            whole = False
+    return total, whole
+
+
+class _Reader(threading.Thread):
+    """Reads a command's two streams as they come, so that no more than their ends is ever held, and looks at its
+    workspace meanwhile when ``watch`` is given (called a few times a second until the command is over).
+
+    ``Popen.communicate`` still ends the command, reaps it and keeps its time: it is given two pipes nothing is
+    written to, closed when the command's own are."""
+
+    def __init__(self, proc: subprocess.Popen, caps: tuple[int, int], watch: Callable[[], None] | None,
+                 period: float = 0.1) -> None:
+        super().__init__(name="sandbox-output", daemon=True)
+        self._ends = (_Ends(caps[0]), _Ends(caps[1]))
+        self._names = ("OUTPUT", "STDERR")
+        self._watch, self._period = watch, period
+        self._over = threading.Event()
+        self._guard = threading.Lock()
+        self._streams = {}
+        try:
+            for at, name in enumerate(("stdout", "stderr")):
+                reading, closing = os.pipe()
+                self._streams[getattr(proc, name)] = (self._ends[at], closing)
+                setattr(proc, name, os.fdopen(reading, "rb"))
+        except BaseException:
+            self.shut()
+            raise
+
+    def run(self) -> None:
+        ready = selectors.DefaultSelector()
+        try:
+            for stream in self._streams:
+                ready.register(stream, selectors.EVENT_READ)
+            while not self._over.is_set() and (ready.get_map() or self._watch is not None):
+                if not ready.get_map():
+                    self._over.wait(self._period)
+                for key, _events in ready.select(self._period) if ready.get_map() else ():
+                    chunk = os.read(key.fd, 65536)
+                    if chunk:
+                        with self._guard:
+                            self._streams[key.fileobj][0].add(chunk)
+                    else:
+                        ready.unregister(key.fileobj)
+                        self._end(key.fileobj)
+                if self._watch is not None and not self._over.is_set():
+                    self._watch()
+        finally:
+            ready.close()
+            self.shut()
+
+    def shut(self) -> None:
+        """Close what is still open: the thread's last act, or its caller's when it could not start."""
+        for stream in list(self._streams):
+            self._end(stream)
+
+    def _end(self, stream: Any) -> None:
+        _ends, closing = self._streams.pop(stream)
+        stream.close()
+        os.close(closing)
+
+    def over(self) -> None:
+        self._over.set()
+
+    def told(self) -> tuple[tuple[bytes, bool], tuple[bytes, bool]]:
+        """What to show of each stream, so far."""
+        with self._guard:
+            return self._ends[0].told(self._names[0]), self._ends[1].told(self._names[1])
 
 
 # ---------------------------------------------------------------------------
@@ -1436,43 +1615,64 @@ class CommandValidator:
     _PYTHON_C_SUBPROCESS = JoinedPattern(_PYTHON_C, re.compile(
         r"\bsubprocess\.(Popen|call|run|check_output|check_call)\b", re.IGNORECASE))
 
-    def __init__(self, config: SandboxConfig):
-        self._blocked_commands = [
-            cmd.lower() for cmd in (config.blocked_commands or [])
-        ]
+    def __init__(self, config: SandboxConfig, *, whole_words: bool = False):
+        self._blocked_commands = [cmd.rstrip().lower() for cmd in (config.blocked_commands or [])]
+        # Under full isolation a one-word command is that whole word ("su" is not the start of "sum"); elsewhere it
+        # is how a command starts, as ever ("sudo" refuses "sudoedit").
+        self._whole_words = whole_words
+        # The shorter lists' own reader, under full isolation; None: a configuration without them.
+        self._isolated: CommandValidator | None = None
+        if config.isolated_blocked_commands is not None or config.isolated_blocked_patterns is not None:
+            self._isolated = CommandValidator(replace(
+                config,
+                # A list the configuration does not have is the full one
+                blocked_commands=(config.blocked_commands if config.isolated_blocked_commands is None
+                                  else config.isolated_blocked_commands),
+                blocked_patterns=(config.blocked_patterns if config.isolated_blocked_patterns is None
+                                  else config.isolated_blocked_patterns),
+                isolated_blocked_commands=None,
+                isolated_blocked_patterns=None,
+            ), whole_words=True)
         # Made at the first command (reading what a pattern costs is not done at import): see _blocked.
         self._blocked_sources = list(config.blocked_patterns or [])
         self._blocked_patterns: list | None = None
         self._blocked_refused: list[str] = []
         self._blocked_lock = threading.Lock()
 
-        # Track recently created files for write-then-execute detection
-        self._recent_files: dict[str, str] = {}
+        # The dangerous pattern each recently created file holds ("" for none), by session and path, for
+        # write-then-execute detection: its text is not kept
+        self._recent_files: dict[tuple[str, str], str] = {}
         self._recent_files_lock = threading.Lock()
 
-    def register_created_file(self, relative_path: str, content: str) -> None:
-        """Register a file that was just created in the sandbox.
+    def _starts_with(self, command: str, blocked: str) -> bool:
+        """Whether a command, in lower case, starts with a blocked one."""
+        after = command[len(blocked):len(blocked) + 1]
+        return command.startswith(blocked) and (
+            not self._whole_words or " " in blocked or not (after.isalnum() or after == "_"))
 
-        This allows the validator to inspect the file content before
-        allowing bash commands that reference it.
+    @staticmethod
+    def _in_workspace(path: str) -> str:
+        """A path of a command or of a tool, from the workspace's root."""
+        path = path.removeprefix("./").removeprefix("/workspace/")
+        return path.removeprefix("/")
+
+    def register_created_file(self, relative_path: str, content: str, session_id: str = "") -> None:
+        """Note what a file just created in a sandbox holds, before a command there runs it.
 
         Args:
             relative_path: Path relative to the sandbox workspace root.
             content: The file content that was written.
+            session_id: The session it was created in.
         """
-        # Normalize path: strip /workspace/ prefix
-        clean = relative_path
-        if clean.startswith("/workspace/"):
-            clean = clean[len("/workspace/"):]
-        elif clean.startswith("/"):
-            clean = clean[1:]
+        found = next((p.pattern for p in self._DANGEROUS_FILE_CONTENT if p.search(content)), "")
         with self._recent_files_lock:
-            self._recent_files[clean] = content
+            self._recent_files[session_id, self._in_workspace(relative_path)] = found
 
-    def clear_recent_files(self) -> None:
-        """Clear the recent files registry (e.g., on session destroy)."""
+    def clear_recent_files(self, session_id: str = "") -> None:
+        """Forget the files of a session, when it ends."""
         with self._recent_files_lock:
-            self._recent_files.clear()
+            for key in [key for key in self._recent_files if key[0] == session_id]:
+                del self._recent_files[key]
 
     def _blocked(self):
         """(patterns, refused): each configured pattern that reads a long command in linear time, as written, or
@@ -1518,14 +1718,25 @@ class CommandValidator:
                 self._blocked_patterns, self._blocked_refused = patterns, refused
             return self._blocked_patterns, self._blocked_refused
 
-    def validate(self, command: str) -> tuple[bool, str]:
+    def validate(self, command: str, *, isolated: bool = False, session_id: str = "") -> tuple[bool, str]:
         """Validate a command. Returns (is_safe, reason).
 
         Returns (True, '') if the command passes all checks,
         or (False, reason) if it should be blocked.
+
+        ``isolated``: the command runs in bubblewrap's namespaces, without a network, its filter and its limits on.
+        What the words below could do to the machine they cannot do there, so the configuration's shorter lists
+        alone are read, when it has them.
         """
         if not command or not command.strip():
             return False, "Empty command"
+        if isolated and self._isolated is not None:
+            return self._isolated._validate_lists(command)
+        safe, reason = self._validate_lists(command)
+        return self._validate_shape(command, session_id) if safe else (safe, reason)
+
+    def _validate_lists(self, command: str) -> tuple[bool, str]:
+        """The configuration's own refusals."""
 
         patterns, refused = self._blocked()
         if refused:
@@ -1536,14 +1747,17 @@ class CommandValidator:
 
         # Check blocked command prefixes
         for blocked in self._blocked_commands:
-            if cmd_lower.startswith(blocked.rstrip()):
-                return False, f"Blocked command: {blocked.strip()}"
+            if self._starts_with(cmd_lower, blocked):
+                return False, f"Blocked command: {blocked}"
 
         # Check blocked patterns
         for pattern in patterns:
             if pattern.search(command):
                 return False, f"Blocked pattern: {pattern.pattern}"
+        return True, ""
 
+    def _validate_shape(self, command: str, session_id: str) -> tuple[bool, str]:
+        """The refusals no configuration takes away, where the isolation is not whole."""
         # Additional hardcoded safety checks that must never be bypassed
         # regardless of config contents
 
@@ -1588,13 +1802,13 @@ class CommandValidator:
             return False, "Blocked xxd reverse piped to shell"
 
         # Check write-then-execute attack vector
-        safe, reason = self._check_file_execution(command)
+        safe, reason = self._check_file_execution(command, session_id)
         if not safe:
             return False, reason
 
         return True, ""
 
-    def _check_file_execution(self, command: str) -> tuple[bool, str]:
+    def _check_file_execution(self, command: str, session_id: str = "") -> tuple[bool, str]:
         """Check if command executes a recently created file with dangerous content.
 
         Detects patterns like:
@@ -1606,6 +1820,7 @@ class CommandValidator:
 
         Args:
             command: The shell command to inspect.
+            session_id: The session it would run in.
 
         Returns:
             (True, '') if safe, (False, reason) if blocked.
@@ -1627,25 +1842,14 @@ class CommandValidator:
         # Check each referenced file against recent creates
         with self._recent_files_lock:
             for ref_path in referenced_files:
-                # Normalize: strip leading ./ or /workspace/
-                clean = ref_path
-                if clean.startswith("./"):
-                    clean = clean[2:]
-                if clean.startswith("/workspace/"):
-                    clean = clean[len("/workspace/"):]
-
-                content = self._recent_files.get(clean)
-                if content is None:
-                    continue
-
-                # Inspect file content for dangerous patterns
-                for pattern in self._DANGEROUS_FILE_CONTENT:
-                    if pattern.search(content):
-                        return False, (
-                            f"Blocked execution of recently created file "
-                            f"'{clean}': content matches dangerous pattern "
-                            f"'{pattern.pattern}'"
-                        )
+                clean = self._in_workspace(ref_path)
+                dangerous = self._recent_files.get((session_id, clean))
+                if dangerous:
+                    return False, (
+                        f"Blocked execution of recently created file "
+                        f"'{clean}': content matches dangerous pattern "
+                        f"'{dangerous}'"
+                    )
 
         return True, ""
 
@@ -2449,7 +2653,7 @@ def nproc_cap(room: int) -> int:
     return count + room if hard is None else min(count + room, hard)
 
 
-def _make_rlimit_preexec(config: SandboxConfig):
+def _make_rlimit_preexec(config: SandboxConfig, *, tasks: bool = True):
     """Build a preexec hook that installs RLIMIT_* on the bwrap process tree.
 
     The returned callable runs in the forked child between fork and exec, so
@@ -2466,15 +2670,17 @@ def _make_rlimit_preexec(config: SandboxConfig):
     parent, just before the launch, plus nproc_room (``nproc_cap``: refused by
     name, ``TaskCountError``, when they cannot be counted). The room is not
     reserved: the user's tasks born after the launch eat it, and a fork past
-    it fails with EAGAIN. The cgroup backend is the stronger aggregate
-    accounting where a systemd --user session exists.
+    it fails with EAGAIN. A scope (``_systemd_run_prefix``) bounds the tree
+    together: these limits stand beside it, but for the tasks (``tasks``
+    False), which it counts better.
     """
-    pairs = (
+    pairs = [
         (resource.RLIMIT_AS, int(config.limit_memory_bytes)),
-        (resource.RLIMIT_NPROC, nproc_cap(int(config.nproc_room))),
         (resource.RLIMIT_FSIZE, int(config.limit_fsize_bytes)),
         (resource.RLIMIT_CPU, int(config.limit_cpu_seconds)),
-    )
+    ]
+    if tasks:
+        pairs.append((resource.RLIMIT_NPROC, nproc_cap(int(config.nproc_room))))
 
     def _apply() -> None:
         for rid, value in pairs:
@@ -2486,28 +2692,23 @@ def _make_rlimit_preexec(config: SandboxConfig):
     return _apply
 
 
-def _detect_systemd_run() -> bool:
-    """Return True if the systemd-run binary is present.
-
-    Presence only; a working systemd --user session is host-verified. The
-    cgroup backend falls back to rlimit when this is False, and a transient
-    scope that fails to start at runtime surfaces as a normal launch error.
-    """
-    return shutil.which("systemd-run") is not None
-
-
-def _systemd_run_prefix(config: SandboxConfig) -> list[str]:
+def _systemd_run_prefix(config: SandboxConfig, unit: str = "") -> list[str]:
     """Build the transient systemd --user scope prefix for the cgroup backend.
 
-    Bounds memory and PID count via cgroup accounting (MemoryMax, TasksMax).
-    TasksMax counts the scope's own tasks alone: it is nproc_room itself, a
-    budget the scope keeps whatever the user's other tasks do. CPU in this
-    path is bounded by the wall-clock timeout; RLIMIT_CPU is the rlimit
-    backend's CPU bound.
+    Bounds the memory and the tasks of the command and all it starts,
+    together (MemoryMax, with no swap beside it, and TasksMax). TasksMax
+    counts the scope's own tasks alone: it is nproc_room itself, a budget the
+    scope keeps whatever the user's other tasks do. Past the memory, the
+    kernel ends the process that takes most, and the shell goes on
+    (OOMPolicy=continue): the answer can say so. The description is ours:
+    systemd's own is the whole command line, written to the system's journal.
     """
     return [
-        "systemd-run", "--user", "--scope", "--quiet",
-        "-p", f"MemoryMax={int(config.limit_memory_bytes)}",
+        "systemd-run", "--user", "--scope", "--quiet", "--collect",
+        "--description=Opti-Oignon sandbox", *([f"--unit={unit}"] if unit else []),
+        "-p", f"MemoryMax={int(config.limit_total_memory_bytes)}",
+        "-p", "MemorySwapMax=0",
+        "-p", "OOMPolicy=continue",
         "-p", f"TasksMax={int(config.nproc_room)}",
         "--",
     ]
@@ -2594,11 +2795,17 @@ class SandboxManager:
         # once, each kept. A session with an entry is "running"; without
         # (an empty set is dropped), "idle".
         self._running_procs: dict[str, set[subprocess.Popen]] = {}
-        # Why a running process was killed, "stop" or "destroy" (_STOPPED_LINES), marked under the lock by
+        # Why a running process was killed, a word of _STOPPED_LINES, marked under the lock by
         # stop_command and destroy_sandbox before they kill it (a leader still running: _leader_running), the first
         # mark kept; taken out by the spawn that tracked it when it ends, so no mark outlives its process, and handed
         # on with its answer when its leader died of the kill (SIGKILL).
         self._stopped: dict[subprocess.Popen, str] = {}
+        # Whether a systemd scope can be started here, and when that was seen (_scope_starts); whether it was said
+        # that none bounds the memory of a command and all it starts together.
+        self._scope_found: tuple[bool, float] | None = None
+        # Each plain workspace as last walked: the room it takes, the disk's free space, when, and what it cost.
+        self._plain_seen: dict[str, tuple[int, int, float, float]] = {}
+        self._alone_said = False
         # Each live session's hold on its workspace (_hold_workspace), released by destroy_sandbox, or when this
         # manager is dropped with sessions still live.
         self._holds: dict[str, int] = {}
@@ -3144,6 +3351,7 @@ class SandboxManager:
         with self._lock:
             ended = self._sessions.pop(session_id, None) is not None
             self._running_procs.pop(session_id, None)
+            self._plain_seen.pop(session_id, None)
             hold = self._holds.pop(session_id, None)
             if not gone and ended:
                 # Its place is still taken: kept, hold and all (by the one
@@ -3154,7 +3362,7 @@ class SandboxManager:
             os.close(hold)
 
         # Clear file tracking for this session
-        self._validator.clear_recent_files()
+        self._validator.clear_recent_files(session_id)
 
         # Audit the destruction with approval context
         if pending_approved:
@@ -3793,7 +4001,7 @@ class SandboxManager:
         return total
 
     def register_created_file(
-        self, relative_path: str, content: str,
+        self, relative_path: str, content: str, session_id: str = "",
     ) -> None:
         """Register a file creation for write-then-execute detection.
 
@@ -3804,8 +4012,9 @@ class SandboxManager:
         Args:
             relative_path: File path relative to workspace root.
             content: The content that was written.
+            session_id: The session it was created in.
         """
-        self._validator.register_created_file(relative_path, content)
+        self._validator.register_created_file(relative_path, content, session_id)
 
     @_copying_in
     def inject_files(
@@ -5241,7 +5450,13 @@ class SandboxManager:
                 return result
 
         # Validate command (defense-in-depth on ALL backends)
-        is_safe, reason = self._validator.validate(command)
+        config = self.effective_config
+        is_safe, reason = self._validator.validate(
+            command,
+            isolated=(backend == IsolationBackend.BWRAP and config.seccomp_enabled and config.seccomp_required
+                      and config.limits_enabled),
+            session_id=session_id,
+        )
         if not is_safe:
             result = CommandResult(
                 blocked=True,
@@ -5397,8 +5612,70 @@ class SandboxManager:
             )
         return session.workspace_path
 
+    def _plain_use(self, session_id: str, *, now: bool = False) -> tuple[int, bool]:
+        """(the room a plain workspace takes, whether that was just looked at); (0, False) for an encrypted one, which
+        ``_answer_of`` watches, and for no session.
+
+        The folder is walked again when the disk's free space moved by a part of the limit since the last walk, or
+        after five seconds, and never more than a tenth of the time, unless ``now``: a command starts or ended."""
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or session.vault_id is not None:
+                return 0, False
+            place, seen = session.workspace_path, self._plain_seen.get(session_id)
+        began = time.monotonic()
+        try:
+            free = shutil.disk_usage(place).free
+        except OSError:
+            return (seen[0] if seen else 0), False
+        fell = 0
+        if seen is not None:
+            used, was, when, cost = seen
+            fell = was - free
+            moved = abs(fell) > self._config.plain_limit_bytes // 32
+            wait = (0.0 if now else 10 * cost) if moved else max(5.0, 10 * cost)
+            if began - when < wait:
+                return used, False
+        held, whole = _held_bytes(place)
+        if not whole and seen is not None:
+            # A folder the command closed to us: what left the disk since is counted as its own
+            held = max(held, seen[0] + max(0, fell))
+        ended = time.monotonic()
+        with self._lock:
+            if session_id in self._sessions:
+                self._plain_seen[session_id] = (held, free, ended, ended - began)
+        return held, True
+
+    def _plain_full(self, session_id: str) -> bool:
+        """Whether a plain workspace is past its limit, looked at now."""
+        used = self._plain_use(session_id, now=True)[0]
+        return bool(used) and used > self._config.plain_limit_bytes
+
+    def _plain_watch(self, proc: subprocess.Popen, session_id: str) -> tuple[Callable[[], None] | None, float]:
+        """What looks, while the command runs, at the size of its plain workspace, which is memory under /tmp, and how
+        often: past ``plain_limit_bytes`` the command is ended, unless it only frees room. Commands that run at once
+        in one workspace are ended together: which of them writes is not known."""
+        with self._lock:
+            session = self._sessions.get(session_id)
+        if session is None or session.vault_id is not None:
+            return None, 0.1
+        limit = self._config.plain_limit_bytes
+        began = self._plain_use(session_id, now=True)[0]
+        most = max(limit, began)
+
+        def look() -> None:
+            used, fresh = self._plain_use(session_id)
+            if fresh and used > most:
+                with self._lock:
+                    if _leader_running(proc):
+                        self._stopped.setdefault(proc, "room")
+                _kill_group(proc)
+
+        # One that is full already is looked at closely: each command would else add what it writes before a look
+        return look, 0.02 if began > limit else 0.1
+
     def _answer_of(self, proc: subprocess.Popen, timeout: int, session_id: str) -> tuple[bytes, bytes]:
-        """The command's output. In an encrypted workspace, on the disk, it is ended when the disk runs low."""
+        """Wait for the command's end (its output is ``_Reader``'s). In an encrypted workspace, on the disk, it is ended when the disk runs low."""
         vaults = self._vaults if self._is_kept(session_id) else None
         if vaults is None:
             return proc.communicate(timeout=timeout)
@@ -5428,6 +5705,18 @@ class SandboxManager:
                             self._stopped.setdefault(proc, "disk")
                     _kill_group(proc)
 
+    def _untrack(self, proc: subprocess.Popen, session_id: str) -> str:
+        """Take an ended command off its session; the word of what stopped it, "" when nothing did."""
+        if not session_id:
+            return ""
+        with self._lock:
+            running = self._running_procs.get(session_id)
+            if running is not None:
+                running.discard(proc)
+                if not running:
+                    del self._running_procs[session_id]
+            return self._stopped.pop(proc, "")
+
     def _spawn_tracked(
         self,
         argv: list[str],
@@ -5438,6 +5727,7 @@ class SandboxManager:
         pass_fds: tuple = (),
         cwd: str | None = None,
         env: dict[str, str] | None = None,
+        caps: tuple[int, int] = (65536, 16384),
     ) -> subprocess.CompletedProcess:
         """Spawn a command in its own process group, tracked for the stop path.
 
@@ -5446,10 +5736,13 @@ class SandboxManager:
         ``start_new_session=True`` (its pid is the process-group id), the
         ``Popen`` is registered in the per-session running-process registry
         for the duration of the command, and ``communicate(timeout)``
-        preserves the blocking semantics and the output capture. On timeout
-        the WHOLE group is SIGKILLed and reaped (stronger than ``run()``,
-        which killed only the direct child), then ``TimeoutExpired``
-        propagates to the caller's existing handler. The registry entry is
+        preserves the blocking semantics; ``_Reader`` reads the output beside
+        it and holds its two ends alone (``caps``: the most of each
+        stream), the answer's ``cut`` saying which
+        stream lost its middle. On timeout the WHOLE group is SIGKILLed and
+        reaped (stronger than ``run()``, which killed only the direct child),
+        then ``TimeoutExpired`` propagates to the caller's existing handler,
+        with what the command had printed. The registry entry is
         always removed in the ``finally``. A session a destroy ended after its
         caller checked it gets nothing: the process just started is killed
         and ``ValueError`` raised, which the runners answer as an execution
@@ -5487,8 +5780,18 @@ class SandboxManager:
                 raise ValueError(f"Session '{session_id}' was destroyed")
         stopped = ""
         try:
-            stdout, stderr = self._answer_of(proc, timeout, session_id)
-        except subprocess.TimeoutExpired:
+            reader = None
+            reader = _Reader(proc, caps, *self._plain_watch(proc, session_id))
+            reader.start()
+        except BaseException:
+            if reader is not None:
+                reader.shut()
+            _kill_group(proc)
+            self._untrack(proc, session_id)
+            raise
+        try:
+            self._answer_of(proc, timeout, session_id)
+        except subprocess.TimeoutExpired as exc:
             # A destroy may have killed and reaped the command meanwhile: its
             # pid is then never signalled again
             _kill_group(proc)
@@ -5496,19 +5799,83 @@ class SandboxManager:
                 proc.communicate(timeout=5)
             except Exception:  # pragma: no cover - defensive reap
                 pass
+            # What it printed so far goes with the refusal
+            (exc.output, _), (exc.stderr, _) = reader.told()
             raise
         finally:
-            if session_id:
-                with self._lock:
-                    running = self._running_procs.get(session_id)
-                    if running is not None:
-                        running.discard(proc)
-                        if not running:
-                            del self._running_procs[session_id]
-                    stopped = self._stopped.pop(proc, "")
+            reader.over()
+            stopped = self._untrack(proc, session_id)
+        (stdout, cut_out), (stderr, cut_err) = reader.told()
         done = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+        done.cut = (cut_out, cut_err)
+        done.full = self._plain_full(session_id)
         done.stopped = stopped if proc.returncode == -signal.SIGKILL else ""
         return done
+
+    def _scope_starts(self) -> bool:
+        """Whether a scope that holds the limits can be started here: one is, as a command's would be, and reads its
+        own limits back. A yes is kept until a launch fails; a no is asked again ten minutes later, a user session
+        may have come."""
+        from opti_oignon.process_secrets import child_env
+
+        held = self._scope_found
+        if held is not None and (held[0] or time.monotonic() - held[1] < 600):
+            return held[0]
+        config = self.effective_config
+        found = shutil.which("systemd-run") is not None
+        if found:
+            try:
+                read = self._spawn_tracked(
+                    [*_systemd_run_prefix(config), "sh", "-c",
+                     'at=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup); cat "$at/memory.max" "$at/pids.max"'],
+                    timeout=5, env=child_env()).stdout.split()
+                found = len(read) == 2 and all(one.isdigit() for one in read) and (
+                    int(read[0]) <= config.limit_total_memory_bytes and int(read[1]) <= config.nproc_room)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                found = False
+        self._scope_found = (found, time.monotonic())
+        return found
+
+    def _in_scope(self, argv: list[str], config: SandboxConfig, fds: tuple[int, ...],
+                  **launch: Any) -> subprocess.CompletedProcess | None:
+        """Launch bubblewrap in a scope of its own; None when no scope could be started, and so nothing ran.
+
+        bubblewrap says on a pipe that the command is started: a failure before that, with a scope that no longer
+        starts, is the scope's (the user's session ended since the last look)."""
+        from opti_oignon.process_secrets import child_env
+
+        unit = f"oo-sandbox-{uuid.uuid4().hex}.scope"
+        reading, writing = os.pipe()
+        ended = False
+        try:
+            os.set_blocking(reading, False)
+            done = self._spawn_tracked(
+                [*_systemd_run_prefix(config, unit), argv[0], "--json-status-fd", str(writing), *argv[1:]],
+                pass_fds=(*fds, writing), preexec_fn=_make_rlimit_preexec(config, tasks=False),
+                # bwrap and systemd-run themselves: the command inside starts from the cleared environment
+                # _build_bwrap_command sets.
+                env=child_env(), **launch)
+            ended = done.returncode != -signal.SIGKILL
+            os.close(writing)
+            writing = -1
+            try:
+                started = b"child-pid" in os.read(reading, 4096)
+            except BlockingIOError:
+                started = True
+            if done.returncode and not started and not getattr(done, "stopped", ""):
+                self._scope_found = None
+                if not self._scope_starts():
+                    return None
+            done.together = True
+            return done
+        finally:
+            os.close(reading)
+            if writing >= 0:
+                os.close(writing)
+            if not ended:
+                # Killed as it started, a scope can stay behind, empty
+                with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError):
+                    self._spawn_tracked(["systemctl", "--user", "--no-block", "stop", unit], timeout=5, env=child_env())
 
     def _run_bwrap(
         self,
@@ -5525,9 +5892,9 @@ class SandboxManager:
         (fail-secure -- a build or fd failure refuses the launch when
         seccomp_required is True, rather than running unfiltered), and
         per-sandbox resource caps are applied via the configured backend
-        (rlimit preexec by default; a transient systemd --user cgroup scope
-        when resource_backend is "cgroup" and systemd-run is available, with a
-        rlimit fallback that never disables the caps).
+        (rlimits, and with resource_backend "auto" or "cgroup" a transient
+        systemd --user scope around them where one starts, which bounds the
+        command and all it starts together).
 
         The spawn goes through ``_spawn_tracked`` (Popen in its own
         process group, registered per session) so the stop path can SIGKILL
@@ -5588,45 +5955,44 @@ class SandboxManager:
                 allow_network=allow_network,
             )
 
+            pass_fds = (seccomp_fd,) if seccomp_fd is not None else ()
+            launch: dict[str, Any] = {
+                "timeout": timeout,
+                "session_id": session_id,
+                "caps": (config.max_output_bytes, config.max_stderr_bytes),
+            }
+            if config.limits_enabled and self._plain_full(session_id):
+                # Full: what frees room works, and no file grows large before the watch sees it
+                config = replace(config, limit_fsize_bytes=_CAP_FSIZE_BYTES_MIN)
+            if config.limits_enabled and config.resource_backend != "rlimit":
+                proc = self._in_scope(argv, config, pass_fds, **launch) if self._scope_starts() else None
+                if proc is not None:
+                    return self._process_output(proc, timeout)
+                if seccomp_file is not None:
+                    seccomp_file.seek(0)
+                if not self._alone_said:
+                    self._alone_said = True
+                    logger.warning(
+                        "Sandbox: no systemd user session here, so the memory limit (%s) holds each process "
+                        "alone, not a command and all it starts together", _size_words(config.limit_memory_bytes))
             preexec = None
             if config.limits_enabled:
-                if (
-                    config.resource_backend == "cgroup"
-                    and _detect_systemd_run()
-                ):
-                    argv = _systemd_run_prefix(config) + argv
-                else:
-                    try:
-                        preexec = _make_rlimit_preexec(config)
-                    except TaskCountError as exc:
-                        logger.warning("SECURITY: sandbox command refused: %s", exc)
-                        return CommandResult(
-                            stderr=f"Command refused: {exc}",
-                            blocked=True,
-                            block_reason=str(exc),
-                            return_code=-1,
-                            isolation_backend="bwrap",
-                        )
-
-            pass_fds = (seccomp_fd,) if seccomp_fd is not None else ()
-            proc = self._spawn_tracked(
-                argv,
-                timeout=timeout,
-                session_id=session_id,
-                preexec_fn=preexec,
-                pass_fds=pass_fds,
-                # bwrap and systemd-run themselves: the command inside starts
-                # from the cleared environment _build_bwrap_command sets.
-                env=child_env(),
-            )
+                try:
+                    preexec = _make_rlimit_preexec(config)
+                except TaskCountError as exc:
+                    logger.warning("SECURITY: sandbox command refused: %s", exc)
+                    return CommandResult(
+                        stderr=f"Command refused: {exc}",
+                        blocked=True,
+                        block_reason=str(exc),
+                        return_code=-1,
+                        isolation_backend="bwrap",
+                    )
+            proc = self._spawn_tracked(argv, preexec_fn=preexec, pass_fds=pass_fds, env=child_env(), **launch)
             return self._process_output(proc, timeout)
 
-        except subprocess.TimeoutExpired:
-            return CommandResult(
-                stderr=f"Command timed out after {timeout}s (bwrap)",
-                timed_out=True,
-                return_code=-1,
-            )
+        except subprocess.TimeoutExpired as exc:
+            return self._out_of_time(exc, f"Command timed out after {timeout}s (bwrap)")
         except Exception as exc:
             return CommandResult(
                 stderr=f"bwrap execution error: {exc}",
@@ -5668,15 +6034,12 @@ class SandboxManager:
                 session_id=session_id,
                 cwd=workspace,
                 env=env,
+                caps=(self._config.max_output_bytes, self._config.max_stderr_bytes),
             )
             return self._process_output(proc, timeout)
 
-        except subprocess.TimeoutExpired:
-            return CommandResult(
-                stderr=f"Command timed out after {timeout}s",
-                timed_out=True,
-                return_code=-1,
-            )
+        except subprocess.TimeoutExpired as exc:
+            return self._out_of_time(exc, f"Command timed out after {timeout}s")
         except Exception as exc:
             return CommandResult(
                 stderr=f"Execution error: {exc}",
@@ -5756,27 +6119,29 @@ class SandboxManager:
         )
         return []
 
+    @staticmethod
+    def _out_of_time(exc: subprocess.TimeoutExpired, line: str) -> CommandResult:
+        """The answer of a command whose time ran out: what it had printed, and the line that says so."""
+        stdout, stderr = ((raw or b"").decode("utf-8", errors="replace") for raw in (exc.output, exc.stderr))
+        if stderr and not stderr.endswith("\n"):
+            stderr += "\n"
+        return CommandResult(stdout=stdout, stderr=stderr + line, timed_out=True, return_code=-1)
+
     def _process_output(
         self,
         proc: subprocess.CompletedProcess,
         timeout: int,
     ) -> CommandResult:
         """Process subprocess output with size caps."""
-        stdout = proc.stdout.decode("utf-8", errors="replace")
-        stderr = proc.stderr.decode("utf-8", errors="replace")
-
-        truncated_stdout = False
-        truncated_stderr = False
-
-        if len(stdout.encode("utf-8")) > self._config.max_output_bytes:
-            stdout = stdout[: self._config.max_output_bytes]
-            stdout += "\n... [OUTPUT TRUNCATED]"
-            truncated_stdout = True
-
-        if len(stderr.encode("utf-8")) > self._config.max_stderr_bytes:
-            stderr = stderr[: self._config.max_stderr_bytes]
-            stderr += "\n... [STDERR TRUNCATED]"
-            truncated_stderr = True
+        shown, cut = [proc.stdout, proc.stderr], list(getattr(proc, "cut", (None, None)))
+        for at, (name, cap) in enumerate((("OUTPUT", self._config.max_output_bytes),
+                                          ("STDERR", self._config.max_stderr_bytes))):
+            if cut[at] is None:
+                ends = _Ends(cap)
+                ends.add(shown[at])
+                shown[at], cut[at] = ends.told(name)
+        stdout, stderr = (raw.decode("utf-8", errors="replace") for raw in shown)
+        truncated_stdout, truncated_stderr = cut
 
         # A command a stop or a destroy killed says so, after any truncation:
         # its caller (the panel, the chat, the agent's model) tells it from a
@@ -5785,7 +6150,15 @@ class SandboxManager:
         if stopped:
             if stderr and not stderr.endswith("\n"):
                 stderr += "\n"
-            stderr += _STOPPED_LINES[stopped]
+            stderr += _STOPPED_LINES[stopped].format(limit=_size_words(self._config.plain_limit_bytes))
+        elif getattr(proc, "together", False) and proc.returncode in (128 + signal.SIGKILL, -signal.SIGKILL):
+            stderr += "\n" if stderr and not stderr.endswith("\n") else ""
+            stderr += (f"Killed. If it took too much memory: the limit is "
+                       f"{_size_words(self._config.limit_total_memory_bytes)} for the command and all it starts\n")
+        if stopped != "room" and getattr(proc, "full", False):
+            stderr += "\n" if stderr and not stderr.endswith("\n") else ""
+            stderr += (f"This workspace is full ({_size_words(self._config.plain_limit_bytes)}): remove files before "
+                       "writing more\n")
 
         return CommandResult(
             stdout=stdout,

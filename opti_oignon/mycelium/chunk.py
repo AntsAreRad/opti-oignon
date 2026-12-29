@@ -6,13 +6,16 @@ identifiers between backticks). The map (``graph``) is the join of references an
 resolved at cutting time and a changed file never leaves a stale link behind.
 
   Python      by ``ast``: the module's head (docstring, imports, constants) and every run of module-level code
-              between definitions, each function, each class head, each method; nothing of a file is left out.
+              between definitions, each function, each class head, each method, and the comments that stand alone
+              between two of them; nothing of a file is left out.
   Markdown    by headings (a section's symbol is its heading path).
   YAML        by top-level key, WITH the comment block above it (oo's config files are commented in prose).
-  TS, JS (.tsx, .jsx), Svelte, Rust   by top-level declarations, braces counted.
+  TS, JS (.tsx, .jsx), Svelte, Rust, Go   by top-level declarations, braces counted.
+  Java, Kotlin, C#   the same, the members of a top-level type too.
   anything else          windows of WINDOW lines overlapping by OVERLAP.
-A unit longer than MAX_LINES is cut into windows, and prose or plain text into runs of at most MAX_CHARS too; its
-first window carries its definitions and references."""
+A unit longer than MAX_LINES is cut into windows, prose or plain text into runs of at most MAX_CHARS too, code into
+runs of at most MAX_CODE; its first window carries its definitions and references. One line of prose longer than that
+is several parts, each a run of its sentences: all cite the line, each is found by its own words (``body_of``)."""
 import ast
 import re
 from dataclasses import dataclass, field
@@ -27,12 +30,16 @@ WINDOW, OVERLAP, MAX_LINES = 40, 10, 60
 MIN_LINES = 6
 # Raised when what a part is or holds changes: a store cut by another version cuts its files again (its vectors stay
 # for every text that did not change).
-# 7: no heading inside a fence, prose cut by its size too, .tsx and .jsx read as TypeScript, a file's byte order mark
+# 8: a long line of prose found by all its sentences, code cut past MAX_CODE, comments standing alone kept, a lone
+# carriage return ends a line, Go, Java, Kotlin and C# read; 7: no heading inside a fence, prose cut by its size too, .tsx and .jsx read as TypeScript, a file's byte order mark
 # and the older Western encoding read (``index.text_of``); 6: the network's records (below); `import a.b` binds `a` to `a`
-CHUNKER_VERSION = 7
+CHUNKER_VERSION = 8
 # The most characters a part of prose or plain text holds: an encoder reads 1 024 tokens and drops what follows, and a
-# document that keeps a paragraph on one line passes that long before MAX_LINES. Code is cut by its syntax alone.
-MAX_CHARS = 3200
+# document that keeps a paragraph on one line passes that long before MAX_LINES. Code is cut by its syntax, and only a
+# unit twice as long is cut by its size too: what an encoder would drop most of.
+MAX_CHARS, MAX_CODE = 3200, 6000
+# A line is prose when it has a space in every WORD_ROOM characters or so: not minified code, not a line of data.
+WORD_ROOM = 12
 # The records the network resolves (``links.py``), besides those every reader joins by name: what an import brings
 # (``imodule``, ``ifrom``), a name read that an import bound (``bound``), a chain read on one (``dotted``), and the
 # module's own namespace (``binds``: its imports' bindings, ``assign``: its other names). Their names start with "="
@@ -57,11 +64,18 @@ class Part:
     said: list = field(default_factory=list)        # what the part says to a person: raised, logged, printed
 
 
+def lines_of(text):
+    """The lines of a text, as every reader of the Mycelium counts them: a line ends at a line feed, or at a carriage
+    return alone; one before a line feed stays at its line's end."""
+    return re.split(r"\n|\r(?!\n)", text)
+
+
 def language(path):
     p = path.lower()
     for suffix, lang in ((".py", "python"), (".md", "markdown"), (".yaml", "yaml"), (".yml", "yaml"),
                          (".ts", "ts"), (".tsx", "ts"), (".js", "ts"), (".jsx", "ts"), (".mjs", "ts"), (".cjs", "ts"), (".svelte", "svelte"),
-                         (".rs", "rust"), (".docx", "markdown")):
+                         (".rs", "rust"), (".go", "go"), (".java", "java"), (".kt", "java"), (".cs", "java"),
+                         (".docx", "markdown")):
         if p.endswith(suffix):
             return lang
     return "text"
@@ -106,15 +120,13 @@ class _Refs(ast.NodeVisitor):
     """The references of a subtree: calls by name, imported names, key-like strings, routes, backticked names."""
 
     def __init__(self, path, imported, bound, scope=False):
-        self.path, self.imported, self.bound, self.out = path, imported, bound, []
+        self.path, self.imported, self.bound, self.out = path, imported, bound, {}
         # ``scope``: the subtree's statements are the module's own (its namespace: ``binds``, ``assign``); a function's
         # or a class's body inside them is not. ``head``: the name now visited heads a chain (no ``bound`` of its own).
         self.scope, self.head = scope, False
 
     def add(self, name, kind, module=""):
-        item = (name, kind, module)
-        if item not in self.out:
-            self.out.append(item)
+        self.out.setdefault((name, kind, module))
 
     def visit_Call(self, node):
         target = node.func
@@ -253,7 +265,7 @@ def _refs(nodes, path, imported, bound, scope=False):
     if NETWORK and scope:
         for name in _namespace(nodes):
             visitor.add(f"={name}", "assign")
-    return visitor.out
+    return list(visitor.out)
 
 
 def _namespace(nodes):
@@ -299,11 +311,16 @@ def _namespace(nodes):
 def _literal(node):
     """The text of a string literal or f-string (its holes written {}), else None."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
+        return _written(node.value)
     if isinstance(node, ast.JoinedStr):
         return "".join(v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else "{}"
                        for v in node.values)
     return None
+
+
+def _written(text):
+    """A string a source spells with half a character alone (an escaped surrogate), as one that can be kept."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _said(nodes):
@@ -342,7 +359,8 @@ def _route_defs(node):
     for deco in getattr(node, "decorator_list", []):
         if isinstance(deco, ast.Call) and deco.args and isinstance(deco.args[0], ast.Constant) \
                 and isinstance(deco.args[0].value, str) and deco.args[0].value.startswith("/"):
-            found.append((route_of(deco.args[0].value), route_of(deco.args[0].value), "route"))
+            route = _written(route_of(deco.args[0].value))
+            found.append((route, route, "route"))
     return found
 
 
@@ -444,6 +462,28 @@ def python_parts(path, lines):
     holder = next((p for p in out if p.kind in ("doc", "module")), out[0])
     if not any(kind == "module" for _n, _q, kind in holder.defines):
         holder.defines.insert(0, (module.split(".")[-1], module, "module"))
+    return out + _alone(module, lines, out)
+
+
+def _alone(module, lines, parts):
+    """The lines no part holds that are not blank -- comments a blank line sets apart from what follows --: a short run
+    goes with the part it stands just above, a longer one, or one above nothing, is a part of its own."""
+    begins = {part.first: part for part in reversed(parts)}
+    held = [False] * (len(lines) + 2)
+    for part in parts:
+        for n in range(part.first, min(part.last, len(lines)) + 1):
+            held[n] = True
+    out, first = [], None
+    for n in range(1, len(lines) + 2):
+        if n <= len(lines) and not held[n] and lines[n - 1].strip():
+            first = n if first is None else first
+        elif first is not None:
+            below = next((begins[at] for at in range(n, n + 4) if at in begins), None)
+            if below is not None and n - first < MIN_LINES:
+                below.first = min(first, below.first)
+            else:
+                out.append(Part("comment", f"{module}:{first}", first, n - 1))
+            first = None
     return out
 
 
@@ -480,16 +520,12 @@ def markdown_parts(path, lines):
         else:
             symbol = "(head)"
         text = "\n".join(lines[first - 1:last])
-        refs = []
+        refs = {}
         for name in BACKTICK.findall(text):
-            item = (name.split(".")[-1], "mention", "")
-            if item not in refs:
-                refs.append(item)
+            refs.setdefault((name.split(".")[-1], "mention", ""))
         for route in re.findall(r"/api/[A-Za-z0-9_\-/{}.$:]+", text):
-            item = (route_of(route), "route", "")
-            if item not in refs:
-                refs.append(item)
-        out.append(Part("section", symbol, first, last, refs=refs))
+            refs.setdefault((route_of(route), "route", ""))
+        out.append(Part("section", symbol, first, last, refs=list(refs)))
     return out
 
 
@@ -513,12 +549,12 @@ def yaml_parts(path, lines):
         while last > k and not lines[last - 1].strip():
             last -= 1
         top = re.match(r"([A-Za-z_][\w\-]*)", lines[k - 1]).group(1)
-        defines = [(top, f"{stem}.{top}", "setting")]
+        defines = {(top, f"{stem}.{top}", "setting"): None}
         for line in lines[k:last]:
             nested = re.match(r"\s+([A-Za-z_][\w\-]*)\s*:", line)
-            if nested and (nested.group(1), f"{stem}.{top}.{nested.group(1)}", "setting") not in defines:
-                defines.append((nested.group(1), f"{stem}.{top}.{nested.group(1)}", "setting"))
-        out.append(Part("setting", f"{stem}.{top}", s, last, defines=defines))
+            if nested:
+                defines.setdefault((nested.group(1), f"{stem}.{top}.{nested.group(1)}", "setting"))
+        out.append(Part("setting", f"{stem}.{top}", s, last, defines=list(defines)))
     return out
 
 
@@ -527,7 +563,32 @@ DECL = {
                      r"(function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"),
     "rust": re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?"
                        r"(fn|struct|enum|trait|impl|mod|type|const|static|macro_rules!)\s*([A-Za-z_][\w]*)?"),
+    "go": re.compile(r"^(func|type|const|var)\s+(?:\([^()]*\)\s*)?([A-Za-z_]\w*)?"),
 }
+# Java, Kotlin, C#: a type, or a member one level in: its modifiers, then `class Name`, `fun name(`, or `Type name(`.
+MODIFIERS = {"public", "private", "protected", "internal", "static", "final", "abstract", "sealed", "open", "override",
+             "virtual", "async", "synchronized", "default", "native", "partial", "data", "suspend", "inline", "readonly"}
+TYPES = {"class", "interface", "enum", "record", "struct", "object"}
+MEMBER = re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\(")
+
+
+def _java_like(line):
+    """(kind, name) of what a line of Java, Kotlin or C# declares at the top or one level in, or None."""
+    depth = len(line) - len(line.lstrip())
+    if depth > (1 if line.startswith("\t") else 4) or line.rstrip().endswith(";") and "(" not in line:
+        return None
+    words = line.split("(")[0].split()
+    begins = next((n for n, word in enumerate(words) if word not in MODIFIERS and word[0] != "@"), len(words))
+    words = words[begins:]
+    if len(words) > 1 and words[0] in TYPES:
+        return ("type", re.split(r"\W", words[1])[0]) if re.match(r"[A-Za-z_]", words[1]) else None
+    found = MEMBER.search(line) if (depth or words[:1] == ["fun"]) and line.rstrip()[-1:] in "{,(=)" and words else None
+    if found is None or found.group(1) in KEYWORDS or words[0] in KEYWORDS | {"else", "throw", "var", "val"} \
+            or (line.rstrip().endswith(")") and len(words) < 2) or "=" in line[:found.start()] or "." in line[:found.start()].split("<")[0]:
+        return None
+    return "method", found.group(1)
+
+
 # A name starts where no name character precedes it, and a brace list stops at the next brace: each run of text is
 # read by one attempt, never by one per position inside it (pattern_cost_guard: linear on any input).
 CALL = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)\s*\(")
@@ -544,11 +605,8 @@ def _code_said(text):
 
 
 def _code_refs(text):
-    refs = []
-
-    def add(item):
-        if item not in refs:
-            refs.append(item)
+    refs = {}
+    add = refs.setdefault
 
     for names, source in TS_IMPORT.findall(text):
         for name in names.split(","):
@@ -563,13 +621,13 @@ def _code_refs(text):
             add((route_of(literal), "route", ""))
         elif KEYLIKE.match(literal):
             add((literal, "string", ""))
-    return refs
+    return list(refs)
 
 
 def brace_parts(path, lines, lang):
     """Top-level declarations, each until the next one; for Svelte, the script block's declarations (indented by
     at most one level) and the markup in windows."""
-    pattern = DECL["rust" if lang == "rust" else "ts"]
+    pattern = DECL.get(lang, DECL["ts"])
     region = range(1, len(lines) + 1)
     markup = []
     if lang == "svelte":
@@ -588,6 +646,13 @@ def brace_parts(path, lines, lang):
         line = lines[n - 1]
         stripped = line[1:] if lang == "svelte" and line.startswith("\t") else line
         stripped = stripped[2:] if lang == "svelte" and stripped.startswith("  ") else stripped
+        if lang == "java":
+            found = _java_like(line)
+            if found is not None:
+                while n - 1 > (starts[-1][0] if starts else 0) and lines[n - 2].strip().startswith(("@", "[")):
+                    n -= 1      # its annotations go with it
+                starts.append((n, *found))
+            continue
         match = pattern.match(stripped)
         if match and stripped == stripped.lstrip():
             starts.append((n, match.group(1), match.group(2) or match.group(1)))
@@ -639,21 +704,55 @@ def _merge_small(parts):
     return out
 
 
-def _by_size(lines, first, last):
-    """``first``..``last`` in runs of whole lines of at most MAX_CHARS characters each; a longer line stands alone."""
+def _by_size(lines, first, last, most):
+    """``first``..``last`` in runs of whole lines of at most ``most`` characters each; a longer line stands alone."""
     out, start, size = [], first, 0
     for n in range(first, last + 1):
         here = len(lines[n - 1]) + 1
-        if size and size + here > MAX_CHARS:
+        if size and size + here > most:
             out.append((start, n - 1))
             start, size = n, 0
         size += here
     return out + [(start, last)]
 
 
-def cut(path, lines):
-    """The parts of a file: by its syntax, then long units cut into windows, empty ones dropped."""
-    lang = language(path)
+def is_prose(line):
+    """Whether a line reads as words: not minified code, not a row of data."""
+    return line.count(" ") * WORD_ROOM >= len(line)
+
+
+def _runs(line):
+    """A line in runs of at most MAX_CHARS characters, each ended at a sentence's end, else between two words."""
+    out, start = [], 0
+    while len(line) - start > MAX_CHARS:
+        room = line[start:start + MAX_CHARS]
+        at = max(room.rfind(end) for end in (". ", "? ", "! ")) + 2
+        if at < MAX_CHARS // 2:
+            at = room.rfind(" ") + 1
+        start_next = start + (at if at >= MAX_CHARS // 2 else MAX_CHARS)
+        out.append((start, start_next))
+        start = start_next
+    return out + [(start, len(line))]
+
+
+def run_of(kind):
+    """(first, last) character of the run of one long line a part is, read from its kind (``text~3@3200-6400``), or
+    None: a part is its lines, whole."""
+    _name, sep, run = kind.partition("@")
+    first, dash, last = run.partition("-")
+    return (int(first), int(last)) if sep and dash and first.isdigit() and last.isdigit() else None
+
+
+def body_of(kind, lines, first, last):
+    """The text a part is found by: its lines, or the run of its one long line (``run_of``)."""
+    body, run = "\n".join(lines[first - 1:last]), run_of(kind)
+    return body if run is None else body[run[0]:run[1]]
+
+
+def cut(path, lines, plain=False):
+    """The parts of a file: by its syntax -- by its lines alone when ``plain`` --, then long units cut into windows,
+    empty ones dropped."""
+    lang = "text" if plain else language(path)
     units = None
     if lang == "python":
         try:
@@ -664,7 +763,7 @@ def cut(path, lines):
         units = markdown_parts(path, lines)
     elif lang == "yaml":
         units = yaml_parts(path, lines)
-    elif lang in ("ts", "svelte", "rust"):
+    elif lang in ("ts", "svelte", "rust", "go", "java"):
         units = brace_parts(path, lines, lang)
     if not units:
         units = [Part("text", path.rsplit("/", 1)[-1], 1, max(1, len(lines)))]
@@ -674,15 +773,19 @@ def cut(path, lines):
             continue
         pieces = windows(unit.first, unit.last) if unit.last - unit.first + 1 > MAX_LINES else [(unit.first,
                                                                                                 unit.last)]
+        most = MAX_CHARS if lang in ("markdown", "text") else MAX_CODE
+        pieces = [(*run, "") for a, b in pieces for run in _by_size(lines, a, b, most)]
         if lang in ("markdown", "text"):
-            pieces = [run for a, b in pieces for run in _by_size(lines, a, b)]
-        for n, (a, b) in enumerate(pieces):
+            pieces = [(a, b, "" if whole else f"@{start}-{end}") for a, b, _run in pieces
+                      for whole in (a != b or len(lines[a - 1]) <= MAX_CHARS or not is_prose(lines[a - 1]),)
+                      for start, end in ([(0, 0)] if whole else _runs(lines[a - 1]))]
+        for n, (a, b, run) in enumerate(pieces):
             if not any(line.strip() for line in lines[a - 1:b]):
                 continue
             # A window carries the messages its own lines hold; the first one the unit's definitions and names.
-            here = "\n".join(lines[a - 1:b])
+            here = body_of(run, lines, a, b)
             said = unit.said if len(pieces) == 1 else [t for t in unit.said if t.split("{}")[0][:40] in here]
-            out.append(Part(unit.kind if len(pieces) == 1 else f"{unit.kind}~{n + 1}", unit.symbol, a, b,
+            out.append(Part(unit.kind if len(pieces) == 1 else f"{unit.kind}~{n + 1}{run}", unit.symbol, a, b,
                             defines=unit.defines if n == 0 else [], refs=unit.refs if n == 0 else [], said=said))
     return out
 
@@ -700,9 +803,9 @@ def _merge_short(units):
                     and (unit.kind == "markup") == getattr(last, "_markup", False))
         if joinable:
             last.last = unit.last
-            last.defines = last.defines + [d for d in unit.defines if d not in last.defines]
-            last.refs = last.refs + [r for r in unit.refs if r not in last.refs]
-            last.said = last.said + [t for t in unit.said if t not in last.said]
+            last.defines = list(dict.fromkeys(last.defines + unit.defines))
+            last.refs = list(dict.fromkeys(last.refs + unit.refs))
+            last.said = list(dict.fromkeys(last.said + unit.said))
             last._count += 1
             last.kind = "group"
             last.symbol = f"{last._first_symbol} +{last._count - 1}"
@@ -738,7 +841,7 @@ def module_doc(path, lines):
         doc = " ".join(said)
     else:
         try:
-            doc = ast.get_docstring(ast.parse("\n".join(lines))) or ""
+            doc = _written(ast.get_docstring(ast.parse("\n".join(lines))) or "")
         except (SyntaxError, ValueError, RecursionError):
             return ""
     first = re.split(r"(?<=[.!?])\s", " ".join(doc.split()), maxsplit=1)[0]

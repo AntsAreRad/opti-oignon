@@ -48,10 +48,17 @@ audit_db_path: sandbox_audit.db
 # Per-sandbox limits applied to the bwrap process tree. Out-of-range values
 # are clamped into the documented ranges, never disabled.
 #   limits_enabled    gate the caps on/off (off = no caps applied)
-#   resource_backend  "rlimit" (default, dependency-free RLIMIT_* via a
-#                     preexec hook) or "cgroup" (a transient systemd --user
-#                     scope when systemd-run is available, rlimit otherwise)
+#   resource_backend  "auto" (default) or "cgroup": the per-process limits,
+#                     and around them a transient systemd --user scope that
+#                     bounds the command and all it starts together, where a
+#                     user session can start one (else said once in the log);
+#                     "rlimit": the per-process limits alone
 #   limit_memory_bytes  RLIMIT_AS, per process.  Range 64 MiB .. 16 GiB
+#   limit_total_memory_bytes  the memory of a command and all it starts,
+#                       with what it writes in a plain workspace under /tmp;
+#                       swap excluded.  Range 64 MiB .. 256 GiB.  Held by the
+#                       scope: past it the kernel ends the process that takes
+#                       most, and the answer names the limit.
 #   nproc_room          the tasks a command may add above the user's tasks
 #                       counted at its launch.  Range 16 .. 8192.  The
 #                       rlimit backend installs RLIMIT_NPROC (which counts
@@ -68,8 +75,9 @@ audit_db_path: sandbox_audit.db
 #   limit_cpu_seconds   RLIMIT_CPU, CPU-seconds.  Range 5 .. 86400
 #   tmpfs_size_bytes    --size cap on the /tmp tmpfs.  Range 1 MiB .. 8 GiB
 limits_enabled: true
-resource_backend: rlimit
+resource_backend: auto
 limit_memory_bytes: 2147483648
+limit_total_memory_bytes: 4294967296
 nproc_room: 2048
 limit_fsize_bytes: 1073741824
 limit_cpu_seconds: 300
@@ -104,10 +112,17 @@ seccomp_required: true
 # that would exceed it is refused (HTTP 413); the workspace is never killed;
 # clamped 1 MiB..16 GiB. The tmpfs_size_bytes cap above caps /tmp inside the
 # sandbox; this quota covers the workspace bind on the host side.
+# plain_limit_bytes is what a COMMAND may bring a plain workspace to (one that
+# is not encrypted on the disk, below): under /tmp it takes memory. A command
+# that passes it is ended and says so, about as fast as the folder can be
+# looked at; one that only frees room goes on, and while the workspace stays
+# full no file grows past 1 MiB. The provision run counts too.
+# Clamped 1 MiB..1 TiB.
 workspace_persistent: false
 reconcile_on_start: true
 idle_ttl_seconds: 3600
 disk_soft_limit_bytes: 536870912
+plain_limit_bytes: 2147483648
 
 # ---- Workspaces that last ----
 # A chat's workspace, and one made on the Sandbox page, are encrypted folders
@@ -210,9 +225,18 @@ bwrap_never_bind:
   - /boot
   - /run
 
-# ---- Command blocklist (defense-in-depth, applies to ALL backends) ----
+# ---- Command blocklist (defense-in-depth) ----
+# The namespaces are the boundary; these lists only add friction. Where
+# bubblewrap holds the command, without a network, its seccomp filter on and
+# required and its limits on, the two isolated_* lists alone are read: what the
+# others refuse cannot reach the machine from there, and refusing it only
+# stops ordinary work. Everywhere else -- the tempdir backend, a filter or
+# limits switched off, the provision run, which has a network -- the full
+# lists are read. To refuse something everywhere, write it in both; without
+# an isolated_* key, the full list of its kind is read everywhere.
 
-# Blocked commands - exact prefix matches (case-insensitive)
+# Blocked commands (case-insensitive): how the command starts. In the
+# isolated_* list, one word is that whole word ("su" is not "sum").
 blocked_commands:
   - "sudo"
   - "su "
@@ -248,7 +272,35 @@ blocked_commands:
   - "killall"
   - "pkill"
 
-# Blocked patterns - regex (case-insensitive), checked on ALL backends.
+# Under full isolation: what could not work there, refused for a clear answer
+isolated_blocked_commands:
+  - "sudo"
+  - "su"
+  - "curl"
+  - "wget"
+  - "nc"
+  - "ncat"
+  - "netcat"
+  - "mount"
+  - "umount"
+  - "systemctl"
+  - "shutdown"
+  - "reboot"
+  - "halt"
+  - "poweroff"
+  - "modprobe"
+  - "insmod"
+  - "rmmod"
+  - "iptables"
+  - "ip6tables"
+
+isolated_blocked_patterns:
+  - "\\|\\s*(curl|wget|nc|ncat|netcat)\\b"
+  - "\\$\\(\\s*(curl|wget|sudo|nc|ncat)\\b"
+  # Fork bomb (the limits hold it; its words are refused all the same)
+  - ":\\(\\)\\{\\s*:\\|:\\s*&\\s*\\}\\s*;"
+
+# Blocked patterns - regex (case-insensitive), read as said above.
 # Each must read a long command in linear time, as written or as parts joined
 # by .* that each do and that join exactly (a part ends one way, or with a
 # greedy run of a class the next part cannot start with). Any other pattern

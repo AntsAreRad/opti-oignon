@@ -34,6 +34,12 @@ SAID = (
     (re.compile(r"\Athe search took longer than (\d+(?:\.\d+)?) s: the lexical stages answered; the project holds "
                 r"(\d+) file\(s\) its Mycelium store does not \([\s\S]*\): those are left to the knowledge base\Z", re.ASCII),
      "lexical_left", ("s", "files")),
+    (re.compile(r"\Athe project's index is being updated: no project passage in this turn, [a-z ]+\Z",
+                re.ASCII), "updating", ()),
+    (re.compile(r"\Athe search by meaning gave nothing: names and full text answered\Z", re.ASCII), "words", ()),
+    (re.compile(r"\Athe search by meaning gave nothing: names and full text answered; the project holds (\d+) file\(s\) "
+                r"its Mycelium store does not \([\s\S]*\): those are left to the knowledge base\Z", re.ASCII),
+     "words_left", ("files",)),
 )
 # Each pattern is anchored at both ends (``\A``, ``\Z``), as the loader's are (``^``, ``$``): a search for one tries
 # one start, whatever text it is given; and read in ASCII (``\w``, ``\d``), as the loader's are, having no flag.

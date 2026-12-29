@@ -573,6 +573,8 @@ except ImportError:
 # Where the passages of a turn's project context begin (``quotations.labels``):
 # the run's own, never kept with an answer.
 _PASSAGE_LABELS = "passage_labels"
+# What stands above a project's own instructions in the head of its turns.
+_PROJECT_INSTRUCTIONS = "The user's instructions for this project, to follow in every answer:"
 _ANSWER_KEEPS = ("project_context", "web_sources", "quotations")
 
 # Where a project's passages came from (``ProjectContext.source``), as the
@@ -656,6 +658,54 @@ def _project_of(conversation_id: str | None) -> str | None:
         return _project_store.get_project_for_conversation(conversation_id)
     except Exception:
         return None
+
+
+def _project_instructions(project_id: str | None) -> str:
+    """What the user asked of every conversation of the project, as the head
+    of its turns carries it; "" when there is none or it cannot be read.
+
+    These are the user's own words: they ride the system message, never the
+    envelope the project's files are quoted in, which tells the model to obey
+    nothing it holds."""
+    read = getattr(_project_store, "get_project", None) if project_id else None
+    if read is None:
+        return ""
+    try:
+        said = getattr(read(project_id), "system_instructions", "") or ""
+    except Exception as exc:
+        logger.warning("The project's instructions could not be read (%s)", type(exc).__name__)
+        return ""
+    return f"\n\n{_PROJECT_INSTRUCTIONS}\n{said.strip()}" if isinstance(said, str) and said.strip() else ""
+
+
+# What ends instructions longer than the model's window lets a head be.
+_INSTRUCTIONS_CUT = "[The rest of these instructions does not fit this model's window.]"
+
+
+def _instructions_within(system_prompt: str, over: int, count: Callable[[str], int]) -> str | None:
+    """The head with its project's instructions shortened by ``over`` tokens
+    at least, what is cut said in their place; None when the head has none,
+    or is too long without them."""
+    mark = f"\n\n{_PROJECT_INSTRUCTIONS}\n"
+    head, found, said = system_prompt.partition(mark)
+    room = count(system_prompt) - over
+    if not found or count(head) > room:
+        return None
+    least, most, kept = 1, len(said) - 1, head
+    while least <= most:
+        middle = (least + most) // 2
+        short = f"{head}{mark}{said[:middle].rstrip()}\n{_INSTRUCTIONS_CUT}"
+        if count(short) <= room:
+            kept, least = short, middle + 1
+        else:
+            most = middle - 1
+    return kept
+
+
+def _files_part(ctx: Any) -> Any:
+    """A project's context without the instructions the head already carries."""
+    part = getattr(ctx, "of_files", None)
+    return part() if part is not None else ctx
 
 
 def _project_citation(text: Any) -> str:
@@ -1013,8 +1063,10 @@ class _OnionTurn:
     what was reached before it left.
     """
 
-    def __init__(self, leaves=None, *, motive="", figures=(), message="", plan=None, window=None, decision=None):
+    def __init__(self, leaves=None, *, motive="", figures=(), message="", plan=None, window=None, decision=None,
+                 shortened=False):
         self.leaves, self.motive, self.message = leaves, motive, message
+        self.shortened = shortened      # the project's instructions were cut to the room of the head
         self.figures = tuple(value for value in figures if type(value) is int)
         self.plan, self.window, self.decision = plan, window, decision
 
@@ -2838,9 +2890,9 @@ class Executor:
         """The project context text for this turn, or an empty string.
 
         Checks if the conversation is linked to a project, runs trigger
-        detection, and if relevant, retrieves RAG context. Falls back to
-        system_instructions for project conversations even if RAG
-        retrieval is skipped. Where the caller places the text is the
+        detection, and if relevant, retrieves RAG context. The project's
+        instructions are not part of it: the turn's head carries them
+        (``_project_instructions``). Where the caller places the text is the
         caller's choice; the retrieval is not.
 
         Args:
@@ -2922,13 +2974,14 @@ class Executor:
                     else _project_context_builder.build_context(project_id, question, budget_tokens=budget_tokens)
                 )
             else:
-                # Fallback: system_instructions only (always for project convos)
+                # Nothing of the files: the instructions ride the head
                 ctx = _project_context_builder.build_system_instructions_only(project_id)
 
             # The passages' line says where they came from; what the turn
             # says of its context (a store left unread, the knowledge base
             # serving, the lexical stages answering, files left to the
             # knowledge base) follows it, the project's last line.
+            ctx = _files_part(ctx)
             text = ctx.context_text
             if text and fit is not None:
                 text = fit(text)
@@ -2967,6 +3020,10 @@ class Executor:
             logger.warning("Project context injection failed: %s", e)
 
         return ""
+
+    def project_instructions(self, conversation_id: str | None) -> str:
+        """The instructions of the conversation's project, for a turn whose head another executor lays."""
+        return _project_instructions(_project_of(conversation_id))
 
     def _project_part(
         self, question: str, conversation_id: str | None, on_status: Callable[[str], None], results: dict,
@@ -3117,6 +3174,7 @@ class Executor:
         model = routing.model
         decision = None
         plan = None
+        shortened = False
         try:
             try:
                 messages = conversation_manager.get_mirror_messages(conversation_id)
@@ -3130,14 +3188,35 @@ class Executor:
             turn = {"role": "user", "content": user_content, "origin": turn_origin,
                     "segments": list(turn_segments or []), "images": images,
                     "context": list(turn_label[0]), "lineage": list(turn_label[1])}
-            plan = _onion_plan_window(
-                conversation_id, model=model, count=lambda text: self._estimate_tokens(text, model),
-                system=system, turn=turn, wrap=_wrap_untrusted, tail=list(tail), model_window=bound[0],
-                messages=messages, withdrawn=_withdrawn_sources(),
-                **({"tools": tuple(tools)} if tools is not None else {}),
-                **({"index": _index} if (_index := _turn_index_for(conversation_id)) is not None else {}),
-            )
+            def count(text: str) -> int:
+                return self._estimate_tokens(text, model)
+
+            def planned(system: tuple, room: int | None) -> Any:
+                return _onion_plan_window(
+                    conversation_id, model=model, count=count,
+                    system=system, turn=turn, wrap=_wrap_untrusted, tail=list(tail), model_window=room,
+                    messages=messages, withdrawn=_withdrawn_sources(),
+                    **({"tools": tuple(tools)} if tools is not None else {}),
+                    **({"index": _index} if (_index := _turn_index_for(conversation_id)) is not None else {}),
+                )
+
+            def within(system: tuple, refusal: Any) -> tuple | None:
+                # The onion never cuts its head: a project's instructions it
+                # has no room for are cut here, and said to be, rather than
+                # the turn refused for them.
+                figures = [value for value in getattr(refusal, "figures", ()) if type(value) is int]
+                if getattr(refusal, "motive", "") != "system" or len(figures) != 2:
+                    return None
+                shorter = _instructions_within(system[0], max(figures[0] - figures[1], 1), count)
+                return None if shorter is None else (shorter,) + system[1:]
+
+            plan = planned(system, bound[0])
             refusal = getattr(plan, "refusal", None)
+            shorter = within(system, refusal)
+            if shorter is not None:
+                system, shortened = shorter, True
+                plan = planned(system, bound[0])
+                refusal = getattr(plan, "refusal", None)
             if refusal is not None:
                 return _OnionTurn("refused", motive=str(getattr(refusal, "motive", "raised")),
                                   figures=getattr(refusal, "figures", ()), plan=plan)
@@ -3167,6 +3246,14 @@ class Executor:
                 num_ctx = min(num_ctx if num_ctx is not None else plan.rung, bound[1])
             window = _onion_compose_window(plan, num_ctx=num_ctx)
             refusal = getattr(window, "refusal", None)
+            shorter = within(system, refusal)
+            if shorter is not None and num_ctx is not None:
+                # Admitted under the plan's rung, the head had room there only.
+                again = planned(shorter, num_ctx)
+                if getattr(again, "refusal", None) is None:
+                    plan, shortened = again, True
+                    window = _onion_compose_window(plan, num_ctx=num_ctx)
+                    refusal = getattr(window, "refusal", None)
             if refusal is not None:
                 _onion_forgo(decision)
                 return _OnionTurn("refused", motive=str(getattr(refusal, "motive", "raised")),
@@ -3188,7 +3275,7 @@ class Executor:
                 return _OnionTurn("refused", motive="count",
                                   figures=(window.tokens, limit if type(limit) is int else 0), plan=plan,
                                   decision=decision)
-            return _OnionTurn(plan=plan, window=window, decision=decision)
+            return _OnionTurn(plan=plan, window=window, decision=decision, shortened=shortened)
         except Exception as e:
             logger.warning(f"Onion window refused: {type(e).__name__}")
             _onion_forgo(decision)
@@ -3920,6 +4007,13 @@ class Executor:
         if system_prompt_suffix:
             system_prompt = system_prompt + system_prompt_suffix
 
+        # The project's instructions: the user's own, the same on every turn
+        # of its conversations, so they ride the head and not the tail.
+        if getattr(_project_store, "get_project", None) is not None:
+            if not _project_read:
+                _active_project_id, _project_read = _project_of(conversation_id), True
+            system_prompt = system_prompt + _project_instructions(_active_project_id)
+
         # Stable prefix: the per-turn blocks (memory, web results, archive
         # snippets, project retrieval) never enter the leading system
         # message; they ride the user role in front of the turn, so the
@@ -4296,6 +4390,9 @@ class Executor:
                 tail=_onion_tail, bound=_onion_bound, stop=stop, tools=_tool_schemas if _tooled else None,
             )
             _onion_plan, _onion_win, _onion_decision = _onion.plan, _onion.window, _onion.decision
+            if _onion.shortened:
+                status("[!] The project's instructions are longer than this model's window lets them be: their end "
+                       "was left out")
             if _onion.leaves == "refused":
                 # A refusal by name: nothing is sent, saved or cached, and no
                 # admission is left behind; the step it ends is failed.

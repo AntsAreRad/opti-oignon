@@ -624,7 +624,7 @@ def _create_file(
 
     # Register created file for write-then-execute detection
     try:
-        mgr.register_created_file(path, content)
+        mgr.register_created_file(path, content, session_id)
     except Exception:
         pass  # Non-critical: validator tracking is defense-in-depth
 

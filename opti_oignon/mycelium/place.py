@@ -22,7 +22,7 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 
-from .store import Store, StoreError
+from .store import Store, StoreError, can_open_sealed, ill_of
 
 # New-module safety rule: any change this module drives through the system
 # must checkpoint first. Hardcoded, never overridable.
@@ -32,7 +32,10 @@ logger = logging.getLogger(__name__)
 
 SUFFIX = ".db"
 # What SQLite keeps beside a store while it writes, and what an interrupted encryption leaves: removed with it.
-COMPANIONS = ("-journal", "-wal", "-shm", ".encrypting", ".restoring")
+BESIDE = ("-journal", "-wal", "-shm", ".encrypting", ".restoring")
+# A store this process could not open, kept when another was made in its place; removed with it.
+UNREAD = ".unread"
+COMPANIONS = tuple(UNREAD + beside for beside in ("-journal", "-wal", "-shm", "")) + BESIDE
 CORPUS = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}\Z")
 
 
@@ -96,6 +99,83 @@ def open_to_write(corpus, make=True):
     return Store.at(path)
 
 
+class Remade:
+    """How a store came to be made again: ``aside``, whether the old file was kept beside it (``UNREAD``); ``sources``,
+    the old one's as (name, root, kind, sensitivity), None when they could not be read."""
+
+    def __init__(self, aside, sources):
+        self.aside, self.sources = aside, sources
+
+
+def open_sound(corpus, blind=True):
+    """(the store of ``corpus`` to write, None or how it had to be made again: ``Remade``). A store whose pages were
+    read and are damaged is removed, and made again empty for the pass that asked, its sources written back with the
+    sensitivity they had. One whose first page cannot be read may be sound under another key: with a key in hand it is
+    put aside, never removed, one at most; a file that is not encrypted while a key loads is refused, as it was. With
+    ``blind`` False, a store whose sources cannot be read back is refused: one may have been marked secret."""
+    store = sources = None
+    try:
+        store = open_to_write(corpus)
+        store.check()
+        return store, None
+    except BaseException as exc:
+        ill = ill_of(exc) if isinstance(exc, Exception) else None
+        if store is not None:
+            store.close()
+        if ill == "damaged":
+            sources = _sources_of(corpus)
+        path = path_for(corpus)
+        aside = ill == "sealed"
+        if ill is None or (aside and (_is_plain(path) or not can_open_sealed()
+                                      or path.with_name(path.name + UNREAD).exists())):
+            raise
+        if sources is None and not blind:
+            raise StoreError(f"the store of {corpus!r} is damaged, and what it said of its sources cannot be read: "
+                             f"nothing was changed. Give --sensitivity to index this one again; the others must be "
+                             f"indexed again too, each with its own") from exc
+        logger.warning("mycelium: the store of %s cannot be read (%s): %s, and made again", corpus,
+                       type(exc).__name__, "put aside" if aside else "removed")
+    if aside:
+        _put_aside(path)
+    else:
+        _remove(path, BESIDE)
+    store = open_to_write(corpus)
+    store.sources_back(sources or ())
+    return store, Remade(aside, sources)
+
+
+def _sources_of(corpus):
+    """The sources a damaged store still tells, or None: asked of it opened anew, for the encrypted driver answers
+    nothing more on a connection that met a damaged page."""
+    try:
+        store = open_to_read(corpus)
+        try:
+            return [tuple(row) for row in store.db.execute("SELECT name, root, kind, sensitivity FROM source")]
+        finally:
+            store.close()
+    except Exception as exc:  # noqa: BLE001 - the damage may lie there too
+        logger.info("mycelium: a damaged store's sources could not be read (%s)", type(exc).__name__)
+        return None
+
+
+def _is_plain(path):
+    """Whether a file says it is a database that is not encrypted; one that cannot be read counts as one."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(16) == b"SQLite format 3\0"
+    except OSError:
+        return True
+
+
+def _put_aside(path):
+    """A store and what SQLite kept beside it renamed (``UNREAD``): it opens again under that name with its own key."""
+    for beside in ("-journal", "-wal", "-shm", ""):
+        try:
+            os.replace(path.with_name(path.name + beside), path.with_name(path.name + UNREAD + beside))
+        except FileNotFoundError:
+            continue
+
+
 @contextmanager
 def one_vector_pass():
     """One vector pass at a time on the install's stores, whatever the process: an exclusive flock on the stores'
@@ -151,9 +231,15 @@ def remove_every_store():
 def remove_store(corpus):
     """The store of ``corpus`` and the files beside it (``COMPANIONS``) overwritten, then removed; a store that is
     not there is not made. Raises naming what stayed."""
-    path = path_for(corpus)
+    _remove(path_for(corpus), COMPANIONS)
+
+
+def _remove(path, companions):
+    from .tool import forget_matrices
+
+    forget_matrices(path)
     stayed = []
-    for name in [path.name] + [path.name + companion for companion in COMPANIONS]:
+    for name in [path.name] + [path.name + companion for companion in companions]:
         try:
             _overwrite_and_remove(path.parent / name)
         except OSError as exc:

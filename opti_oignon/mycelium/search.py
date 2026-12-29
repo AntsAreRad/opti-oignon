@@ -35,6 +35,7 @@ from collections import namedtuple
 from pathlib import Path
 
 from . import pages
+from .chunk import body_of, lines_of
 from .lexis import identifiers, match_expression, question_terms
 from .vectors import Embedder, Encoder, VectorError, from_blobs
 
@@ -504,13 +505,15 @@ class Searcher:
         return self._documents[key]
 
     def read(self, citation):
-        """The text of a citation's lines while its source still says it, read through the store (``lines``), else
-        None."""
+        """The text of a citation's lines while its source still says it, read through the store (``lines``) -- of one
+        long line, the run the part is (``chunk.run_of``) --, else None."""
         lines = self.lines(citation)
         if lines is None or citation["last"] > len(lines):
             return None         # lines the file does not hold are no text of it
         body = "\n".join(lines[citation["first"] - 1:citation["last"]])
-        return body if hashlib.sha256(body.encode("utf-8")).hexdigest() == citation["sha256"] else None
+        if hashlib.sha256(body.encode("utf-8")).hexdigest() != citation["sha256"]:
+            return None
+        return body_of(str(citation.get("kind", "")), lines, citation["first"], citation["last"])
 
     def verify(self, citation):
         """``verify`` of a citation read through the store: 'unknown' when the store holds no such file of a source
@@ -577,5 +580,5 @@ def source_lines(citation, readers=None):
     if root.startswith(DOCUMENTS):
         reader = (readers or {}).get(root[len(DOCUMENTS):])
         text = reader(citation["path"]) if reader is not None else None
-        return None if text is None or text is UNKNOWN else text.split("\n")
+        return None if text is None or text is UNKNOWN else lines_of(text)
     return file_lines(root, citation["path"])

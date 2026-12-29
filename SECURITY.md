@@ -308,7 +308,19 @@ the sweep of every deletion removes the stores of projects that are
 gone. The owner's route never writes a project's store. A project's
 chat turn reads its store, the public and private sources only, never a
 secret one; a store that cannot be read gives no passage, and the
-knowledge base never answers in its place. The bridge that translates a
+knowledge base never answers in its place. The passages are quoted to the
+model as data; the project's instructions, which its user wrote, are not
+among them: they stand in the head of the turn. The vectors of the last
+two stores a chat asked stay in the process's memory from a question to
+the next. A file that holds a private key or an access token written out
+enters no index; one indexed before that rule leaves at its next pass. A
+store whose pages are found damaged is overwritten, removed and made again
+by the pass that is asked for, its sources keeping their sensitivity; when
+they cannot be told, the owner's command asks for it. A store that cannot
+be opened with the key at hand may be sound under another: it is put aside
+beside the new one (`.db.unread`), one at most, and leaves with it; with no
+key, or when it is not encrypted yet, it is left as it is. The Memory page shows an account that is not the owner's the
+projects' indexes alone. The bridge that translates a
 turn's question is made for that search alone and keeps no question past
 it. The deep search shows the question and the first lines of the parts
 of a search's first files to the answer model of the conversation's turn
@@ -432,9 +444,10 @@ Sandbox Manager runs every LLM filesystem, shell, and code tool inside a
 disposable bubblewrap (bwrap) sandbox. Containment: kernel namespaces
 (unshare-net, unshare-pid, unshare-ipc/uts/cgroup), a seccomp-BPF syscall
 denylist on every launch (fail-secure: if the filter cannot build and
-seccomp is required, the launch is refused), resource caps via rlimits or a
-transient cgroup scope (memory, process count, file size, CPU seconds, no
-core dumps), a tmpfs size cap, a cleared environment, and read-only system
+seccomp is required, the launch is refused), resource caps (memory, process
+count, file size, CPU seconds, no core dumps) via rlimits and, around them
+where a systemd user session can start one, a transient cgroup scope, a
+tmpfs size cap, a cleared environment, and read-only system
 binds. If bwrap is unavailable, strict mode refuses execution rather than
 falling back to the host. The process count is a room, not an absolute
 cap: RLIMIT_NPROC counts every task of the user, system-wide, so the
@@ -444,6 +457,13 @@ after the launch eats it (a fork past it fails with EAGAIN). A count that
 cannot be had -- `/proc` unreadable, the server in a pid namespace, a hard
 limit that leaves less than 16 -- refuses the command by name. The cgroup
 scope's `TasksMax`, which counts its own tasks alone, is the room itself.
+The memory has two limits: `limit_memory_bytes` (2 GiB) holds each process,
+and `limit_total_memory_bytes` (4 GiB, swap excluded) the command and all it
+starts together. The second is the scope's: without a user session it is not
+held, and the log says so once. A plain workspace lives under `/tmp`, which is
+usually memory: a command that brings it past `plain_limit_bytes` (2 GiB) is
+ended and told why, within a second or so rather than at the byte. The server
+holds the two ends of what a command prints, never the whole of it.
 
 The backend's own children start without the platform's secrets. The
 application's entry takes the key file's passphrase and the master key
@@ -525,7 +545,11 @@ deterministic by construction — it never depends on the environment
 layout the worker happens to start with. The coding agent operates entirely inside the
 sandbox; the apply phase is the only exit path and always requires explicit
 human approval. Command validator with blocklists detects
-base64-pipe-to-shell and write-then-execute patterns.
+base64-pipe-to-shell and write-then-execute patterns wherever the isolation
+is not whole: the tempdir backend, a seccomp filter or limits switched off,
+the provision run, which has a network. Under bubblewrap with all of them,
+only the shorter `isolated_*` lists of `sandbox.yaml` are read (`sudo`,
+`curl`, a fork bomb...): the namespaces are the boundary, words are not.
 
 ### Layer 4 -- LLM-specific defenses
 

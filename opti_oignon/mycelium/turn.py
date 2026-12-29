@@ -28,15 +28,16 @@ judge) answers, said, and the first one ends on its own thread, closing its own 
 encoder (the bridge's and the judge's next questions refused, the vector and the judging stages left out), a call
 already sent running to its end, its answer unused.
 Each search makes its own bridge, which keeps no question past it: nothing of a conversation's questions stays in this
-process once its search ends (a search past the deadline ends after its turn). Read only: nothing here writes a
-store."""
+process once its search ends (a search past the deadline ends after its turn). The store's vectors do stay in memory,
+from a question to the next (``tool.matrices_of``). When the vectors gave nothing -- not made yet, or the encoder away --
+the turn says that names and full text alone answered. Read only: nothing here writes a store."""
 import logging
 import threading
 import time
 from dataclasses import dataclass, field
 
-from . import pages, place, projects
-from .store import StoreError
+from . import pages, place, projects, tool
+from .store import StoreError, written_now
 
 # New-module safety rule: any change this module drives through the system
 # must checkpoint first. Hardcoded, never overridable.
@@ -52,6 +53,7 @@ LEXICAL = ("symbols", "lexical")
 # A project's settings for the deep search before its turns (off unless set), its deadline and its model.
 DEEP_ON, DEEP_DEADLINE, DEEP_MODEL = "deep_search_before_turn", "deep_search_deadline_s", "deep_search_model"
 DEEP_DEADLINE_S = 60.0
+WORDS_ONLY = "the search by meaning gave nothing: names and full text answered"
 MAX_UNCOVERED_SAID = 5              # the files the knowledge base serves, named in a turn
 
 _lock = threading.Lock()
@@ -72,6 +74,13 @@ def _settings_or_none(load, make):
     except Exception as exc:  # noqa: BLE001 - a stage whose settings cannot be read is silent
         logger.info("mycelium: a stage of the chat's search is off (%s)", type(exc).__name__)
         return None
+
+
+def _by_meaning():
+    """Whether the settings ask for vectors: a search without them is then missing something."""
+    from .vectors import load_settings
+
+    return bool(_settings_or_none(load_settings, lambda read: read.enabled))
 
 
 def _bridge():
@@ -116,16 +125,10 @@ def _deep_turn(settings):
                 answer_model=turn_answer_model()), float(deadline)
 
 
-def _written_now(exc):
-    """Whether a store did not answer because a pass writes it (SQLite's lock, waited for by the connection)."""
-    said = str(exc).lower()
-    return "database is locked" in said or "database table is locked" in said
-
-
 def _unanswered(project_id, exc):
     """The turn of a store that did not answer: nothing takes its place, not even while a pass writes it (whether its
     source is secret cannot be read then), and the turn says which of the two it is."""
-    if _written_now(exc):
+    if written_now(exc):
         return Turn("unreadable", said="the project's index is being updated: no project passage in this turn, ask "
                                        "again in a moment")
     return _unreadable(project_id, type(exc).__name__)
@@ -211,6 +214,7 @@ def _search(corpus, query, k, lexical, stop=None, deep=None):
 
     store = place.open_to_read(corpus)
     try:
+        store.share_matrices(tool.matrices_of(store))
         if lexical:
             english = getattr(stop, "english", None)
             both = None if not english or english == query else (lambda asked: f"{english}\n{asked}")
@@ -246,6 +250,7 @@ def passages(project_id, paths, query, k=DEFAULT_K, settings=None):
     """The turn's passages from the project's store (see the module's doc); never raises. ``settings``, the
     project's, which may turn the deep search on (``_deep_turn``)."""
     started = time.monotonic()      # the deadline counts the store's opening too
+    query = tool.asked_of(query)
     deep = _deep_turn(settings)
     deadline = DEADLINE_S if deep is None else deep[1]
     try:
@@ -285,6 +290,8 @@ def passages(project_id, paths, query, k=DEFAULT_K, settings=None):
         except Exception as exc:  # noqa: BLE001 - a store that does not answer: said once, nothing else
             return _unanswered(project_id, exc)
         said = f"the search took longer than {deadline:g} s: the lexical stages answered"
+    if not said and "dense" in silent and _by_meaning():
+        said = WORDS_ONLY
     if silent:
         logger.info("project %s: stages left out of its turn's search: %s", project_id, ", ".join(sorted(silent)))
     if uncovered:

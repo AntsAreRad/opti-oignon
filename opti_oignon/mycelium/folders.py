@@ -11,14 +11,16 @@ changed or removed here; nor is anything made while a store that may be such a o
 
 A pass runs on a thread of its own, one at a time for a folder: the words first, which need no model, then the
 vectors as the owner's route runs them -- one pass at a time on the install, each request admitted by the resource
-governor as background work. Vectors held are said, and the next pass takes them up."""
+governor as background work. Vectors that wait are said, taken up again every ``RESUME_S`` seconds while this process
+lives, and by the next pass otherwise. What a pass did not index is named with why; a store found damaged is made
+again by the pass that was asked for."""
 import hashlib
 import logging
 import os
 import re
 import threading
 
-from . import place, tool
+from . import place, projects, tool
 from .store import StoreError
 
 # New-module safety rule: any change this module drives through the system
@@ -30,6 +32,11 @@ logger = logging.getLogger(__name__)
 PREFIX = "code_"
 SOURCE = "folder"
 _lock = threading.Lock()
+RESUME_S, RESUME_TRIES = 300.0, 288     # a waiting vector pass, taken up again: every 5 minutes, for a day
+MAX_NAMED = 5                           # files left out, named after a pass
+MADE_HERE = re.compile(rf"{PREFIX}[a-z0-9-]+_[0-9a-f]{{16}}\Z")
+WAITS = "its search by meaning waits, its search by words works"
+_resuming = set()                       # the corpora whose waiting vectors have a timer
 _now = {}       # the corpora a pass is at work on, or was last: corpus -> what is said of it
 
 
@@ -38,6 +45,11 @@ def corpus_of(root):
     real = os.path.realpath(root)
     name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(real).lower()).strip("-")[:40]
     return f"{PREFIX}{name or 'folder'}_{hashlib.sha256(os.fsencode(real)).hexdigest()[:16]}"
+
+
+def made_here(corpus):
+    """Whether a corpus's name is one the platform makes, for a copied folder or a project: never the owner's own."""
+    return MADE_HERE.match(corpus) is not None or projects.project_of(corpus) is not None
 
 
 def files_of(manifest, mount):
@@ -68,7 +80,8 @@ def _owners(root):
                 roots = [one["root"] for one in store.sources()]
         except Exception as exc:  # noqa: BLE001 - it may be the one: named, never passed over
             logger.warning("mycelium: the store of %s cannot be read (%s)", corpus, type(exc).__name__)
-            unread.append(corpus)
+            if not made_here(corpus):
+                unread.append(corpus)
             continue
         if any(os.path.realpath(one) == real for one in roots):
             return corpus, unread
@@ -88,7 +101,8 @@ def state(root):
     try:
         store = tool._store(held)
     except Exception as exc:  # noqa: BLE001 - said by its kind
-        return {"corpus": held, "state": "failed", "said": f"its store cannot be read ({type(exc).__name__})"}
+        return {"corpus": held, "state": "failed", "said": f"its store cannot be read ({type(exc).__name__})"
+                + ("" if owners else ": ask for the index again to have it made anew")}
     if store is None:
         failed = now.get("state") == "failed"
         return {"corpus": held, "state": "failed" if failed else "none", "said": now.get("said", "") if failed else ""}
@@ -97,10 +111,28 @@ def state(root):
         sources = [one for one in store.sources() if os.path.realpath(one["root"]) == real]
         files = sum(store.db.execute("SELECT COUNT(*) FROM file WHERE source = ?", (one["id"],)).fetchone()[0] for one in sources)
         last = next((seen["at"] for one in sources for seen in store.episodes(one["id"], 1)), "")
-    said = "" if owners else now.get("said", "")
+        said = "" if owners else now["said"] if "said" in now else _unfinished(store)
     if owners and not any(one["sensitivity"] in tool.ALLOW for one in sources):
         said = "kept secret: no run searches it"
     return {"corpus": held, "state": "yours" if owners else "ready", "files": files, "at": last, "said": said}
+
+
+def _unfinished(store):
+    """What a pass of an earlier run of the application left waiting, read from the store itself; "" when nothing."""
+    from . import vectors as encoder
+    from .index import Indexer
+
+    try:
+        settings = encoder.load_settings()
+        if not settings.enabled:
+            return ""
+        held = Indexer(store, header=settings.header).vector_status(settings.encoder)
+    except Exception as exc:  # noqa: BLE001 - the words are searched all the same
+        logger.info("mycelium: what a folder's index still waits for could not be read (%s)", type(exc).__name__)
+        return ""
+    if held["active"] == held["encoder"] or held["with_vector"] >= held["texts"]:
+        return ""
+    return f"{WAITS} ({held['with_vector']} of {held['texts']} texts read): ask for the index again to go on"
 
 
 def start(root, files, vectors=True):
@@ -135,50 +167,126 @@ def _pass(corpus, root, files, vectors):
         said = {"state": "failed", "said": f"the pass failed, nothing of it kept ({type(exc).__name__})"}
     with _lock:
         _now[corpus] = said
+    if _taken_up(said["said"]):
+        resume_later(corpus)
+
+
+def _taken_up(said):
+    """Whether what a pass said is that its vectors wait for an engine or a pass that ends."""
+    return WAITS in said and "not installed" not in said
+
+
+def resume_later(corpus, tries=RESUME_TRIES):
+    """The folder's waiting vector pass run again in ``RESUME_S`` seconds, on a thread of its own, while it waits; one
+    timer at a time for a folder, none beside a pass; while it runs it is a pass as any other (``start``, ``forget``)."""
+    with _lock:
+        if tries <= 0 or corpus in _resuming:
+            return False
+        _resuming.add(corpus)
+
+    def again():
+        with _lock:
+            _resuming.discard(corpus)
+            if _now.get(corpus, {}).get("state") != "ready":
+                return          # a pass is at work, failed, or the index is gone: nothing to take up
+            kept = [one for one in _now[corpus]["said"].split("; ") if WAITS not in one]
+            _now[corpus] = {"state": "working", "said": "its words can be searched; now their meaning"}
+        left = _resumed(corpus)
+        with _lock:
+            _now[corpus] = {"state": "ready", "said": "; ".join(kept + left)}
+        if _taken_up("; ".join(left)):
+            resume_later(corpus, tries - 1)
+
+    timer = threading.Timer(RESUME_S, again)
+    timer.daemon = True
+    timer.start()
+    return True
+
+
+def _resumed(corpus):
+    """The vector pass alone over an existing store; what it left undone, in words."""
+    from . import vectors as encoder
+    from .index import Indexer
+
+    try:
+        settings = encoder.load_settings()
+        if not settings.enabled:
+            return []
+        store = place.open_to_write(corpus, make=False)
+    except place.NoStore:
+        return []
+    except Exception as exc:  # noqa: BLE001 - said by its kind, and tried again
+        return [f"{WAITS} ({type(exc).__name__})"]
+    try:
+        return _vectors(Indexer(store, header=settings.header), settings, encoder,
+                        lambda done, todo: _told(corpus, done, todo))
+    finally:
+        store.close()
 
 
 def index(corpus, root, files, vectors=True):
     """The pass itself; what it left undone, in words, empty when nothing."""
     from . import vectors as encoder
-    from .index import Indexer, file_bytes, kept
+    from .index import Indexer, file_bytes, kept, why_left
     from .route import _indexable
 
     folder = os.path.realpath(_indexable(root))
-    paths = [path for path, digest in files.items() if kept(path) and _digest(file_bytes(folder, path)) == digest]
+    left_out = [(path, why_left(path)) for path in files if not kept(path)]
+    paths = []
+    for path, digest in files.items():
+        if not kept(path):
+            continue
+        if _digest(file_bytes(folder, path)) == digest:
+            paths.append(path)
+        else:
+            left_out.append((path, "changed or gone since it was copied, or too large"))
     if not paths:
         # Nothing of it may stay: what the store holds is of a copy this one is not.
         if corpus in place.corpora():
             place.remove_store(corpus)
         raise StoreError("no file of this copy is of a kind the Mycelium reads, or all were changed since")
     settings = encoder.load_settings()
-    store = place.open_to_write(corpus)
-    left = []
+    store, remade = place.open_sound(corpus)
+    left = [] if remade is None else ["the index could not be opened: put aside, and made again" if remade.aside
+                                      else "the index was damaged: made again"]
     try:
         indexer = Indexer(store, header=settings.header)
-        counts = indexer.index(SOURCE, folder, paths=paths)
-        if counts.get("unreadable"):
-            left.append(f"{counts['unreadable']} file(s) could not be read")
+        indexer.index(SOURCE, folder, paths=paths)
+        left_out += indexer.left_out
+        if left_out:
+            more = len(left_out) - MAX_NAMED
+            left.append(f"{len(left_out)} of its {len(files)} file(s) left out: "
+                        + ", ".join(f"{path} ({why})" for path, why in left_out[:MAX_NAMED])
+                        + (f" and {more} more" if more > 0 else ""))
         if store.meta("rewrite") and not store.rewrite():
             left.append("the words of its removed files stay in its pages until the next pass")
         if vectors and settings.enabled:
             with _lock:
                 if corpus in _now:
                     _now[corpus]["said"] = "its words can be searched; now their meaning"
-            left += _vectors(indexer, settings, encoder)
+            left += _vectors(indexer, settings, encoder, lambda done, todo: _told(corpus, done, todo))
     finally:
         store.close()
     return "; ".join(left)
+
+
+def _told(corpus, done, todo):
+    """How far a vector pass is, for who asks meanwhile."""
+    with _lock:
+        if _now.get(corpus, {}).get("state") == "working":
+            _now[corpus]["said"] = f"its words can be searched; now their meaning ({done} of {todo} texts)"
 
 
 def _digest(data):
     return None if data is None else hashlib.sha256(data).hexdigest()
 
 
-def _vectors(indexer, settings, encoder):
-    waits = "its search by meaning waits for the next pass, its search by words works"
+def _vectors(indexer, settings, encoder, tell=None):
+    waits = WAITS
     try:
         with place.one_vector_pass():
-            counts = indexer.embed(encoder.Embedder(settings.encoder, settings.timeout_s), settings.batch, settings.processor_texts)
+            counts = indexer.embed(encoder.Embedder(settings.encoder, settings.timeout_s), settings.batch,
+                                   settings.processor_texts, tell)
     except place.AnotherVectorPass:
         return [f"{waits} (another one is under way)"]
     except Exception as exc:  # noqa: BLE001 - the words are kept; the next pass takes up the rest

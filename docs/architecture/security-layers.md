@@ -92,7 +92,9 @@ LLM-driven tools and plugins operate in restricted environments.
 - **bwrap** provides kernel-level namespace isolation (network
   disabled, PID isolated, filesystem read-only)
 - **Command validator** blocks dangerous patterns (base64-pipe-to-shell,
-  write-then-execute, forbidden directories)
+  write-then-execute, forbidden directories) where the isolation is not
+  whole; under bwrap with its filter and limits it reads a shorter list,
+  since those commands cannot reach the machine from there
 - **Tempdir fallback** provides basic isolation when bwrap is
   unavailable, and is refused while a secret the backend was started
   with could not be zeroed in its environment

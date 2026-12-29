@@ -39,7 +39,7 @@ from pathlib import Path
 
 from . import links, pages
 from . import vectors as vector_seams
-from .chunk import CHUNKER_VERSION, cut, language, module_doc
+from .chunk import CHUNKER_VERSION, body_of, cut, language, lines_of, module_doc
 from .lexis import subwords
 from .store import StoreBusy, owed_mark
 from .tracked import tracked_files
@@ -74,6 +74,9 @@ SECRET_DIRS = {".aws", ".ssh", ".gnupg", ".kube", ".docker"}
 # gives them -- never the opening line alone, which code that looks for keys holds too.
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z]{2,9} ){0,2}PRIVATE KEY-{4,5}(?:\\r)?(?:\\n|\r?\n){0,3}[ \t\"']{0,16}"
                          rb"(?:[A-Za-z0-9+/]{40}|Proc-Type:)")
+# An access token written out: a cloud key's name, a code host's token; what a manual gives as an example is not one.
+ACCESS_TOKEN = re.compile(rb"(?<![A-Za-z0-9_])(?:(?:AKIA|ASIA)[A-Z2-7]{16}|gh[pousr]_[A-Za-z0-9]{36,255}"
+                          rb"|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59})(?![A-Za-z0-9])")
 # After a pass that removed files, the index is merged by at most this many pages (outside the pass): the removed
 # words leave the store's bytes as the index merges, at a cost bounded whatever the store's size.
 MERGE_PAGES = 4000
@@ -99,8 +102,20 @@ def secret_name(rel):
 
 
 def holds_private_key(data):
-    """Whether a file's bytes hold a private key written out (``PRIVATE_KEY``), whatever the file's name."""
-    return PRIVATE_KEY.search(data) is not None
+    """Whether a file's bytes hold a private key or an access token written out (``PRIVATE_KEY``, ``ACCESS_TOKEN``),
+    whatever the file's name; a token of an example (one that says so, or a few characters repeated) is none."""
+    return PRIVATE_KEY.search(data) is not None or any(
+        not token.endswith(b"EXAMPLE") and len(set(token[-16:])) > 5
+        for token in (found.group() for found in ACCESS_TOKEN.finditer(data)))
+
+
+def why_left(rel):
+    """Why a listing leaves ``rel`` out by its name (``kept``), in words."""
+    if secret_name(rel):
+        return "a secret's name"
+    if any(part in SKIP_DIRS for part in Path(rel).parts[:-1]):
+        return "in a folder of data or of built files"
+    return "a kind the Mycelium does not read"
 
 
 def kept(rel):
@@ -138,6 +153,28 @@ def listing_and_blind(root):
     """``listing``, and the folders a walk could not read (relative paths): a pass keeps what it held under them."""
     paths, blind = _walked(root)
     return [p for p in paths if kept(p)], blind
+
+
+def passed_by(root, limit=20_000):
+    """What a listing of ``root`` never names, for a person to be told of: (the folders it does not enter, by their
+    relative path; how many files git does not track, 0 outside a repository). Read from the names alone, ``limit``
+    entries at most."""
+    root, folders, untracked, seen = Path(root), [], 0, 0
+    top = repository_top(root)
+    prefix = "" if top is None else root.resolve().relative_to(top).as_posix().rstrip(".")
+    prefix = prefix + "/" if prefix else ""
+    tracked = set() if top is None else {p[len(prefix):] for p in tracked_files(top) if p.startswith(prefix)}
+    for base, dirs, names in os.walk(root):
+        inner = [d for d in dirs if not d.startswith(".") or d in ALLOWED_HIDDEN]
+        folders += [str((Path(base) / d).relative_to(root)) for d in sorted(inner) if d in SKIP_DIRS and d != "__pycache__"]
+        dirs[:] = sorted(d for d in inner if d not in SKIP_DIRS)
+        seen += len(names)
+        if tracked:
+            untracked += sum(1 for name in names if not name.startswith(".")
+                             and str((Path(base) / name).relative_to(root)) not in tracked)
+        if seen > limit:
+            break
+    return folders, untracked
 
 
 def _walked(root):
@@ -203,7 +240,7 @@ def held_lines(store, root, rel):
         return file_lines(root, rel)
     data = file_bytes(root, rel)
     text = None if data is None else store.extract(hashlib.sha256(data).hexdigest(), kind)
-    return None if text is None else text.split("\n")
+    return None if text is None else lines_of(text)
 
 
 def kept_from_all(store, path):
@@ -265,7 +302,7 @@ def path_words(rel):
 def text_lines(data):
     """The lines of a file's bytes, or None when they are not text (``text_of``)."""
     text = text_of(data)
-    return None if text is None else text.split("\n")
+    return None if text is None else lines_of(text)
 
 
 def text_of(data):
@@ -310,6 +347,7 @@ class Indexer:
         self.store = store
         self.header = header
         self.last_stop = None   # why the last vector pass stopped (held, missing), said in the log too
+        self.left_out = []      # (file, why) of the last pass over a folder: what it did not index, for its person
         self.readers = {}
         self._documents = {}    # name -> {doc_id: (text, sha256)}: the documents held, as given
 
@@ -410,6 +448,7 @@ class Indexer:
         else:
             found, blind = _walked(root)
         listed = [p for p in found if kept(p)]
+        self.left_out = left_out = [(p, why_left(p)) for p in found if not kept(p)]
         last = store.meta(f"pass:{source}")
         trusted = int(last) - RACY_NS if last else None
         held = {r[0]: r[1:] for r in db.execute(
@@ -461,6 +500,7 @@ class Indexer:
                 continue
             if not inside(root, full) or not full.is_file() or st.st_size > largest(rel):
                 counts["skipped"] += 1
+                left_out.append((rel, "too large" if st.st_size > largest(rel) else "a link, or no plain file"))
                 continue
             seen.add(rel)
             old, kind = held.get(rel), pages.kind_of(rel)
@@ -472,6 +512,7 @@ class Indexer:
             data = file_bytes(root, rel)
             if data is None:
                 counts["unreadable"] += 1   # gone from the index as a removed file is (a link put in its place too)
+                left_out.append((rel, "could not be read"))
                 seen.discard(rel)
                 continue
             sha = hashlib.sha256(data).hexdigest()
@@ -486,12 +527,24 @@ class Indexer:
                     continue
                 if why != "":
                     counts[why or "unread"] = counts.get(why or "unread", 0) + 1
+                    left_out.append((rel, {"no_words": "no text in it (a scan)", "keys": "a key or a token written in it"}
+                                     .get(why, "damaged, or locked by a password")))
                 data = store.extract(sha, kind).encode("utf-8") if why == "" else None
+                if data is not None and again and holds_private_key(data):
+                    # Kept before the rule that refuses it: its text goes, as one read today would not come.
+                    store.keep_extract(sha, kind, "", "keys")
+                    store.meta("rewrite", owed_mark())
+                    counts["keys"] = counts.get("keys", 0) + 1
+                    left_out.append((rel, "a key or a token written in it"))
+                    data = None
             elif holds_private_key(data):
                 counts["keys"] = counts.get("keys", 0) + 1
+                left_out.append((rel, "a key or a token written in it"))
                 data = None
             lines = None if data is None else text_lines(data)
             if lines is None:
+                if data is not None:
+                    left_out.append((rel, "not text"))
                 # Not text (any more), or a key written in it: what was indexed of it goes, as for a file removed.
                 counts["skipped"] += 1
                 seen.discard(rel)
@@ -632,7 +685,7 @@ class Indexer:
             if old and old[1] == sha:
                 store.drop_parts(old[0])
                 db.execute("UPDATE file SET generation = ? WHERE id = ?", (generation, old[0]))
-                counts["parts"] += self._write_parts(old[0], doc_id, text.split("\n"))
+                counts["parts"] += self._write_parts(old[0], doc_id, lines_of(text))
                 counts["recut"] += 1
                 continue
             if old is None:
@@ -646,7 +699,7 @@ class Indexer:
                 db.execute("UPDATE file SET size = ?, sha256 = ?, generation = ? WHERE id = ?",
                            (len(data), sha, generation, file_id))
                 counts["changed"] += 1
-            counts["parts"] += self._write_parts(file_id, doc_id, text.split("\n"))
+            counts["parts"] += self._write_parts(file_id, doc_id, lines_of(text))
         if complete:
             for doc_id, row in held.items():
                 if doc_id not in given:
@@ -706,9 +759,15 @@ class Indexer:
         db.execute("UPDATE file SET module_doc = ? WHERE id = ?", (doc, file_id))
         words_of_path = path_words(rel)
         n = 0
-        for part in cut(rel, lines):
-            body = "\n".join(lines[part.first - 1:part.last])
-            sha = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        try:
+            parts = cut(rel, lines)
+        except Exception as exc:  # noqa: BLE001 - one file's syntax never ends the pass of all the others
+            logger.warning("mycelium: %s could not be cut by its syntax (%s): cut by its lines", rel, type(exc).__name__)
+            parts = cut(rel, lines, plain=True)
+        for part in parts:
+            # The digest is of the lines cited, whole; the words and the vector, of the run of them the part is.
+            sha = hashlib.sha256("\n".join(lines[part.first - 1:part.last]).encode("utf-8")).hexdigest()
+            body = body_of(part.kind, lines, part.first, part.last)
             embed_sha = text_sha(embedded_text(self.header, rel, part.kind, part.symbol, doc, body))
             part_id = db.execute("INSERT INTO part(file, kind, symbol, first, last, sha256, embed_sha) "
                                  "VALUES (?, ?, ?, ?, ?, ?, ?)", (file_id, part.kind, part.symbol, part.first,
@@ -739,7 +798,7 @@ class Indexer:
             lines = lines_of[(root, rel)]
             if lines is None:
                 continue
-            text = embedded_text(self.header, rel, kind, symbol, doc, "\n".join(lines[first - 1:last]))
+            text = embedded_text(self.header, rel, kind, symbol, doc, body_of(kind, lines, first, last))
             if text_sha(text) == embed_sha:
                 yield embed_sha, text
 
@@ -749,13 +808,14 @@ class Indexer:
         if source_kind == "documents":
             reader = self.readers.get(root[len(DOCUMENTS):])
             text = reader(rel) if reader is not None else None
-            return None if text is None or text is UNKNOWN else text.split("\n")
+            return None if text is None or text is UNKNOWN else lines_of(text)
         return held_lines(self.store, root, rel)
 
-    def embed(self, embedder, batch=32, processor_texts=0):
+    def embed(self, embedder, batch=32, processor_texts=0, tell=None):
         """Vectors for every embedded text that has none under ``embedder``'s encoder (see the module's doc). A pass
         of at most ``processor_texts`` texts may place the encoder on the processor, and sends its texts one by one:
-        a question asked meanwhile waits behind one text at most; a larger pass waits for the card."""
+        a question asked meanwhile waits behind one text at most; a larger pass waits for the card. ``tell`` is called
+        with (texts done, texts to do) after each batch."""
         started = time.perf_counter()
         store, db = self.store, self.store.db
         key = embedder.encoder.key
@@ -800,6 +860,8 @@ class Indexer:
                 # Another connection writes the store: the batch is not kept, the pass stops as a held one does.
                 self._stopped(counts, key, exc)
                 break
+            if tell is not None:
+                tell(at + len(chunk), len(todo))
             counts["embedded"] += batch_embedded
             counts["refused"] += len(batch_refused)
             refused |= batch_refused

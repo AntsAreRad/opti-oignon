@@ -2776,26 +2776,30 @@ class AgenticExecutor:
         self, message: str, conversation_id: str | None, on_status: Callable | None, model: str, turn: _Turn,
         facts: dict | None = None,
     ) -> list[dict]:
-        """What the conversation's project brings to a tool turn this executor lays itself: its instructions and the
-        passages of its files, one message before the question, asked for on every turn as the optimizer asks for them;
+        """What the conversation's project brings to a tool turn this executor lays itself: its instructions, as the
+        user's own words, and the passages of its files, quoted as data, one message before the question, asked for on
+        every turn as the optimizer asks for them;
         none for a conversation of no project. What was read is told to the run, or to ``facts`` when it is handed,
         and the answer's label carries it.
         """
         compose = getattr(self._executor, "_project_part", None)
         if not conversation_id or not callable(compose):
             return []
+        asked = getattr(self._executor, "project_instructions", None)
+        said = asked(conversation_id).strip() if callable(asked) else ""
+        own = [{"role": "user", "content": said}] if said else []
         try:
             part = compose(message, conversation_id, on_status or (lambda _said: None),
                            turn.results if facts is None else facts, answer_model=model, always=True)
         except Exception as exc:
             logger.warning(f"The project's context could not be read for the tools: {exc}")
-            return []
+            return own
         if not isinstance(part, tuple):
-            return []
+            return own
         text, label = part
         held = turn.results.get("context_label")
         turn.results["context_label"] = _join_labels([held, label] if held else [label])
-        laid = [{"role": "user", "content": text.strip()}]
+        laid = [{"role": "user", "content": "\n\n".join(one for one in (said, text.strip()) if one)}]
         if _passages_read is not None:
             _passages_read(turn.results if facts is None else facts, laid, turn.passages)
         return laid

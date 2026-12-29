@@ -997,6 +997,9 @@ class ContextOptimizer:
             ctx = self._project_builder.build_context(
                 project_id, query, budget_tokens=budget_tokens
             )
+            # The project's instructions ride the head the caller composed, never this zone's envelope.
+            files = getattr(ctx, "of_files", None)
+            ctx = files() if files is not None else ctx
             text = ctx.context_text or ""
             actual = self._estimate_tokens(text, model)
             zone.actual_tokens = actual

@@ -468,9 +468,9 @@ STORES = {
     "mycelium": _store(
         "opti_oignon/mycelium/store.py", classes=("Store",),
         writes=("source", "drop_parts", "episode", "meta", "purge", "activate", "orphan_vectors", "vectors_changed",
-                "forget", "rewrite", "keep_extract", "orphan_extracts"),
+                "forget", "rewrite", "keep_extract", "orphan_extracts", "sources_back"),
         quiet=("drop_parts", "episode", "meta", "purge", "activate", "orphan_vectors", "vectors_changed", "forget",
-               "rewrite", "keep_extract", "orphan_extracts"),
+               "rewrite", "keep_extract", "orphan_extracts", "sources_back"),
         aside={"generation": "it reads the store's counters through meta and writes nothing",
                "active_encoder": "it reads the active encoder through meta and writes nothing"},
         reason="the Mycelium's index of a corpus: the tokens, symbols and references of its files' parts, whose "
@@ -798,6 +798,9 @@ EXEMPT = {
     ("opti_oignon/mycelium/route.py", "mycelium_cards"): (
         "gesture", "it writes the map's file cards of the corpus the owner names, on the command line (main.py, "
                    "cmd_mycelium)"),
+    ("opti_oignon/mycelium/place.py", "mycelium"): (
+        "quiet", "it names in a store made again the sources the damaged one held, with their sensitivity, and no file "
+                 "of theirs: it adds no text"),
     ("opti_oignon/mycelium/folders.py", "mycelium"): (
         "quiet", "it rewrites a folder's store after a pass removed or changed a file, and reads whether a rewrite is "
                  "owed: it adds nothing"),

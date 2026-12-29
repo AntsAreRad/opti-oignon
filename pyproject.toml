@@ -1536,6 +1536,20 @@ fail_under = 0
 # tests/test_hortus_sky_contracts.py runs the same assertions with those
 # modules named, and holds that they read its draws, its codec, its law files
 # and its calendar and nothing else. It stays in the tree word for word.
+#
+# sb3 of tests/test_sandbox_stopped_command_says_so_contracts.py held that a
+# command's answer keeps the first 64 KiB of what it printed. It keeps both its
+# ends now, where the error is: bx9 of tests/test_sandbox_limits_contracts.py
+# holds the rest of it. It stays in the tree word for word.
+#
+# Four contracts gave way to tests/test_mycelium_corrections_contracts.py. mr8
+# held that one line of prose is one part whatever its length, and that code is
+# never cut by its size: ma5b holds its other clauses, and that such a line is
+# several parts. mr10 names the cutter's version, 7: ma6 names 8 and runs the
+# same rules. pq4 counts six forms of what a turn says of its context: ma4 runs
+# its assertions on nine. gr4 asks the routes of the index under a session that
+# names no owner: ma15 runs it whole under the owner's, and holds what another
+# session is shown. They stay in the tree word for word.
 
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
@@ -2139,4 +2153,9 @@ addopts = """
     --deselect=tests/test_allium_genome_contracts.py::test_gn14_one_locus_per_beard_trait_each_last_on_its_pair_and_absence_reads_as_cream
     --deselect=tests/test_allium_equivalence_contracts.py::test_ae15_both_engines_answer_every_genome_request_with_the_same_bytes_for_each_enzyme_locus
     --deselect=tests/test_allium_offpath_contracts.py::test_ao4_the_being_is_entered_only_through_the_terminal_and_the_read_route_by_named_producers
+    --deselect=tests/test_sandbox_stopped_command_says_so_contracts.py::test_sb3_what_a_command_answer_keeps
+    --deselect=tests/test_mycelium_repairs_contracts.py::test_mr8_prose_is_cut_by_its_size_too
+    --deselect=tests/test_mycelium_repairs_contracts.py::test_mr10_the_cutters_version
+    --deselect=tests/test_project_facts_contracts.py::test_pq4_the_two_tables_agree
+    --deselect=tests/test_mycelium_growth_contracts.py::test_gr4_the_routes_read_and_never_write
 """

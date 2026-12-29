@@ -3403,6 +3403,43 @@ package costs.
 
 ### Changed
 
+- [SECURITY] A sandbox command can no longer fill the machine's memory. The server
+  held all a command printed before cutting it; it holds the two ends alone. The
+  memory of a command and all it starts is bounded together (4 GiB,
+  `limit_total_memory_bytes`) where a systemd user session runs, as each process
+  was. A command that brings a plain workspace, which lives in `/tmp`, past 2 GiB
+  (`plain_limit_bytes`) is ended and says so (contracts BX1, BX4-BX6).
+- What a sandbox command answers lets the model go on: a long output shows its start
+  and its end, where the error is; a command out of time gives what it had printed
+  (contracts BX2, BX3, BX9; SB3 gives way to BX9).
+- Under full isolation (bubblewrap, its filter and its limits) a command is no longer
+  refused for words that cannot harm the machine from there: `python3 -c "import os"`,
+  `rm -rf /workspace/build`, a script that imports `subprocess`. `sudo`, `curl` and the
+  like are still refused, there is still no network, and without full isolation every
+  refusal stands. `sum` is not taken for `su` there. A file made in one workspace no
+  longer has a same-named one refused in another (contracts BX7, BX8, BX10, BX11).
+- [SECURITY] The instructions you write for a project reach the model as yours. They
+  were quoted with the project's files, as data a model is told not to obey; they now
+  stand at the head of its conversations, and the files alone are quoted. Past the room a
+  small model has for them their end is left out, and you are told (contracts MA1, MA17).
+- A question asked while a project is being indexed is answered from the index as it
+  was, and when it cannot be it says that the index is being updated, no longer that
+  it cannot be read. The vectors of the last two projects asked stay in memory between
+  two questions. When the search by meaning gave nothing, the answer says so
+  (contracts MA2-MA4; PQ4 gives way to MA4).
+- The Mycelium finds what it missed: the end of a paragraph written on one line, which
+  the agent is now shown where the answer is; comments that stand alone in Python; the
+  functions of Go, Java, Kotlin and C#. A big data file no longer holds a pass up. Every
+  file is read again once, at its index's next pass (contracts MA5-MA7, MA9, MA16; MR8
+  and MR10 give way).
+- One odd file no longer stops the indexing of all the others, and a damaged index is
+  made again when you ask for it. `/index` and the index command name what they left
+  out and why; a search by meaning that waits for the engine is taken up again by
+  itself (contracts MA8, MA10-MA12, MA14).
+- [SECURITY] A file with an access token written in it (a cloud key's, a code host's) is
+  kept out of the indexes, as one with a private key was. The Memory page's list of
+  indexes shows an account that is not the owner's the projects alone (contracts MA13,
+  MA15; GR4 gives way to MA15).
 - By night the garden's drawings have no light rim around them any more; the black
   beasts and seeds are a little lighter themselves (contract GP6).
 - Bark by day and moss by night are the accents worn when none was chosen; the

@@ -21,7 +21,7 @@ import logging
 import math
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -347,6 +347,20 @@ class ProjectContext:
         if not self.context_text.startswith(text):
             raise ValueError("not a cut of the project context's text from its end")
         return sum(1 for at in self.passage_starts if at < len(text)), _estimate_tokens(text)
+
+    def of_files(self) -> "ProjectContext":
+        """This context without the project's instructions: what came from the files alone, each passage's place moved
+        with it. The instructions are the user's own words: a turn gives them to the model as such, never inside the
+        envelope its files' text is quoted in."""
+        lead = self.system_instructions
+        if not lead or not self.context_text.startswith(lead):
+            return self
+        text = self.context_text[len(lead):]
+        if text and not text.startswith("\n\n"):
+            return self
+        cut = len(lead) + 2
+        return replace(self, context_text=text[2:], passage_starts=[at - cut for at in self.passage_starts],
+                       total_tokens_estimate=_estimate_tokens(text[2:]))
 
 
 # =============================================================================

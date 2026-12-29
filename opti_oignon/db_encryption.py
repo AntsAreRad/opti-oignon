@@ -378,12 +378,14 @@ def get_encrypted_connection(
         # Verify the key works by reading a page
         try:
             conn.execute("SELECT count(*) FROM sqlite_master")
-        except Exception:
+        except Exception as exc:
             conn.close()
+            if "is locked" in str(exc):
+                raise       # another connection writes it: the key was not judged, and is not said wrong
             raise RuntimeError(
                 f"SQLCipher key verification failed for {db_path}. "
                 f"The database may not be encrypted or the key is wrong."
-            )
+            ) from exc
 
         logger.debug("Opened encrypted connection to %s", db_path)
         return conn

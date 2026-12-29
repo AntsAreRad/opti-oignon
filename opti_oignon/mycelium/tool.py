@@ -17,7 +17,8 @@ them (myc5x, D8): 20 lines at least, around the part found, and the passages of 
 until none do, and held to the lines the file has now; it is cited ``path:first-last`` with the state of its lines
 (``fresh``, ``modified``, ``gone``) and given while the answer has room -- at most ``MAX_BYTES`` bytes and ``MAX_LINES``
 lines in all, under the agent loop's caps on an observation (16384 bytes, 256 lines), a line longer than
-``MAX_LINE_CHARS`` cut and said: a passage that does not fit is given its first lines that do, its citation saying
+``MAX_LINE_CHARS`` cut and said -- but a paragraph written on one line, given whole up to ``MAX_PROSE_CHARS`` and past
+it by the runs of it the search found --: a passage that does not fit is given its first lines that do, its citation saying
 which, a passage of which no line fits is named and the next ones still tried, and the passages past the bound are
 named by their citations. When the judge said that no passage
 answers, the answer says that verdict first, and that the judge is wrong about one time in four or five on a question
@@ -32,6 +33,8 @@ import threading
 
 from . import gate, pages, passage, place
 from . import map as mycelium_map
+from .chunk import is_prose, language, run_of
+from .store import written_now
 
 # New-module safety rule: any change this module drives through the system
 # must checkpoint first. Hardcoded, never overridable.
@@ -51,11 +54,12 @@ MIN_LINES = 20          # a passage of 20 lines at least (myc5x, D8)
 MAX_BYTES = 14000       # the whole answer, under the agent loop's 16384 bytes of an observation (obs_max_bytes)
 MAX_LINES = 200         # the whole answer, under the agent loop's 256 lines of an observation (obs_max_lines)
 MAX_LINE_CHARS = 400    # a longer line (minified code, a data line) is cut and said
+MAX_PROSE_CHARS = 4000  # a line of prose is a paragraph: given whole up to there, past it the runs of it that were found
 MAX_NAMED = 20          # citations named past the bound, at most
 # Silences the answer keeps from the model, logged by their key alone: why the value head or the deep search stood
 # aside says nothing of the passages (a stage that was itself silent says so under its own name).
 QUIET = ("value", "deep")
-MAX_QUERY = 2000
+MAX_QUERY = 2000        # of a longer question, its two ends
 ROUTE = "python -m opti_oignon mycelium index CORPUS FOLDER"
 NO_WORKSPACE = ("No workspace is bound to this run, so no Mycelium corpus is searched. The owner indexes a folder with "
                 f"`{ROUTE}`, and a run whose workspace was cloned from that folder searches it.")
@@ -65,14 +69,25 @@ NO_CORPUS = ("No Mycelium corpus is indexed for this run's workspace (cloned fro
              f"`{ROUTE}`, or with /index in `oo code`.")
 ANOTHER_COPY = ("The index of this run's folder is of another copy of it, which holds other files or other versions of them: "
                 "it is not searched until /index in `oo code` has brought it to this one.")
+DAMAGED = "The index of this run's folder cannot be read: nothing is searched. /index in `oo code` makes it again."
 UNREADABLE = ("No readable Mycelium corpus holds this run's workspace (cloned from {root}); the store of {names} could "
               "not be opened ({why}) and may hold it: indexing again does not help, the store is refused as it is.")
+BEING_WRITTEN = ("The index of this run's folder is being updated: nothing is searched this time. Ask again in a "
+                 "moment.")
 JUDGED_NONE = ("The judge read the first passages and found that none of them answers this question. The judge is "
                "wrong about one time in four or five on questions the corpus does answer: the closest passages "
                "follow.")
 
 _open = {}              # store path -> (device, inode, security mode, Store)
+MAX_MATRICES = 2        # stores whose vectors stay in memory between a chat's questions, at most
+_matrices = {}          # store path -> ((device, inode, security mode), its own mark, the matrices its searchers read), last used last
 _lock = threading.Lock()
+
+
+def asked_of(query):
+    """What is searched of a question: all of it, or its first and last words when a long text is pasted in it."""
+    half = MAX_QUERY // 2
+    return query if len(query) <= MAX_QUERY else f"{query[:half]}\n{query[-half + 1:]}"
 
 
 def _workspace(sandbox):
@@ -134,6 +149,42 @@ def _close_after(store):
         _close(store)
 
 
+def forget_matrices(path):
+    """The matrices held of the store at ``path`` let go: its file is being removed."""
+    with _lock:
+        _matrices.pop(str(path), None)
+
+
+def matrices_of(store):
+    """The matrices of a store opened for one question, kept from a question to the next (``Store.matrices``, each read
+    again when the store's generation moves): those of the MAX_MATRICES stores asked last, while their file is the one
+    read and the security mode the one it was read under. The store itself is opened, and judged, at each question."""
+    path, mode = store.path, _mode()
+    with _lock:
+        for other in [p for p, (seen, _born, _held) in _matrices.items() if _file_now(p, mode) != seen]:
+            del _matrices[other]
+        now = _file_now(path, mode)
+        if now is None:
+            return {}
+        # A disk may give a new file the number of the one removed: the store itself says which it is.
+        born = store.mark()
+        _seen, other, held = _matrices.pop(path, (now, born, {}))
+        held = held if other == born else {}
+        _matrices[path] = (now, born, held)
+        while len(_matrices) > MAX_MATRICES:
+            del _matrices[next(iter(_matrices))]
+        return held
+
+
+def _file_now(path, mode):
+    """(device, inode, ``mode``) of the store's file, or None when it is gone."""
+    try:
+        now = os.stat(path)
+    except OSError:
+        return None
+    return now.st_dev, now.st_ino, mode
+
+
 def _evict_gone():
     """Every store kept open whose file is gone or replaced: forgotten, then closed once no search holds it."""
     stale = []
@@ -184,13 +235,15 @@ def corpus_for(root, refused=None):
     _evict_gone()
     if not root:
         return None
+    from .folders import corpus_of, made_here
+
     for corpus in place.corpora():
         try:
             store = _store(corpus)
         except Exception as exc:  # noqa: BLE001 - one unreadable store hides no other
             logger.warning("mycelium: the store of %s cannot be read for the agent's tool (%s)", corpus,
                            type(exc).__name__)
-            if refused is not None:
+            if refused is not None and (corpus == corpus_of(root) or not made_here(corpus)):
                 refused[corpus] = str(exc)[:200] or type(exc).__name__
             continue
         if store is None:
@@ -211,6 +264,12 @@ def _said_path(path):
 
 def _not_found(root, refused):
     """Why no corpus answers for ``root``: none holds it, or the stores that may were refused."""
+    from .folders import corpus_of
+
+    if any(written_now(why) for why in refused.values()):
+        return BEING_WRITTEN
+    if root and corpus_of(root) in refused:
+        return DAMAGED
     if refused:
         names = ", ".join(sorted(refused))
         why = "; ".join(f"{name}: {refused[name]}" for name in sorted(refused))
@@ -364,10 +423,21 @@ def _size(text):
     return len(text.encode("utf-8"))
 
 
-def _shown(line):
-    """A line as the answer gives it: a line longer than MAX_LINE_CHARS cut, its cut said."""
-    if len(line) <= MAX_LINE_CHARS:
+def _shown(line, runs=(), code=False):
+    """A line as the answer gives it: a line longer than MAX_LINE_CHARS cut, its cut said; a paragraph on one line whole
+    up to MAX_PROSE_CHARS, past it the ``runs`` of it that were found, what stands between them counted. In a file of
+    ``code`` a long line is no paragraph, whatever its strings hold, unless a run of it was found."""
+    prose = is_prose(line) and (bool(runs) or not code)
+    if len(line) <= (MAX_PROSE_CHARS if prose else MAX_LINE_CHARS):
         return line
+    if prose:
+        out, at = [], 0
+        for start, end in sorted(set(runs)) or [(0, MAX_PROSE_CHARS)]:
+            if start > at:
+                out.append(f"[... {start - at} characters of this line left out] ")
+            out.append(line[max(start, at):end])
+            at = max(at, end)
+        return "".join(out) + (f" [... {len(line) - at} more characters of this line]" if at < len(line) else "")
     return line[:MAX_LINE_CHARS] + f" [... {len(line) - MAX_LINE_CHARS} more characters of this line]"
 
 
@@ -403,10 +473,22 @@ def render(searcher, found, judged, shown=None):
         if cut:
             named.append(cite)
             continue
-        body = [] if span["lines"] is None else [_shown(line) for line in span["lines"][span["first"] - 1:span["last"]]]
+        runs = {}
+        for part in span["parts"]:
+            run = run_of(part["kind"])
+            if run is not None:
+                runs.setdefault(part["first"], []).append(run)
+        body = [] if span["lines"] is None else span["lines"][span["first"] - 1:span["last"]]
         head_room = _size(cite) + 160
         given, size = [], head_room
-        for line in body:
+        code = language(span["path"]) not in ("text", "markdown")
+        for n, line in enumerate(body, span["first"]):
+            # Of a long line, the runs found, the best first: as many as the room holds, one at least.
+            found_runs = runs.get(n, [])
+            line = _shown(body[n - span["first"]], found_runs, code)
+            while len(found_runs) > 1 and used_bytes + size + _size(line) + 1 > MAX_BYTES:
+                found_runs = found_runs[:-1]
+                line = _shown(body[n - span["first"]], found_runs, code)
             if used_bytes + size + _size(line) + 1 > MAX_BYTES or used_lines + len(given) + 3 > MAX_LINES:
                 break
             given.append(line)
@@ -463,7 +545,7 @@ def make_handler(sandbox, answer_model=None):
             query = arguments.get("query")
             if not isinstance(query, str) or not query.strip():
                 return "mycelium_search needs a query: what to look for, in words or identifiers."
-            query = query[:MAX_QUERY]
+            query = asked_of(query)
             try:
                 k = _count(arguments.get("k"))
             except ValueError as exc:
@@ -490,6 +572,8 @@ def make_handler(sandbox, answer_model=None):
                     return ANOTHER_COPY
                 return render(searcher, found, judged, shown)
         except Exception as exc:  # noqa: BLE001 - a tool's failure is said to the model, never raised into the run
+            if written_now(exc):
+                return BEING_WRITTEN
             logger.warning("mycelium: the agent's search failed (%s)", type(exc).__name__)
             return f"The Mycelium could not search this time ({type(exc).__name__})."
 

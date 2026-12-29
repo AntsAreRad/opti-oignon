@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 
 from . import place, projects
+from .index import passed_by
 from .store import SENSITIVITIES, StoreError
 
 # New-module safety rule: any change this module drives through the system
@@ -33,6 +34,8 @@ from .store import SENSITIVITIES, StoreError
 checkpoint_before_apply = True
 
 logger = logging.getLogger(__name__)
+
+MAX_NAMED = 10      # files left out, or folders not entered, named after a pass
 
 
 def _say(line):
@@ -122,12 +125,21 @@ def index(corpus, folder, source=None, sensitivity=None, vectors=True):
     if unset is not None:
         return _refused(f"the Mycelium's settings are refused, nothing indexed: {unset}")
     try:
-        store = place.open_to_write(corpus)
+        store, remade = place.open_sound(corpus, blind=sensitivity is not None)
     except StoreError as exc:
         return _refused(str(exc))
     except Exception as exc:  # noqa: BLE001 - a key, a sealed file, a full disk: said by name, nothing indexed
         return _refused(f"the store of {corpus!r} cannot be opened to be written: {exc}")
     try:
+        if remade is not None:
+            _say(f"[!] the store of {corpus!r} " + ("could not be opened: put aside as "
+                 f"{place.path_for(corpus).name}{place.UNREAD}, and made again" if remade.aside
+                 else "was damaged: made again"))
+            others = [(one, where) for one, where, _kind, _sensitivity in remade.sources or () if one != name]
+            if others:
+                _say("[!] to index again, their sensitivity kept: " + ", ".join(f"{one} ({where})" for one, where in others))
+            if remade.sources is None:
+                _say("[!] what else it held cannot be told: index its other sources again, each with its --sensitivity")
         indexer = Indexer(store, header=settings.header)
         try:
             counts = indexer.index(name, root, sensitivity=sensitivity)
@@ -140,7 +152,7 @@ def index(corpus, folder, source=None, sensitivity=None, vectors=True):
              f"{_counted(counts['parts'], 'part')} written ({counts['seconds']} s)")
         if counts.get("skipped"):
             _say(f"[>] {_counted(counts['skipped'], 'file')} not indexed: too large, not text, a link, or holding a "
-                 f"private key")
+                 f"private key or an access token")
         if counts.get("no_words"):
             _say(f"[>] {_counted(counts['no_words'], 'document')} of these with no text in it: a scan, which would need "
                  f"character recognition")
@@ -150,6 +162,11 @@ def index(corpus, folder, source=None, sensitivity=None, vectors=True):
         if counts.get("left_out"):
             _say(f"[>] {_counted(counts['left_out'], 'file')} left out by name: a kind the Mycelium does not read (an "
                  f"image, an archive), a secret's name, or a skipped folder (data, build, dist, target)")
+        for left, why in indexer.left_out[:MAX_NAMED]:
+            _say(f"      {left}: {why}")
+        if len(indexer.left_out) > MAX_NAMED:
+            _say(f"      and {len(indexer.left_out) - MAX_NAMED} more")
+        _never_listed(root)
         code = 0
         if counts.get("unreadable"):
             _say(f"[!] {_counted(counts['unreadable'], 'file')} could not be read: the next pass reads them again")
@@ -176,6 +193,21 @@ def index(corpus, folder, source=None, sensitivity=None, vectors=True):
         return code
     finally:
         store.close()
+
+
+def _never_listed(root):
+    """What the pass never saw, said: the folders it does not enter, the files git does not track."""
+    try:
+        folders, untracked = passed_by(root)
+    except Exception as exc:  # noqa: BLE001 - a word more on a pass that is done: its absence is no failure
+        logger.info("mycelium: what the listing passes by could not be read (%s)", type(exc).__name__)
+        return
+    if folders:
+        more = len(folders) - MAX_NAMED
+        _say(f"[>] {_counted(len(folders), 'folder')} not entered: " + ", ".join(folders[:MAX_NAMED])
+             + (f" and {more} more" if more > 0 else ""))
+    if untracked:
+        _say(f"[>] {_counted(untracked, 'file')} git does not track, not indexed: `git add` them to have them read")
 
 
 def cards(corpus, source=None, limit=None):

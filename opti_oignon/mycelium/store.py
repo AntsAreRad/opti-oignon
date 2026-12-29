@@ -44,6 +44,7 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 
@@ -123,8 +124,40 @@ class StoreError(RuntimeError):
     """The store cannot be used as asked."""
 
 
+def written_now(exc):
+    """Whether a store did not answer because a pass writes it (SQLite's lock, waited for by the connection)."""
+    said = str(exc).lower()
+    return "database is locked" in said or "database table is locked" in said
+
+
 class StoreBusy(StoreError):
     """Another connection or process writes the store: a pass is refused rather than interleaved."""
+
+
+class StoreDamaged(StoreError):
+    """A store whose pages, read with what opens it, are not a database's any more."""
+
+
+def ill_of(exc):
+    """What ``exc``, met opening or reading a store, says of its file: "damaged", its pages were read and are no
+    database's; "sealed", its first page could not be read -- a wrong key, a file not encrypted, or a damage there,
+    which look alike --; None, anything else (held by a writer, an error of the disk, another schema). Read from the
+    drivers' own errors alone: a message of ours holds the store's path, which may spell anything."""
+    said = None
+    while exc is not None:
+        if isinstance(exc, StoreDamaged) or (isinstance(exc, sqlite3.DatabaseError) and "malformed" in str(exc)):
+            return "damaged"
+        if isinstance(exc, sqlite3.DatabaseError) and "not a database" in str(exc):
+            said = "sealed"
+        exc = exc.__cause__
+    return said
+
+
+def can_open_sealed():
+    """Whether this process holds what opens an encrypted store."""
+    from .. import db_encryption
+
+    return bool(db_encryption.SQLCIPHER_AVAILABLE and db_encryption._get_db_encryption_key())
 
 
 def _safe_connect(path, read_only=False):
@@ -143,7 +176,10 @@ MADE = {"meta", "source", "file", "part", "vector", "fts", "symbol", "ref", "epi
 # The meta table's keys: the schema, the vectors' count of changes, the active encoder's card and a rewrite owed, and
 # per source the cutter that cut it, the header its texts are embedded with, when its last pass began, the version
 # of the resolution its links were computed by, and of the reader its documents were read by.
-META_KEY = re.compile(r"(schema|vectors|encoder|rewrite|cutter:\d+|header:\d+|pass:\d+|links:\d+|pages:\d+)\Z")
+META_KEY = re.compile(r"(schema|vectors|encoder|rewrite|cutter:\d+|header:\d+|pass:\d+|links:\d+|pages:\d+|born)\Z")
+# The memory a pass's own pages may take before they are written: up to there, whoever reads the store meanwhile reads
+# it as it was before the pass, and waits for its commit alone; past it, SQLite holds the readers off until the end.
+SPILL_BYTES = 256 * 1024 * 1024
 # The longest value the meta table keeps: the active encoder's card, as stored (``encoder_value``), is the longest.
 MAX_VALUE = 4096
 
@@ -196,6 +232,8 @@ class Store:
         opened and nothing written, no lock taken."""
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA secure_delete = ON")
+        page = int(self.db.execute("PRAGMA page_size").fetchone()[0])
+        self.db.execute(f"PRAGMA cache_spill = {SPILL_BYTES // page}")
         held = self._version()
         if held is not None and held > SCHEMA_VERSION:
             raise StoreError(f"the store is at schema {held}, this code reads {SCHEMA_VERSION} and before")
@@ -248,6 +286,8 @@ class Store:
         # (A store of schema 1 whose move stopped at 2 or 3 never had the vectors' table.)
         self.db.executescript(SCHEMA)
         self.db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
+        if held is None:
+            self.db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('born', ?)", (secrets.token_hex(8),))
         self.db.commit()
 
     def _rollback_journal(self):
@@ -321,6 +361,16 @@ class Store:
     def close(self):
         self.db.close()
 
+    def share_matrices(self, held):
+        """The matrices its searchers read kept in ``held``, which outlives this connection."""
+        self.matrices = held
+
+    def check(self):
+        """Every page of the file read: a StoreError says the first that is not a database's any more."""
+        found = self.db.execute("PRAGMA quick_check(1)").fetchone()[0]
+        if found != "ok":
+            raise StoreDamaged(f"{self.path} is damaged: {found}")
+
     def begin(self):
         """The store's write lock taken now (``BEGIN IMMEDIATE``), before a pass reads what it will change: a store
         another connection or process writes refuses it, once the connection's wait is over (``StoreBusy``), nothing
@@ -362,6 +412,12 @@ class Store:
                 self.db.rollback()
                 logger.warning("mycelium: the store was rewritten and its rewrite stays owed (%s)", exc)
             return True
+
+    def sources_back(self, rows):
+        """The sources another store told, (name, root, kind, sensitivity) each, named in this one with no file of
+        theirs: what was secret is secret before its next pass."""
+        for name, root, kind, sensitivity in rows:
+            self.source(name, root, kind, sensitivity)
 
     def source(self, name, root, kind="folder", sensitivity=None, commit=True):
         """The id of the source ``name``, made if new (private unless a sensitivity is named); a known name keeps its
@@ -516,6 +572,11 @@ class Store:
         changes, the encoder's card."""
         sources = tuple(self.db.execute("SELECT id, generation, sensitivity FROM source ORDER BY id"))
         return sources, self.meta("vectors"), self.meta("encoder")
+
+    def mark(self):
+        """What this store was given when it was made, another's never the same; None for one made before."""
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'born'").fetchone()
+        return row[0] if row else None
 
     def active_encoder(self):
         """{key, card} of the encoder whose vectors the dense stage reads, or None."""

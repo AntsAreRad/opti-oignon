@@ -35,6 +35,10 @@ export const WORDS: Record<string, string> = {
 	project_left: 'Project context: {files} left to the knowledge base',
 	project_lexical_left:
 		'Project context: the search ran past {s} s, names and full text answered, {files} left to the knowledge base',
+	project_updating: 'Project context: its index is being updated, no project passage this time',
+	project_words: 'Project context: the search by meaning gave nothing, names and full text answered',
+	project_words_left:
+		'Project context: the search by meaning gave nothing, names and full text answered, {files} left to the knowledge base',
 	project_left_out: 'Project context left out: no room in the window',
 	project_withheld: 'Project context withheld: nothing could wrap it as data, no project passage',
 	excerpts_pasted: '{shown} of {total} parts of the pasted document shown',
@@ -174,6 +178,13 @@ const PROJECT_SAID: readonly [RegExp, string, ((match: RegExpMatchArray) => Valu
 		'project_lexical_left',
 		(m) => ({ s: m[1], files: files(m[2]) }),
 	],
+	[/^the project's index is being updated: no project passage in this turn, [a-z ]+$/, 'project_updating'],
+	[/^the search by meaning gave nothing: names and full text answered$/, 'project_words'],
+	[
+		/^the search by meaning gave nothing: names and full text answered; the project holds (\d+) file\(s\) its Mycelium store does not \([\s\S]*\): those are left to the knowledge base$/,
+		'project_words_left',
+		(m) => ({ files: files(m[1]) }),
+	],
 ];
 
 function projectSaid(said: string): Line | null {
@@ -200,6 +211,9 @@ const PROJECT_FORMS: Record<string, readonly string[]> = {
 	lexical: ['s'],
 	left: ['files'],
 	lexical_left: ['s', 'files'],
+	updating: [],
+	words: [],
+	words_left: ['files'],
 };
 
 /** The largest count or number of seconds a kept fact may hold: anything past it is not the facts' shape. */

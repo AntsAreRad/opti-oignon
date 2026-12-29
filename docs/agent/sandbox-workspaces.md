@@ -20,6 +20,16 @@ the launch is refused rather than run unfiltered, and if bwrap itself is
 unavailable, strict mode refuses execution entirely -- the sandbox never
 silently degrades to the host.
 
+The memory is limited twice: each process, and, where a systemd user session
+runs, the command and all it starts together (4 GiB,
+`limit_total_memory_bytes`). A workspace that is not encrypted on the disk
+lives under `/tmp`, usually memory: a command that brings it past 2 GiB
+(`plain_limit_bytes`) is ended and says so.
+
+What the model reads of a command is meant to let it go on: of a long output,
+the start and the end, with the number of bytes left out between them; of a
+command that ran out of time, what it had printed until then.
+
 ## The manager
 
 The sandbox panel lists workspaces with their age, running state, and

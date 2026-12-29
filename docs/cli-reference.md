@@ -214,7 +214,7 @@ written: take it from `/open`. A check kept in the app is not run on an empty st
 | `/go` | Do the last plan |
 | `/continue [MORE]` | Go on from where the last task stopped before its end, in a new conversation, with the same copy; `MORE` is added to the task |
 | `/notes` | What the agent noted in this workspace; `/notes drop N` takes line N back |
-| `/index` | Let the agent search the whole folder through its Mycelium: the files the copy was made of are indexed, and the index follows the folder each time it is opened; `/index forget` removes it |
+| `/index` | Let the agent search the whole folder through its Mycelium: the files the copy was made of are indexed, and the index follows the folder each time it is opened. It names what it left out and why, goes on by itself when the search by meaning had to wait, and makes a damaged index again; `/index forget` removes it |
 | `/write PROJECT: ABOUT` | Plan a long document, write it section by section from the project's files, those not indexed yet being indexed first if you say yes, and show the sentences their source does not bear out, with what the source says: the first twelve in full, all of them marked in the page; saved in your folder if you say yes. `/write` alone lists the projects, `/write PROJECT` its documents, `/write PROJECT N` goes on with one |
 | `/undo` | Put the copy back as it was before the last task |
 | `/check COMMAND` | Set the check; `/check off` removes it |

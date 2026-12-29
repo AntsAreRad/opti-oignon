@@ -108,7 +108,7 @@ def index(project_id, paths, vectors=True):
     except encoder.VectorError as exc:
         return _left(project_id, f"not indexed, the Mycelium's settings are refused ({type(exc).__name__})")
     try:
-        store = place.open_to_write(corpus)
+        store, _remade = place.open_sound(corpus)
     except Exception as exc:  # noqa: BLE001 - a key, a sealed file, a full disk: named, nothing indexed
         return _left(project_id, f"not indexed, it could not be opened ({type(exc).__name__})")
     left = []
@@ -121,7 +121,7 @@ def index(project_id, paths, vectors=True):
         if counts.get("unreadable"):
             left += _left(project_id, f"{counts['unreadable']} file(s) not read, the next pass reads them again")
         if counts.get("keys"):
-            left += _left(project_id, f"{counts['keys']} file(s) hold a private key: never indexed")
+            left += _left(project_id, f"{counts['keys']} file(s) hold a private key or a token: never indexed")
         left += _rewritten(store, project_id)
         if vectors and settings.enabled:
             left += _vectors(indexer, settings, project_id)
