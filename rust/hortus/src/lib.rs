@@ -16,14 +16,23 @@
 
 extern crate alloc;
 
+pub mod flora;
+pub mod fruit;
+pub mod fungi;
 pub mod garden;
+pub mod ginkgo;
 pub mod ground;
+pub mod guests;
 pub mod insects;
 pub mod life;
 pub mod light;
+pub mod onion;
 pub mod plot;
+pub mod pollen;
 pub mod protocol;
+pub mod saplings;
 pub mod sky;
+pub mod year;
 
 pub use protocol::call;
 

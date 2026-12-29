@@ -3,7 +3,7 @@ fn main() {
     let arg = |k: usize, d: i64| std::env::args().nth(k).map_or(d, |n| n.parse().unwrap());
     let world = World::new(&[arg(1, 1) as u8; 32], &[0; 16], false).unwrap(); let years = arg(2, 3);
     let mut g = Garden::opened(&world, 20454).unwrap(); let start = std::time::Instant::now();
-    let mut m = (0, Ledger::default(), [0i64; 17], [0i64; 2]);
+    let mut m = (0, Ledger::default(), [0i64; 23], [0i64; 2]);
     let lawn: Vec<usize> = (0..CELLS).filter(|c| world.plot.kind[*c] == Kind::Lawn).collect();
     let uncut: Vec<usize> = (0..CELLS).filter(|c| world.plot.kind[*c] == Kind::Uncut).collect();
     println!("lawn {} uncut {}", lawn.len(), uncut.len());
@@ -18,7 +18,7 @@ fn main() {
             println!("{} rain {:3} | lawn {:3} mm green {:3}% moss {:2}% water {:3}% | long {:3} mm | litter {:3} | worms {} + {} | came {} took {:?} shel {} fled {} died {} heir {} mown {} | fed {:?} knows {:?}", (day - 20454) % 365 / 30 + 1, m.1.fell / 768000,
                 mean(&lawn, &|c| t[c].height()), mean(&lawn, &|c| t[c].green * 100 / 65536), mean(&lawn, &|c| t[c].moss * 100 / 65536), mean(&lawn, &|c| ground::moisture(Kind::Lawn, &g.ground.cells[c], 1) * 100 / 65536),
                 mean(&uncut, &|c| t[c].height()), mean(&lawn, &|c| t[c].litter / 16), all, young, m.2[0], m.3, m.2[2], m.2[3], m.2[5], m.2[6], m.2[7], g.life.birds.map(|b| b.fed), g.life.birds.map(|b| b.knows));
-            m = (0, Ledger::default(), [0; 17], [0; 2]);
+            m = (0, Ledger::default(), [0; 23], [0; 2]);
         }
     }
     println!("{:?} for {years} years", start.elapsed());

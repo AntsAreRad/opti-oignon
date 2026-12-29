@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 
 use allium::rng;
 
+use crate::fruit::{self, Fruit};
 use crate::ground::{self, Air, Ground};
 use crate::plot::{Kind, Plot, CELLS, WIDE};
 use crate::sky::{self, ONE};
@@ -51,6 +52,8 @@ const BIRD_TAKES: u64 = 13;
 const BIRD_DIES: u64 = 14;
 const BIRD_HEIR: u64 = 15;
 const BIRD_PLACE: u64 = 16;
+const BIRD_FRUIT: u64 = 17;
+const BIRD_GENES: u64 = 18;
 
 /// What grows and crawls on one square.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +101,8 @@ pub struct Bird {
     /// The day an heir takes the place, or 0 while the bird lives.
     pub gone: i64,
     pub place: Where,
+    /// Two copies of the gene of boldness, 0 or 1 each, one from each parent: how soon it is used to a new thing.
+    pub bold: [i64; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +124,30 @@ pub enum Deed {
     Ended,
     Fell,
     Scythed,
+    /// A plant came into leaf, flower or fruit.
+    Opened,
+    /// The frost took some of the apple's blossom.
+    Nipped,
+    /// The last petal is down: apples have set, or hardly one.
+    Set,
+    Barren,
+    /// A bird at a fallen apple, a bird at the elder's berries.
+    Pecked,
+    Berried,
+    /// Something came up that nobody planted.
+    Arrived,
+    /// Bees began a nest.
+    Nested,
+    /// Mushrooms came up.
+    Fruited,
+    /// The hedgehog went to its winter's sleep, or came out of it.
+    Slept,
+    Woke,
+    /// The thrush broke a snail on her stone.
+    Smashed,
+    /// The onion put up the stem of its flowers; its leaves lay down.
+    Rose,
+    Laid,
 }
 
 /// Something that happened: when in the day, who, what, and on which square.
@@ -135,6 +164,11 @@ pub struct Life {
     pub turf: Vec<Turf>,
     pub birds: [Bird; BIRDS],
     pub next: i64,
+}
+
+/// A copy of the gene of boldness as the birds around have it: four in ten are of the bold kind.
+fn around(chance: &Chance, who: usize, copy: usize) -> i64 {
+    i64::from(chance.at(BIRD_GENES, who, 100 + copy) < 26000)
 }
 
 fn grassy(kind: Kind) -> bool {
@@ -184,18 +218,22 @@ impl Life {
                 young: 0,
             }
         }).collect();
-        let bird = |number| Bird { number, fed: 700, knows: 0, gone: 0, place: Where::Away };
+        let bird = |number: i64| Bird { number, fed: 700, knows: 0, gone: 0, place: Where::Away, bold: [0, 1].map(|copy| around(&chance, number as usize, copy)) };
         Life { turf, birds: [bird(1), bird(2), bird(3), bird(4)], next: 5 }
     }
 
     /// The day opens: who died in the night, who takes the place.
     pub fn dawn(&mut self, day: i64, chance: &Chance, events: &mut Vec<Event>) {
         for who in 0..BIRDS {
+            let mate = self.birds[who ^ 1].bold;
             let bird = &mut self.birds[who];
             bird.place = Where::Away;
             if bird.gone > 0 {
                 if day >= bird.gone {
-                    *bird = Bird { number: self.next, fed: 600, knows: 0, gone: 0, place: Where::Away };
+                    // As often as not a young one of the pair, with a copy from each; else one from around.
+                    let of = |copy: usize| chance.below(2, BIRD_GENES, who, copy) as usize;
+                    let bold = if of(0) == 0 { [bird.bold[of(1)], mate[of(2)]] } else { [3, 4].map(|copy| around(chance, who, copy)) };
+                    *bird = Bird { number: self.next, fed: 600, knows: 0, gone: 0, place: Where::Away, bold };
                     self.next += 1;
                     events.push(Event { minute: 0, who, deed: Deed::Heir, cell: 0 });
                 }
@@ -210,15 +248,16 @@ impl Life {
         }
     }
 
-    /// A quarter of an hour of the birds' day; `feast` is what else than worms lies on the ground.
+    /// A quarter of an hour of the birds' day; `feast` is what else than worms and fruit lies on the ground.
     #[allow(clippy::too_many_arguments)]
-    pub fn quarter(&mut self, plot: &Plot, ground: &Ground, air: &Air, chance: &Chance, quarter: usize, feast: i64, events: &mut Vec<Event>) {
+    pub fn quarter(&mut self, plot: &Plot, ground: &Ground, air: &Air, chance: &Chance, quarter: usize, feast: i64, fruit: &mut Fruit, events: &mut Vec<Event>) {
         let minute = quarter as i64 * 15;
         let (rise, set) = sky::Sky::sun_up(air.now);
         let up = minute >= rise - 30 && minute < set + 20;
         let falls = air.quarters[quarter];
         let night = minute < rise - 30 || minute > set + 20;
         let stake = plot.beds[plot.onion];
+        let foot = fruit::foot(plot);
         for who in 0..BIRDS {
             if self.birds[who].gone > 0 {
                 continue;
@@ -240,13 +279,24 @@ impl Life {
             match bird.place {
                 Where::Away => {
                     bird.fed = (bird.fed + chance.below(2 * (6 + cold) + 4, BIRD_TAKES, who, quarter)).min(1000);
-                    let out = self.offered(plot, ground, night, falls, chance, quarter / 4) + feast;
+                    let out = self.offered(plot, ground, night, falls, chance, quarter / 4) + feast + fruit.feast();
                     let hunger = 1300 - bird.fed;
                     let rate = if crow { 3 } else { 9 };
                     let odds = (rate * hunger * (20 + out.min(60)) / 40).min(20000) / if falls >= 8 { 6 } else { 1 };
                     if chance.at(BIRD_COMES, who, quarter) < odds {
-                        let cell = self.lands(plot, chance, who, quarter, stake, bird.knows);
-                        if let Some(cell) = cell {
+                        let taste = chance.at(BIRD_FRUIT, who, quarter);
+                        let cell = if fruit.fallen > 0 && taste < 26000 && apart(foot, stake) > shy(who, bird.knows) {
+                            Some(foot)
+                        } else {
+                            self.lands(plot, chance, who, quarter, stake, bird.knows)
+                        };
+                        if !crow && fruit.berries > 0 && taste > 45000 {
+                            // It eats in the elder and stays in the leaves.
+                            fruit.berries -= fruit.berries.min(8);
+                            bird.fed = (bird.fed + 80).min(1000);
+                            bird.place = Where::Hedge;
+                            events.push(say(Deed::Berried, crate::insects::elder(plot)));
+                        } else if let Some(cell) = cell {
                             bird.place = Where::Ground(cell);
                             events.push(say(Deed::Came, cell));
                         }
@@ -289,8 +339,15 @@ impl Life {
                                 events.push(say(Deed::Took, there));
                             }
                         }
+                        if let Where::Ground(here) = bird.place {
+                            if fruit.fallen > 0 && apart(here, foot) <= 2 && chance.at(BIRD_FRUIT, who, 1000 + quarter) < 45000 {
+                                fruit.fallen -= fruit.fallen.min(3);
+                                bird.fed = (bird.fed + if crow { 35 } else { 60 }).min(1000);
+                                events.push(say(Deed::Pecked, foot));
+                            }
+                        }
                         // The stake at its name is a new thing only for so long; seen from the lawn, it wears off, fast then slowly.
-                        bird.knows += ((1000 - bird.knows) * 16 + chance.at(BIRD_STEPS, who, 1000 + quarter)) >> 16;
+                        bird.knows += ((1000 - bird.knows) * [12, 16, 22][(bird.bold[0] + bird.bold[1]).clamp(0, 2) as usize] + chance.at(BIRD_STEPS, who, 1000 + quarter)) >> 16;
                         let leaves = 5000 + bird.fed * 16;
                         if chance.at(BIRD_GOES, who, quarter) < leaves {
                             events.push(say(Deed::Left, 0));
@@ -374,7 +431,7 @@ pub fn shy(who: usize, knows: i64) -> i64 {
 }
 
 /// A square beside `cell` that is not gravel nor hedge, by a draw; itself when there is none that way.
-fn step(plot: &Plot, cell: usize, draw: i64) -> usize {
+pub fn step(plot: &Plot, cell: usize, draw: i64) -> usize {
     let (dx, dy) = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)][(draw & 7) as usize];
     let (x, y) = ((cell % WIDE) as i64 + dx, (cell / WIDE) as i64 + dy);
     if x < 0 || y < 0 || x >= WIDE as i64 || y >= (CELLS / WIDE) as i64 {

@@ -138,7 +138,7 @@ fn gv4_the_earth_darkens_and_pales() {
 }
 
 /// GV5 -- RAIN BRINGS THE WORMS UP AND THE WORMS BRING THE BIRDS DOWN: a worm is taken far oftener by the hour on days
-/// after rain than in a dry spell, and every worm taken is one worm less.
+/// after rain than in a dry spell, and every worm taken is one worm less, whoever took it.
 #[test]
 fn gv5_rain_worms_and_birds() {
     let (mut damp, mut dry, mut damp_days, mut dry_days) = (0, 0, 0, 0);
@@ -150,10 +150,12 @@ fn gv5_rain_worms_and_birds() {
             let held: i64 = garden.life.turf.iter().map(|turf| turf.worms).sum();
             let kept = garden.numbers();
             let events = whole(&world, &mut garden);
-            let took = events.iter().filter(|event| event.deed == Deed::Took).count() as i64;
+            // The day's last quarter is lived after the count.
+            let taken = |birds: bool| events.iter().filter(|event| event.deed == Deed::Took && event.minute < 1425 && (!birds || event.who < BIRDS)).count() as i64;
+            let took = taken(true);
             let mut late = Garden::from_numbers(&kept).expect("its numbers");
             late.until(&world, 95).expect("the evening");
-            assert_eq!(held - took, late.life.turf.iter().map(|turf| turf.worms).sum::<i64>(), "a worm made or lost by day");
+            assert_eq!(held - taken(false), late.life.turf.iter().map(|turf| turf.worms).sum::<i64>(), "a worm made or lost by day");
             let water = ground::moisture(Kind::Lawn, &garden.ground.cells[at(16, 8)], 1);
             if now.mean > 60 && water > ONE * 8 / 10 {
                 damp += took;
@@ -191,7 +193,7 @@ fn gv6_downpour_crow_and_stake() {
                         assert!(event.who < CROW);
                         fled += 1;
                     }
-                    Deed::Came | Deed::Took => {
+                    Deed::Came | Deed::Took if event.who < BIRDS => {
                         assert!(falls[event.minute as usize / 15] < 8 || event.deed == Deed::Came);
                         let away = (event.cell % WIDE).abs_diff(stake % WIDE).max((event.cell / WIDE).abs_diff(stake / WIDE)) as i64;
                         // What it knew this morning, and at most a day more.

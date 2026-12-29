@@ -1550,6 +1550,21 @@ fail_under = 0
 # its assertions on nine. gr4 asks the routes of the index under a session that
 # names no owner: ma15 runs it whole under the owner's, and holds what another
 # session is shown. They stay in the tree word for word.
+#
+# vh8 read whether the core gives the interpreter's lock away from the pace of
+# another thread, a quarter of its own at least: a hosted machine with few
+# cores gave it 22 to 23 hundredths, three runs out of six. vh10 in the same
+# file reads the lock itself, without a clock. It stays word for word.
+#
+# gm3 of tests/test_garden_room_contracts.py read where the crescent drawn in
+# the plot's sky stands. That sky has no moon now: the true one hangs in the
+# plot's own air, and jl13 of tests/test_garden_life_contracts.py holds that no
+# tree, no ground and no word is on it. Its other case stays. gm1 of the same
+# file never let a drawing be smaller in a low window than in one that says
+# nothing of its height, so the tops of the plot's trees were cut there: gm5 has
+# the plot whole and keeps the rest for the other views.
+# gp4 of the garden's page held a page with no sky by day. The light page has one,
+# on charcoal; gm10 of the garden's room holds it, and all that gp4 held beside.
 
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
@@ -2158,4 +2173,8 @@ addopts = """
     --deselect=tests/test_mycelium_repairs_contracts.py::test_mr10_the_cutters_version
     --deselect=tests/test_project_facts_contracts.py::test_pq4_the_two_tables_agree
     --deselect=tests/test_mycelium_growth_contracts.py::test_gr4_the_routes_read_and_never_write
+    --deselect=tests/test_mycelium_value_contracts.py::test_vh8_the_core_lets_other_threads_run_while_it_learns
+    --deselect=tests/test_garden_room_contracts.py::test_gm3_the_moon_crosses_no_word[sky_crescent]
+    --deselect=tests/test_garden_room_contracts.py::test_gm1_a_taller_page_shows_a_larger_drawing
+    --deselect=tests/test_garden_page_contracts.py::test_gp4_the_page_has_no_band
 """

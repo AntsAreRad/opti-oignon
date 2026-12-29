@@ -16,32 +16,35 @@ use alloc::vec::Vec;
 
 use allium::ocj::{self, obj, refused, s, Refused, Value};
 
+use crate::fruit::{flowers, BEAKFULS};
 use crate::garden::{Garden, World, NUMBERS};
+use crate::flora::{self, PATCHES};
 use crate::ground;
+use crate::guests;
 use crate::insects;
 use crate::life::{Deed, Event, Where};
-use crate::plot::{self, CELLS};
+use crate::plot::{self, Leaf, CELLS};
 use crate::sky::{self, Sky, ONE};
 
 const OPS: [&str; 7] = ["engine", "live", "look", "moon", "open", "plot", "sky"];
-const MAX_BYTES: usize = 1 << 20;
+pub const MAX_BYTES: usize = 1 << 20;
 const MAX_DAYS: i64 = 400;
 const MAX_TIMES: usize = 1024;
 
-type Answer = Result<Value, Refused>;
+pub type Answer = Result<Value, Refused>;
 
-fn bad(detail: &str) -> Refused {
+pub fn bad(detail: &str) -> Refused {
     refused("bad_request", String::from(detail))
 }
 
-fn int(request: &Value, name: &str) -> Result<i64, Refused> {
+pub fn int(request: &Value, name: &str) -> Result<i64, Refused> {
     match request.get(name) {
         Some(Value::Int(n)) => Ok(*n),
         _ => Err(bad(name)),
     }
 }
 
-fn flag(request: &Value, name: &str) -> Result<bool, Refused> {
+pub fn flag(request: &Value, name: &str) -> Result<bool, Refused> {
     match request.get(name) {
         Some(Value::Bool(on)) => Ok(*on),
         None => Ok(false),
@@ -113,7 +116,7 @@ fn op_moon(request: &Value) -> Answer {
     Ok(obj(alloc::vec![(String::from("moon"), Value::Arr(out))]))
 }
 
-fn world(request: &Value) -> Result<World, Refused> {
+pub fn world(request: &Value) -> Result<World, Refused> {
     let held = World::new(&bytes(request, "seed")?, &bytes(request, "id")?, flag(request, "south")?);
     held.ok_or_else(|| refused("engine_panic", String::from("tables")))
 }
@@ -128,7 +131,7 @@ fn written(garden: &Garden) -> Result<Value, Refused> {
     Ok(Value::Str(ocj::hex(&held)))
 }
 
-fn read(request: &Value) -> Result<Garden, Refused> {
+pub fn read(request: &Value) -> Result<Garden, Refused> {
     let held = match request.get("state") {
         Some(Value::Str(text)) if ocj::is_hex(text, 8 * NUMBERS) => ocj::from_hex(text),
         _ => None,
@@ -159,6 +162,20 @@ fn events(held: &[Event]) -> Value {
             Deed::Ended => 14,
             Deed::Fell => 15,
             Deed::Scythed => 16,
+            Deed::Opened => 17,
+            Deed::Nipped => 18,
+            Deed::Set => 19,
+            Deed::Barren => 20,
+            Deed::Pecked => 21,
+            Deed::Berried => 22,
+            Deed::Arrived => 23,
+            Deed::Nested => 24,
+            Deed::Fruited => 25,
+            Deed::Slept => 26,
+            Deed::Woke => 27,
+            Deed::Smashed => 28,
+            Deed::Rose => 29,
+            Deed::Laid => 30,
         };
         ints(&[event.minute, event.who as i64, deed, event.cell as i64])
     }).collect())
@@ -203,8 +220,12 @@ fn op_look(request: &Value) -> Answer {
     if !(0..96).contains(&quarter) {
         return Err(bad("quarter"));
     }
+    let bees = garden.bees(&world, quarter as usize).ok_or_else(|| bad("day"))?;
     // The quarter under way is counted, but never the midnight that closes the day.
     let passed = garden.until(&world, (quarter as usize + 1).min(95)).ok_or_else(|| bad("day"))?;
+    let year = garden.in_year(&world).ok_or_else(|| bad("day"))?;
+    let place = world.sky.place(garden.day).ok_or_else(|| bad("day"))?;
+    let leaves = [Leaf::Elder, Leaf::Hazel, Leaf::Apple].map(|leaf| year.leaf(leaf, place) * 100 / 256);
     let of = |number: &dyn Fn(usize) -> i64| ints(&(0..CELLS).map(number).collect::<Vec<i64>>());
     let (cells, turf, kinds) = (&garden.ground.cells, &garden.life.turf, &world.plot.kind);
     let birds = garden.life.birds.iter().map(|bird| {
@@ -220,21 +241,61 @@ fn op_look(request: &Value) -> Answer {
     let nests = small.colonies.iter().zip(&small.above).filter(|(nest, _)| nest.place > 0 && nest.workers > 0).map(|(nest, above)| {
         ints(&[nest.cell() as i64, nest.workers, *above, nest.trail >> 8])
     }).collect();
+    let ginkgos = garden.ginkgos.iter().filter(|one| one.place > 0).map(|one| {
+        ints(&[one.cell() as i64, garden.day - one.since, one.tall(garden.day), year.leaf(Leaf::Ginkgo, place) * 100 / 256])
+    }).collect();
+    let now = world.sky.day(garden.day).ok_or_else(|| bad("day"))?;
+    let dark = guests::night(&now, quarter * 15);
+    let cell = |place: Where| if let Where::Ground(cell) = place { cell as i64 } else { -1 };
+    let (flora, pollen, who) = (&garden.flora, &garden.pollen, &garden.guests);
+    let standing = (0..PATCHES).filter(|slot| flora.patches[*slot].place > 0);
+    let blooms = standing.clone().map(|slot| {
+        let (one, open) = (&flora.patches[slot], flora.open(slot, &year, place, garden.day));
+        ints(&[one.cell() as i64, flora::kind_of(slot) as i64, (open * 100 + 255) / 256, one.size * 100 / flora::FULL, one.genes[0], one.genes[1], one.genes[2]])
+    }).collect();
+    let visitors = standing.filter(|slot| pollen.now[*slot].iter().any(|here| *here > 0)).map(|slot| {
+        let here = pollen.now[slot];
+        ints(&[flora.patches[slot].cell() as i64, flora::kind_of(slot) as i64, here[0], here[1], here[2], here[3]])
+    }).collect();
+    let mushrooms = garden.troops.iter().filter(|one| one.place > 0).map(|one| {
+        ints(&[one.cell() as i64, one.cap(&world.plot) as i64, one.caps, one.grown(garden.day)])
+    }).collect();
+    let saplings = garden.saplings.iter().filter(|one| one.place > 0).map(|one| ints(&[one.cell() as i64, one.kind, one.tall])).collect();
+    let evening = if quarter < 48 { garden.day - 1 } else { garden.day };
+    let young = if who.behind(evening) { who.young } else { 0 };
+    let onion = garden.onion.numbers();
     let queens = small.queens.iter().map(|queen| queen.cell as i64).collect::<Vec<i64>>();
     Ok(obj(alloc::vec![
         (String::from("ants"), Value::Arr(nests)),
         (String::from("aphids"), Value::Int(small.aphids)),
+        (String::from("apples"), ints(&[garden.fruit.apples, (garden.fruit.fallen + BEAKFULS - 1) / BEAKFULS])),
+        (String::from("bees"), Value::Bool(bees)),
+        (String::from("berries"), Value::Int(garden.fruit.berries)),
         (String::from("birds"), Value::Arr(birds)),
+        (String::from("blossom"), Value::Int(year.blossom(place) * flowers(garden.fruit.last) / 2560)),
         (String::from("day"), Value::Int(garden.day)),
         (String::from("elder"), Value::Int(insects::elder(&world.plot) as i64)),
         (String::from("events"), events(&passed.events)),
+        (String::from("flowers"), Value::Arr(blooms)),
+        (String::from("ginkgos"), Value::Arr(ginkgos)),
+        (String::from("glowing"), Value::Int(if dark { guests::glowing(&now, place) } else { 0 })),
         (String::from("green"), of(&|k| turf[k].green * 100 / ONE)),
+        (String::from("hedgehog"), ints(&[cell(who.place), young, who.asleep])),
         (String::from("height"), of(&|k| turf[k].height())),
         (String::from("ladybirds"), Value::Int(small.ladybirds)),
+        (String::from("leaves"), ints(&leaves)),
+        (String::from("mushrooms"), Value::Arr(mushrooms)),
         (String::from("moss"), of(&|k| turf[k].moss * 100 / ONE)),
+        (String::from("nest"), ints(&[pollen.nest - 1, pollen.workers, pollen.holes - 1, pollen.females])),
+        // Its phase, its leaves, its bulb in hundredths, whether its stem is up or its flowers open.
+        (String::from("onion"), ints(&[onion[0], onion[3] / 1000, onion[4] / 10, onion[6]])),
         (String::from("pond"), of(&|k| cells[k].pond / 100)),
         (String::from("queens"), ints(&queens)),
+        (String::from("saplings"), Value::Arr(saplings)),
+        (String::from("snails"), ints(&[who.snails, who.shells])),
         (String::from("snow"), of(&|k| cells[k].snow / 100)),
+        (String::from("thrush"), Value::Bool(who.thrush == Where::Hedge)),
+        (String::from("visitors"), Value::Arr(visitors)),
         // The bare face of the earth: 0 bone dry, 100 when it has drained, more when it shines.
         (String::from("wet"), of(&|k| ground::moisture(kinds[k], &cells[k], 0) * 100 / ONE)),
         (String::from("worms"), of(&|k| turf[k].worms)),
@@ -263,7 +324,12 @@ fn answer(data: &[u8]) -> Answer {
 
 /// Answer one request.
 pub fn call(data: &[u8]) -> Vec<u8> {
-    let answered = answer(data).and_then(|value| ocj::emit(&value));
+    said(answer(data))
+}
+
+/// An answer, or a refusal by name, as bytes.
+pub fn said(answer: Answer) -> Vec<u8> {
+    let answered = answer.and_then(|value| ocj::emit(&value));
     answered.unwrap_or_else(|refusal| {
         let said = obj(alloc::vec![
             (String::from("detail"), Value::Str(refusal.detail)),

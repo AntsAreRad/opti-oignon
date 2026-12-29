@@ -1,0 +1,239 @@
+{
+ "about": "How much warmth opens each plant (base and sum in tenths of a degree, from a place of the year) and when leaves turn (day, mean warmth, days later in Q8 per tenth). Dates observed near Potsdam, 1961-2024, Deutscher Wetterdienst, CC BY 4.0; estimated ones are named. Observed: years, mean day and spread in tenths, 1991-2020.",
+ "estimated": [
+  "elder_leaf",
+  "hazel_leaf"
+ ],
+ "observed": {
+  "apple_flower": [
+   30,
+   117,
+   57
+  ],
+  "apple_leaf": [
+   30,
+   93,
+   80
+  ],
+  "ash_leaf": [
+   29,
+   120,
+   55
+  ],
+  "beech_leaf": [
+   29,
+   112,
+   50
+  ],
+  "birch_leaf": [
+   30,
+   104,
+   62
+  ],
+  "blackthorn_flower": [
+   29,
+   102,
+   86
+  ],
+  "dandelion_flower": [
+   30,
+   104,
+   75
+  ],
+  "elder_flower": [
+   30,
+   145,
+   74
+  ],
+  "elder_ripe": [
+   30,
+   234,
+   63
+  ],
+  "hawthorn_flower": [
+   30,
+   128,
+   72
+  ],
+  "hazel_flower": [
+   30,
+   44,
+   205
+  ],
+  "maple_flower": [
+   29,
+   101,
+   63
+  ],
+  "oak_leaf": [
+   30,
+   118,
+   61
+  ],
+  "pine_shoot": [
+   30,
+   125,
+   55
+  ],
+  "snowdrop_flower": [
+   30,
+   52,
+   136
+  ],
+  "spruce_shoot": [
+   30,
+   121,
+   47
+  ]
+ },
+ "opens": {
+  "apple_flower": [
+   50,
+   30,
+   1862
+  ],
+  "apple_leaf": [
+   0,
+   55,
+   1979
+  ],
+  "ash_leaf": [
+   40,
+   90,
+   1931
+  ],
+  "beech_leaf": [
+   40,
+   90,
+   1236
+  ],
+  "birch_leaf": [
+   30,
+   65,
+   1579
+  ],
+  "blackthorn_flower": [
+   20,
+   10,
+   2485
+  ],
+  "dandelion_flower": [
+   20,
+   25,
+   2395
+  ],
+  "elder_flower": [
+   40,
+   25,
+   5208
+  ],
+  "elder_leaf": [
+   0,
+   0,
+   1593
+  ],
+  "elder_ripe": [
+   0,
+   85,
+   23142
+  ],
+  "hawthorn_flower": [
+   50,
+   15,
+   2799
+  ],
+  "hazel_flower": [
+   0,
+   0,
+   933
+  ],
+  "hazel_leaf": [
+   20,
+   10,
+   1792
+  ],
+  "maple_flower": [
+   30,
+   55,
+   1439
+  ],
+  "oak_leaf": [
+   50,
+   80,
+   1552
+  ],
+  "pine_shoot": [
+   50,
+   50,
+   2379
+  ],
+  "snowdrop_flower": [
+   0,
+   30,
+   510
+  ],
+  "spruce_shoot": [
+   30,
+   60,
+   3076
+  ]
+ },
+ "sources": {
+  "Apfel.csv": "2d89751a6460aece96e3cd498b80a928256a87852dddefc69891a9acc948632b",
+  "Esche.csv": "e0e24760d43377f2b536824b1c5b1250ac72185848838112b30f9c57c84a1610",
+  "Fichte.csv": "940c9c4b329b37b5fc45bed0d8a9c198d54dbd128b0430038d6745e7ca356e5b",
+  "Haenge-Birke.csv": "943623761197a375490794cf3953c1b31f9b752c256dea054890f1f78f35084c",
+  "Hasel.csv": "6c8d3c017d2e621f2111fa76054c87d2cbd6b2b5af78ce785dc453f9d0701dd7",
+  "Kiefer.csv": "0d20c3d5e4291d34d855283ec3692b702f1760408d0aebc682555c51e2ef7034",
+  "Loewenzahn.csv": "bfba3114602d0268ea302608ec466f0f943ba58648ea47d62b521003373d136c",
+  "Rotbuche.csv": "788773e16bdf1f03f759d97abba65d937eed511c750998394e5c2e15b5aa408e",
+  "Schlehe.csv": "cbe627002699d0c1930f68b52edebc82ece25ca793b08d69d9e7dba407e16ffa",
+  "Schneegloeckchen.csv": "59ba25474a396b2d7a76f19e42b2dfd034eb01a26dc7bf44c6a160e057ba71b5",
+  "Schwarzer_Holunder.csv": "c903af9072adb1776d1de093288e30919a2eff4eabe9e16b8bd718924711c75e",
+  "Spitz-Ahorn.csv": "1722ef887aa80336b01df0c98d8a18fb1aa0f64cd10d47e4864645d783379919",
+  "Stiel-Eiche.csv": "1da33b987ea3f7ecd153e550a2dc92363a764ab0d5b9fb922dd530481a690351",
+  "Zweigriffliger_Weissdorn.csv": "3fee5d3e4db52d225b150caceef611e36bafea5e76c71343ff7a3fc23135b685",
+  "kl/tag.txt": "5060d95987ed3b16a7c0effca9ccd6d5bd20b953cb76d94e675ae82dc4087480"
+ },
+ "turns": {
+  "apple_fall": [
+   301,
+   168,
+   33
+  ],
+  "beech_fall": [
+   302,
+   168,
+   65
+  ],
+  "beech_turn": [
+   286,
+   163,
+   47
+  ],
+  "birch_fall": [
+   299,
+   168,
+   65
+  ],
+  "birch_turn": [
+   281,
+   163,
+   50
+  ],
+  "oak_fall": [
+   305,
+   168,
+   59
+  ],
+  "oak_turn": [
+   288,
+   163,
+   60
+  ]
+ },
+ "weeks": [
+  219,
+  270
+ ]
+}

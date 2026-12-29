@@ -19,10 +19,49 @@ package costs.
   crow sends them into the hedge. Black ants nest in it, fly on a warm afternoon after
   rain and keep the elder's aphids from the ladybirds; a young queen digs in the open,
   and a downpour may save her from a bird. The plot shows its ground, its birds and
-  its ants as they are now and tells the day so far; the beetle says a line of the sky when one is true.
+  its ants as they are now and tells the day so far; the beetle says a line of the sky when one is true, at the foot of the
+  plot, once it is asked: no band of words is left under the views (GM7).
   It is one garden for everybody until something is sown, follows from the date
   alone, and stores nothing (contracts JV1-JV9, JD1-JD6, JL1-JL8, GV1-GV9, GI1-GI6; AO4 gives
   way to JV9).
+- The garden has its year. Each plant opens when enough warmth has come, by laws fitted
+  on sixty-four years of the German weather service's field observers near Potsdam;
+  frost can take the apple's blossom, bees fly on the days they can, and apples and
+  elderberries feed the birds. Its wood, hedge, apple tree and elder are drawn at
+  random under a few rules, with a conifer in every wood, and very seldom a ginkgo
+  nobody planted comes up (contracts GY1-GY8, GZ1-GZ4, JL9).
+- The garden has its wild side. Eleven flowers open by the year's warmth, are visited
+  by honeybees, bumblebees, mining bees and hoverflies, set seed by it and sow
+  themselves, handing on when they open, how tall they are and their pale colour.
+  Mushrooms come up after the rain, a hedgehog walks by night and sleeps the winter,
+  some autumns with her young behind her, a song thrush breaks snails on its stone,
+  glow-worms light on warm nights, and seedlings come up from the trees near (contracts
+  WF1-WF4, WP1, WP2, WM1, WH1-WH3, WS1, WG1-WG3, JL11).
+- The plot is drawn as it is now, by day and by night: its trees through the year,
+  its flowers where they grow, its fruit, its snow, its animals where they are; the
+  page tells what is in flower and what came. By night the moon over it is the true
+  one, and the drawing stays in view while the lists are read (contracts VW1-VW8, JL10,
+  JL12, JL13, GM4). The trees are drawn to their tops and the plot is whole in any
+  window, the buttons of the views in a bubble over it (GM5, GM6; GM1 gives way, and
+  GM3 for the plot's sky). By night the sky goes into the ground dot by dot, along a
+  soft arc, and on the light page the garden stands on charcoal; the stars go down to
+  the foot of the page. The lists stand in a bubble of that ground (GM8-GM10; GP4,
+  which held a bare sky by day, gives way).
+- The garden cut open is drawn as it is now too: its earth pale and cracked in a dry
+  month, dark after rain, frozen as deep as the cold has gone; the worm, the ants and
+  their young, the young queen, the mining bees and the hedgehog where the season has
+  sent them. The page says in words how wet and how warm the earth is and who lives in
+  it (contracts VB1-VB6, JL14). The window looks out on the same plot, with its own
+  trees, its flowers and the rain of the moment, and the low branch is on the garden's
+  own apple tree (contracts VB7, VG1-VG5, JL15). What one view shows no other denies:
+  snow, fog, flowers, worms and ants go by the same rules in all four (contracts
+  VA1-VA6).
+- The onion of the garden has its year: leaves in spring, a bulb when the days are
+  long, leaves that lie down, a rest, new ones, a sleep through the winter, and every
+  other year a stem and a ball of flowers. It stands in its bed in every view, and takes
+  nothing from the garden. The beetle rolls its ball along the path on dry warm days,
+  climbs on it under the stars, and is below with it while the earth is cold; no
+  creature meets it (contracts ON1-ON3, VO1-VO5, JL16).
 - The componion's shape grows. Thirty-four genes each set a rule of growth within
   bounds, for its bulb, hat, leaves, beard and moustache, and its drawing comes of
   them: no list of shapes, no two alike, a plait now and then. Home shows a new

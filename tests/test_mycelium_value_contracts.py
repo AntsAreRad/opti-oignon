@@ -27,9 +27,12 @@ the head's shape; the reference in numpy does otherwise; both are held to the sa
     rows, more steps than the bound) or a strength beyond its bounds, refused by name.
   * VH7 -- THE CHANGELOG SAYS IT.
   * VH8 -- THE CORE LETS OTHER THREADS RUN WHILE IT LEARNS (review 1): it holds no interpreter lock in a fit.
+    Superseded by VH10: it read the lock from a pace, and a shared machine with few cores has another.
   * VH9 -- THE CORE REFUSES WHAT DOES NOT HOLD TOGETHER, BY ITSELF (review 1): handed straight, rows that are not whole
     rows, labels not one per row, a label neither 0 nor 1, a value not finite, a strength not positive, a head and
     rows of other traits: a ValueError, never a panic.
+  * VH10 -- A FIT GIVES THE LOCK AWAY: with an interpreter that takes the lock from nobody, another thread runs during a
+    fit.
 """
 import ast
 import json
@@ -51,6 +54,7 @@ BUDGET_S = {
     "test_vh7_the_changelog_says_the_value_head": 1.0,
     "test_vh8_the_core_lets_other_threads_run_while_it_learns": 4.0,
     "test_vh9_the_core_refuses_by_itself_what_does_not_hold_together": 1.0,
+    "test_vh10_a_fit_gives_the_lock_away": 3.0,
 }
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -339,6 +343,46 @@ def test_vh8_the_core_lets_other_threads_run_while_it_learns():
     worker.join()
     assert beside > 0.25 * alone, f"{beside:.0f} steps a second beside the fit against {alone:.0f} alone: the core held " \
         "the interpreter's lock"
+
+
+def test_vh10_a_fit_gives_the_lock_away():
+    """Read without a clock: the interpreter is told never to take the lock from a thread that runs, so another thread
+    goes on during a fit only if the core gave it away. A core that keeps it comes back to its own next line first."""
+    import sys
+    import threading
+    import time
+
+    core = _native()
+    rs = random.Random(8)
+    width, n = 24, 20000
+    x = [rs.gauss(0.0, 1.0) for _ in range(width * n)]
+    y = [1.0 if rs.random() < 0.3 else 0.0 for _ in range(n)]
+    held = sys.getswitchinterval()
+
+    def ran_beside():
+        said = []
+
+        def fit():
+            said.append("in")
+            core.value_fit(width, x, y, 1.0, value.MAX_STEPS)
+            said.append("out")
+
+        worker = threading.Thread(target=fit)
+        worker.start()
+        while not said:
+            time.sleep(0)
+        seen = list(said)
+        worker.join()
+        assert said == ["in", "out"]
+        return seen == ["in"]
+
+    sys.setswitchinterval(1000.0)
+    try:
+        # A machine may leave this thread asleep for a whole fit, never for twenty of them.
+        ran = any(ran_beside() for _ in range(20))
+    finally:
+        sys.setswitchinterval(held)
+    assert ran, "no other thread ran during a fit: the core held the interpreter's lock"
 
 
 def test_vh9_the_core_refuses_by_itself_what_does_not_hold_together():

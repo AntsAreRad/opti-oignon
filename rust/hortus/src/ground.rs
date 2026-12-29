@@ -14,8 +14,9 @@
 use alloc::vec::Vec;
 
 use crate::light;
-use crate::plot::{at, Kind, Leaf, Plot, CELLS, DEEP, WIDE};
+use crate::plot::{at, Crown, Kind, Leaf, Plot, CELLS, DEEP, WIDE};
 use crate::sky::{self, Day, Sky, ONE};
+use crate::year::Year;
 
 /// Water: for each layer, from the top, what it holds dry to a plant, when it has drained, and full.
 struct Soil {
@@ -88,10 +89,10 @@ pub struct Air<'a> {
 }
 
 impl<'a> Air<'a> {
-    pub fn over(plot: &Plot, held: &Sky, now: &'a Day, sine: &[i64]) -> Option<Air<'a>> {
+    pub fn over(crowns: &[Crown], held: &Sky, year: &Year, now: &'a Day, sine: &[i64]) -> Option<Air<'a>> {
         let place = held.place(now.day)?;
-        let (share, hours) = light::day(plot, now, place, held.south, sine);
-        Some(Air { now, quarters: held.showers(now), share, hours, crowned: crowned(plot, place), thirst: thirst(now) })
+        let (share, hours) = light::day(crowns, year, now, place, held.south, sine);
+        Some(Air { now, quarters: held.showers(now), share, hours, crowned: crowned(crowns, year, place), thirst: thirst(now) })
     }
 }
 
@@ -264,14 +265,14 @@ impl Ground {
 }
 
 /// How much of a square a crown in leaf stands over, in 256ths.
-fn crowned(plot: &Plot, place: i64) -> Vec<i64> {
+fn crowned(crowns: &[Crown], year: &Year, place: i64) -> Vec<i64> {
     let side = crate::plot::SIDE;
-    let out = |leaf: Leaf| leaf.out(place);
+    let out = |leaf: Leaf| year.leaf(leaf, place);
     (0..CELLS)
         .map(|cell| {
             let (x, y) = ((cell % WIDE) as i64 * side + side / 2, (cell / WIDE) as i64 * side + side / 2);
-            let over = |crown: &&crate::plot::Crown| (x - crown.x).pow(2) + (y - crown.y).pow(2) < crown.radius * crown.radius;
-            plot.crowns.iter().filter(over).map(|crown| out(crown.leaf)).max().unwrap_or(0)
+            let over = |crown: &&Crown| (x - crown.x).pow(2) + (y - crown.y).pow(2) < crown.radius * crown.radius;
+            crowns.iter().filter(over).map(|crown| out(crown.leaf)).max().unwrap_or(0)
         })
         .collect()
 }

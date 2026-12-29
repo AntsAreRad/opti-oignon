@@ -84,6 +84,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hortus_view"
+version = "0.1.0"
+dependencies = [
+ "allium",
+ "hortus",
+]
+
+[[package]]
 name = "indoc"
 version = "2.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -118,7 +126,7 @@ name = "oo_core"
 version = "0.11.0"
 dependencies = [
  "allium",
- "hortus",
+ "hortus_view",
  "pyo3",
  "sha2",
 ]

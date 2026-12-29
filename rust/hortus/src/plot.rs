@@ -29,7 +29,7 @@ pub enum Kind {
 }
 
 /// Something that keeps the light off: a crown, in centimetres.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crown {
     pub leaf: Leaf,
     pub x: i64,
@@ -39,38 +39,202 @@ pub struct Crown {
     pub top: i64,
 }
 
-/// Whose leaves they are: when they open and fall.
+/// Whose leaves they are: when they open and fall, and whether they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leaf {
     Elder,
     Hazel,
     Apple,
+    Hawthorn,
+    Blackthorn,
+    Holly,
+    Oak,
+    Hornbeam,
+    Beech,
+    Ash,
+    Maple,
+    Birch,
+    Aspen,
+    Pine,
+    Spruce,
+    Fir,
+    Yew,
+    Ginkgo,
 }
 
 impl Leaf {
-    /// The share of its full leaf on a day of the year of the northern half, in 256ths.
-    pub fn out(self, place: i64) -> i64 {
-        let (opens, full, turns, bare) = match self {
-            Leaf::Elder => (65, 110, 270, 315),
-            Leaf::Hazel => (85, 125, 275, 320),
-            Leaf::Apple => (100, 140, 285, 325),
-        };
-        if place < full {
-            ((place - opens) * 256 / (full - opens)).clamp(0, 256)
-        } else {
-            ((bare - place) * 256 / (bare - turns)).clamp(0, 256)
-        }
+    /// Green all the year.
+    pub fn stays(self) -> bool {
+        matches!(self, Leaf::Holly | Leaf::Pine | Leaf::Spruce | Leaf::Fir | Leaf::Yew)
     }
 }
 
+/// The wood beyond the pole fence: its kind, by the trees that rule it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wood {
+    Oak,
+    Mixed,
+    Ash,
+}
+
+/// A tree or a shrub, in centimetres; `grain` is what its drawing is drawn from, `size` in hundredths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tree {
+    pub kind: Leaf,
+    pub x: i64,
+    pub y: i64,
+    pub size: i64,
+    pub grain: i64,
+}
+
+/// What was drawn once, the day the garden began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The onion grows at the west end, and the whole plan is turned over with it.
+    pub turned: bool,
+    /// The wood runs along the whole fence, or stands behind its corner far from the onion.
+    pub corner: bool,
+    pub wood: Wood,
+    /// The neighbour's meadow is seen beyond the side fence.
+    pub meadow: bool,
+    pub trees: Vec<Tree>,
+    pub hedge: Vec<Tree>,
+    pub apple: Tree,
+    pub elder: Tree,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plot {
     pub kind: Vec<Kind>,
     /// The height of each square, in millimetres above the lowest a plot can have.
     pub height: Vec<i64>,
     pub crowns: Vec<Crown>,
+    pub plan: Plan,
     /// The four beds' squares, and which of them is the onion's.
     pub beds: [usize; 4],
     pub onion: usize,
+}
+
+/// From `low` to `high`, both possible.
+fn between(draw: &mut rng::Stream, low: i64, high: i64) -> i64 {
+    low + draw.below((high - low + 1) as u64) as i64
+}
+
+fn one_of<T: Copy>(draw: &mut rng::Stream, held: &[T]) -> T {
+    held[draw.below(held.len() as u64) as usize]
+}
+
+impl Plan {
+    /// The plan of a garden: everything that grows there is drawn, under a few rules. The wood stands beyond the pole
+    /// fence only, with a conifer in it so that no winter is bare; the hedge has a hazel and never the same shrub three
+    /// times running; the apple tree stands in the hedge's line and the elder on the onion's side of it, neither within
+    /// a metre of the onion's bed.
+    pub fn drawn(seed: &[u8; 32], turned: bool) -> Plan {
+        let mut draw = rng::Stream::new(&rng::key(seed, DOMAIN, &[2]), DOMAIN, 0);
+        let draw = &mut draw;
+        let corner = draw.below(10) >= 6;
+        let wood = match draw.below(100) {
+            0..=34 => Wood::Oak,
+            35..=74 => Wood::Mixed,
+            _ => Wood::Ash,
+        };
+        let meadow = draw.below(3) == 0;
+        let (tall, needles, most) = match wood {
+            Wood::Oak => ([Leaf::Oak, Leaf::Oak, Leaf::Oak, Leaf::Hornbeam], [Leaf::Pine, Leaf::Pine, Leaf::Yew], 2),
+            Wood::Mixed => ([Leaf::Beech, Leaf::Oak, Leaf::Beech, Leaf::Maple], [Leaf::Spruce, Leaf::Spruce, Leaf::Fir], 4),
+            Wood::Ash => ([Leaf::Ash, Leaf::Maple, Leaf::Ash, Leaf::Beech], [Leaf::Fir, Leaf::Yew, Leaf::Spruce], 2),
+        };
+        // The corner's grove stands far from the onion.
+        let reach = if corner { 310 } else { 800 };
+        let mut trees: Vec<Tree> = Vec::new();
+        let many = if corner { between(draw, 1, 2) } else { between(draw, 3, 4) };
+        for n in 0..many {
+            let x = (100 * n + between(draw, 20, 80)) * reach.min(700) / many / 100;
+            trees.push(Tree { kind: one_of(draw, &tall), x, y: between(draw, 672, 688), size: between(draw, 82, 115), grain: draw.below(997) as i64 });
+        }
+        let many = if corner { between(draw, 0, 1) } else { between(draw, 1, 3) };
+        for n in 0..many {
+            let kind = if draw.below(10) < 7 { Leaf::Birch } else { Leaf::Aspen };
+            let x = (100 * n + between(draw, 30, 70)) * reach / many / 100;
+            trees.push(Tree { kind, x, y: between(draw, 622, 634), size: between(draw, 85, 120), grain: draw.below(997) as i64 });
+        }
+        let want = if corner { [1, 1, 2][draw.below(3) as usize] } else { between(draw, most / 2, most) } as usize;
+        let mut green: Vec<Tree> = Vec::new();
+        for turn in 0..200 {
+            if green.len() == want {
+                break;
+            }
+            let (kind, x) = (one_of(draw, &needles), between(draw, 40, reach - 40));
+            // Never in a tall tree's trunk; the first finds its place even where the wood is full.
+            let free = trees.iter().all(|tree| tree.y < 660 || (tree.x - x).abs() >= 45);
+            if green.iter().all(|other| (other.x - x).abs() >= 125) && (free || turn > 150) {
+                green.push(Tree { kind, x, y: between(draw, 695, 720), size: between(draw, 80, 120), grain: draw.below(997) as i64 });
+            }
+        }
+        trees.append(&mut green);
+        if draw.below(100) < 55 {
+            trees.push(Tree { kind: Leaf::Holly, x: between(draw, 50, reach - 30), y: 675, size: between(draw, 80, 120), grain: draw.below(997) as i64 });
+        }
+        let mut hedge: Vec<Tree> = Vec::new();
+        let mut x = between(draw, 190, 240);
+        while x < 795 {
+            let kind = loop {
+                let kind = match draw.below(100) {
+                    0..=32 => Leaf::Hazel,
+                    33..=59 => Leaf::Hawthorn,
+                    60..=84 => Leaf::Blackthorn,
+                    _ => Leaf::Holly,
+                };
+                if hedge.len() < 2 || hedge[hedge.len() - 2..].iter().any(|other| other.kind != kind) {
+                    break kind;
+                }
+            };
+            hedge.push(Tree { kind, x, y: 575, size: 100, grain: draw.below(997) as i64 });
+            x += between(draw, 100, 145);
+        }
+        if hedge.iter().all(|shrub| shrub.kind != Leaf::Hazel) {
+            // One of them is a hazel: with it in, three alike in a row have no more room than before.
+            let here = draw.below(hedge.len() as u64) as usize;
+            hedge[here].kind = Leaf::Hazel;
+        }
+        let apple = Tree { kind: Leaf::Apple, x: between(draw, 320, 470), y: between(draw, 505, 525), size: 100, grain: draw.below(997) as i64 };
+        let elder = Tree {
+            kind: Leaf::Elder, x: (apple.x + between(draw, 230, 290)).min(700), y: between(draw, 440, 475), size: 100, grain: draw.below(997) as i64,
+        };
+        let mut plan = Plan { turned, corner, wood, meadow, trees, hedge, apple, elder };
+        if turned {
+            let all = plan.trees.iter_mut().chain(&mut plan.hedge).chain([&mut plan.apple, &mut plan.elder]);
+            all.for_each(|tree| tree.x = 800 - tree.x);
+        }
+        plan
+    }
+
+    /// What of it keeps the light off. A wood's crowns lean a metre over the plot at most.
+    fn crowns(&self) -> Vec<Crown> {
+        let of = |tree: &Tree, radius: i64, base: i64, top: i64| Crown {
+            leaf: tree.kind, x: tree.x, y: tree.y, radius: radius * tree.size / 100, base, top: base + (top - base) * tree.size / 100,
+        };
+        let mut out = alloc::vec![of(&self.apple, 150, 120, 420), of(&self.elder, 110, 60, 330)];
+        for shrub in &self.hedge {
+            let (radius, top) = match shrub.kind {
+                Leaf::Hazel => (90, 280),
+                Leaf::Hawthorn => (75, 240),
+                Leaf::Blackthorn => (65, 200),
+                _ => (55, 220),
+            };
+            out.push(of(shrub, radius, 0, top));
+        }
+        for tree in &self.trees {
+            out.push(match tree.kind {
+                Leaf::Birch | Leaf::Aspen => of(tree, 95, 200, 700),
+                Leaf::Holly | Leaf::Yew => of(tree, 90, 0, 350),
+                Leaf::Pine => of(tree, 130, 500, 1000),
+                Leaf::Spruce | Leaf::Fir => of(tree, 120, 50, 1000),
+                _ => of(tree, 150, 300, 1000),
+            });
+        }
+        out
+    }
 }
 
 pub fn at(x: usize, y: usize) -> usize {
@@ -81,9 +245,11 @@ impl Plot {
     pub fn drawn(seed: &[u8; 32]) -> Plot {
         let mut draw = rng::Stream::new(&rng::key(seed, DOMAIN, &[0]), DOMAIN, 0);
         let shift = draw.below(3) as usize;
-        let onion = draw.below(4) as usize;
-        // The wild corner is the one far from the onion; the plan is made for the first side, and turned over for the other.
-        let turned = onion < 2;
+        // The onion's bed is an end one, in the open; the wild corner is the one far from it. The plan is made for the
+        // first side, and turned over for the other.
+        let turned = draw.below(4) < 2;
+        let onion = if turned { 0 } else { 3 };
+        let plan = Plan::drawn(seed, turned);
         let mut kind = Vec::with_capacity(CELLS);
         for y in 0..DEEP {
             for x in 0..WIDE {
@@ -104,15 +270,7 @@ impl Plot {
         for bed in beds {
             kind[bed] = Kind::Bed;
         }
-        let place = |x: i64| if turned { 800 - x } else { x };
-        let mut crowns = alloc::vec![
-            Crown { leaf: Leaf::Apple, x: place(262 + 69 * draw.below(3) as i64), y: 500 + 25 * draw.below(2) as i64, radius: 150, base: 120, top: 420 },
-            Crown { leaf: Leaf::Elder, x: place(660), y: 460, radius: 110, base: 60, top: 330 },
-        ];
-        for n in 0..5 {
-            crowns.push(Crown { leaf: Leaf::Hazel, x: 80 + 160 * n, y: 575, radius: 90, base: 0, top: 280 });
-        }
-        Plot { height: relief(seed, &kind), kind, crowns, beds, onion }
+        Plot { height: relief(seed, &kind), kind, crowns: plan.crowns(), plan, beds, onion }
     }
 }
 

@@ -37,11 +37,16 @@ def read_sky() -> dict:
 
 
 @router.get("/life")
-def read_life() -> dict:
-    """The garden now, square by square: its earth, its grass, its birds, and what they did since midnight."""
+def read_life(night: bool = False) -> dict:
+    """The garden now, square by square: its earth, its grass, its birds, what they did since midnight, and its pictures: the
+    plot, the glass of the room's window, the ground cut open and the apple tree, in the colours of the day or of the ``night``."""
     from opti_oignon.hortus import engine, garden
 
     try:
-        return garden.look(_now()) | {"plot": garden.plot()}
+        now = _now()
+        return garden.look(now) | {
+            "plot": garden.plot(), "picture": garden.picture(now, night), "window": garden.window(now, night),
+            "below": garden.section(now, night), "tree": garden.tree(now, night),
+        }
     except engine.NoGarden as refusal:
         raise HTTPException(status_code=503, detail=f"The garden's engine cannot answer ({refusal.code}).") from refusal

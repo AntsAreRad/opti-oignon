@@ -118,7 +118,7 @@ fn list<T>(value: Option<&Value>, read: impl Fn(Option<&Value>) -> Option<T>) ->
     }
 }
 
-fn row(value: Option<&Value>) -> Option<Vec<i64>> {
+pub(crate) fn row(value: Option<&Value>) -> Option<Vec<i64>> {
     list(value, number)
 }
 

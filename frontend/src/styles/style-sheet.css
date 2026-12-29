@@ -76,6 +76,25 @@
 	box-shadow: none;
 }
 
+/* What stands over the garden's drawing has the page's own paper behind it. */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
+	background-color: var(--oo-bg-base);
+	background-image: url('/garden/paper.jpg');
+	background-size: 512px;
+}
+:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
+	background-blend-mode: multiply;
+}
+:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
+	background-image: none;
+}
+
+/* On the light page's charcoal the beetle's words have that ground behind them, and no paper. */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-garden-inked .oo-garden-voice p {
+	background-color: color-mix(in srgb, var(--oo-fg-primary) 87%, var(--oo-bg-base));
+	background-image: none;
+}
+
 /* -- The sidebar: where the reader is, in ink -- */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[aria-current='page'] {
 	background-color: var(--oo-fg-primary);

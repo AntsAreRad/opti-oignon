@@ -1,0 +1,19 @@
+[package]
+name = "hortus_view"
+version = "0.1.0"
+edition = "2021"
+description = "The garden drawn, pixel by pixel, from its plan and its year"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "hortus_view"
+path = "src/lib.rs"
+
+[dependencies]
+allium = { path = "../allium" }
+hortus = { path = "../hortus" }
+
+# Whole years are drawn in the tests: fast, and with every overflow caught.
+[profile.test]
+opt-level = 3

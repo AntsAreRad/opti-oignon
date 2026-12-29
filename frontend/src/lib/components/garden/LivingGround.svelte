@@ -46,11 +46,12 @@
 			const value = parseInt(colour, 16);
 			out.data.set([value >> 16, (value >> 8) & 255, value & 255, 255], (y * WIDE + x) * 4);
 		};
-		const open = openGround();
+		const back = now.picture.turned;
+		const open = openGround(now.picture.open);
 		for (let at = 0; at < open.length; at++) {
 			if (open[at] === '.') continue;
 			const [x, y] = [at % WIDE, Math.floor(at / WIDE)];
-			const square = squareAt(x, y);
+			const square = squareAt(x, y, back);
 			if (square === null) continue;
 			const was = hex(from.data, at * 4);
 			const is = turned(open[at], was, square, grain(x, y), now, night);
@@ -59,7 +60,7 @@
 		// Ants go under the trees and the stones, as the drawing has them.
 		for (const [x, y, colour] of antsOn(now, night)) if (open[y * WIDE + x] !== '.') put(x, y, colour);
 		now.birds.forEach(([, place, fed], who) => {
-			if (place >= 0) birdOn(who, place, fed % 2 === 1, night).forEach(([x, y, colour]) => put(x, y, colour));
+			if (place >= 0) birdOn(who, place, fed % 2 === 1, night, back).forEach(([x, y, colour]) => put(x, y, colour));
 		});
 		pen.putImageData(out, 0, 0);
 	}

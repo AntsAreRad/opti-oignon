@@ -127,8 +127,8 @@ fn digs(kind: Kind) -> bool {
 
 /// The square the elder stands on.
 pub fn elder(plot: &Plot) -> usize {
-    let held = plot.crowns.iter().find(|crown| crown.leaf == crate::plot::Leaf::Elder);
-    held.map_or(0, |crown| (crown.y / crate::plot::SIDE) as usize * WIDE + (crown.x / crate::plot::SIDE) as usize)
+    let held = &plot.plan.elder;
+    (held.y / crate::plot::SIDE) as usize * WIDE + (held.x / crate::plot::SIDE) as usize
 }
 
 impl Insects {
@@ -263,14 +263,14 @@ impl Insects {
         }
     }
 
-    /// The day is over: laying, growing, dying.
-    pub fn dusk(&mut self, ground: &Ground, air: &Air, place: i64, chance: &Chance) {
+    /// The day is over: laying, growing, dying. `leafed` is the day of the year the elder opened its leaves.
+    pub fn dusk(&mut self, ground: &Ground, air: &Air, place: i64, leafed: i64, chance: &Chance) {
         for at in 0..COLONIES {
             if self.colonies[at].place > 0 {
                 self.nest(at, ground, place, chance);
             }
         }
-        self.shrub(air, place, chance);
+        self.shrub(air, place, leafed, chance);
     }
 
     fn nest(&mut self, at: usize, ground: &Ground, place: i64, chance: &Chance) {
@@ -325,12 +325,12 @@ impl Insects {
         }
     }
 
-    fn shrub(&mut self, air: &Air, place: i64, chance: &Chance) {
+    fn shrub(&mut self, air: &Air, place: i64, leafed: i64, chance: &Chance) {
         let now = air.now;
         let warm = now.mean;
         let kept = self.colonies.iter().map(|nest| nest.trail >> 8).sum::<i64>();
         // The winter eggs hatch as the elder opens its leaves.
-        if self.eggs > 0 && place > 75 && place < 160 && warm > 70 {
+        if self.eggs > 0 && place > leafed + 5 && place < 160 && warm > 70 {
             let hatch = (self.eggs + 9) / 10;
             self.eggs -= hatch;
             self.aphids += hatch / 4 + 1;
@@ -341,8 +341,8 @@ impl Insects {
         }
         // What the shoots can feed: tender in spring, hard after midsummer, a little again in autumn.
         let room = match place {
-            0..=74 => 0,
-            75..=165 => 14000,
+            _ if place < leafed => 0,
+            0..=165 => 14000,
             166..=215 => 14000 - (place - 165) * 260,
             216..=300 => 1500,
             _ => 0,
