@@ -7,9 +7,13 @@
 //!  * RD7 -- where guesses bring words no faster than one by one, they stop, and are tried again later.
 //!  * RD6 -- words read ahead change no number, whichever of them come: those that do not were never read.
 //!  * RD8 -- many short questions that start alike cost one save and one reading each: none is saved where none starts.
+//!  * RD9 -- a long text left for another one is taken up again where it was, by any family; a short one costs no save.
+//!  * RD10 -- what a save would take is asked before it is made, through whatever holds the reading: one past the room is never
+//!    made, and room is made first for one that fits.
+//!  * RD11 -- what is kept aside is at most half of what the memory granted leaves beside the text, and 4 GB.
 //!  * RD5 -- a long reading that is no more wanted ends between two pieces; what was read is not read again.
 use oo_engine::ahead::Ahead;
-use oo_engine::reading::{Reading, Reads};
+use oo_engine::reading::{Reading, Reads, aside};
 
 /// A model whose numbers are a sum of all it read, in order; it counts the words it is given.
 #[derive(Default)]
@@ -24,6 +28,8 @@ struct Sum {
     ahead: usize,
     /// The readings and the saves that were asked for.
     asked: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
+    /// The saves that were taken up.
+    taken: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 fn number(words: &[u32]) -> Vec<f32> {
@@ -68,6 +74,7 @@ impl Reads for Sum {
         if self.fails.0 { Err("no".into()) } else { Ok(self.words.iter().flat_map(|word| word.to_le_bytes()).collect()) }
     }
     fn restore(&mut self, bytes: &[u8], words: &[u32]) -> Result<(), String> {
+        self.taken.set(self.taken.get() + 1);
         let own: Vec<u32> = bytes.chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
         assert_eq!(own, words, "a state taken for another's");
         self.words = if self.fails.1 { Vec::new() } else { own };
@@ -88,8 +95,10 @@ fn rd1_the_numbers_are_those_of_the_whole_text() {
         chance = chance.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (chance >> 33) as usize % most
     };
-    for (back, fails, room) in [(true, (false, false), 1000), (false, (false, false), 1000), (false, (false, true), 1000), (false, (true, false), 1000), (false, (false, false), 90)] {
+    for (back, fails, room) in [(true, (false, false), 1000), (true, (false, true), 1000), (true, (true, false), 1000), (true, (false, false), 90), (false, (false, false), 1000), (false, (false, true), 1000), (false, (true, false), 1000), (false, (false, false), 90)] {
+        // A text of a few words is long here.
         let (mut reading, _) = made(back, fails, room);
+        reading.left = 5;
         for _ in 0..4000 {
             // Few words, and texts that often start alike.
             let count = 1 + next(24);
@@ -176,6 +185,114 @@ fn rd4_what_is_saved_has_a_room() {
     let (mut reading, _) = made(false, (false, false), 100);
     reading.reach(&text(1), 100, &mut |_| true).unwrap().unwrap();
     assert_eq!(reading.saved(), 0);
+}
+
+#[test]
+fn rd9_a_long_text_left_for_another_is_taken_up_again() {
+    for back in [true, false] {
+        let asked = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+        let given = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut reading = Reading::new(Sum { back, asked: asked.clone(), given: given.clone(), ..Sum::default() }, 40_000);
+        let long = |of: u32, count: u32| -> Vec<u32> { (0..20).chain((0..count).map(|word| of * 100_000 + word)).collect() };
+        let mut ask = |words: &[u32]| {
+            given.set(0);
+            let (awaited, _) = reading.reach(words, words.len() - 1, &mut |_| true).unwrap().unwrap();
+            assert_eq!(awaited, number(words));
+            given.get()
+        };
+        // A conversation, a small question of another kind, then the conversation goes on; and two of them in turn.
+        assert_eq!(ask(&long(1, 3000)), 3020);
+        ask(&long(9, 200));
+        assert!(ask(&long(1, 3100)) <= 101, "{back}");
+        assert_eq!(ask(&long(2, 3000)), 3000 + if back { 0 } else { 20 }, "{back}");
+        // What is not saved yet is less than what is worth a save, however long they go on.
+        let less = if back { 1024 } else { 0 };
+        for turn in 2..20 {
+            assert!(ask(&long(1, 3000 + turn * 100)) <= 101 + less && ask(&long(2, 2900 + turn * 100)) <= 101 + less, "{back}, {turn}");
+        }
+        // Its last words changed, it is taken up as far as it says the same, by one that goes back.
+        ask(&long(9, 200));
+        let mut other = long(1, 2900);
+        other.extend([7, 7, 7]);
+        assert!(ask(&other) <= if back { 3 } else { 2923 }, "{back}");
+        // What a save holds but for a few words is not saved again; nor is one taken up that parts from what is asked, where
+        // nothing can be taken off it.
+        let (asked, taken) = (std::rc::Rc::new(std::cell::Cell::new((0, 0))), std::rc::Rc::new(std::cell::Cell::new(0)));
+        let mut reading = Reading::new(Sum { back, asked: asked.clone(), taken: taken.clone(), ..Sum::default() }, 40_000);
+        let mut ask = |words: &[u32]| drop(reading.reach(words, words.len() - 1, &mut |_| true).unwrap().unwrap());
+        [long(1, 3000), long(2, 3000), long(1, 3040)].iter().for_each(|words| ask(words));
+        let (saves, takes) = (asked.get().1, taken.get());
+        ask(&long(2, 3000));
+        assert!(!back || asked.get().1 == saves, "{back}");
+        assert!(taken.get() == takes + 1, "{back}");
+        let mut half = long(1, 1500);
+        half.push(7);
+        ask(&half);
+        assert_eq!(taken.get(), takes + if back { 2 } else { 1 }, "{back}");
+        // Short ones are read again where one can go back: a save is not free.
+        let (mut reading, _) = made(back, (false, false), 40_000);
+        for of in [1, 2, 1, 2] {
+            reading.reach(&long(of, 900), 0, &mut |_| true).unwrap().unwrap();
+        }
+        assert_eq!(reading.saved() == 0, back);
+    }
+}
+
+/// One whose saves are large, and that says so.
+struct Heavy {
+    sum: Sum,
+    /// The largest save made, and the most bytes there were of them at once.
+    largest: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl Reads for Heavy {
+    fn words(&self) -> &[u32] {
+        self.sum.words()
+    }
+    fn goes_back(&self) -> bool {
+        true
+    }
+    fn keep(&mut self, words: usize) -> usize {
+        self.sum.keep(words)
+    }
+    fn read(&mut self, words: &[u32]) -> Result<Vec<f32>, String> {
+        self.sum.read(words)
+    }
+    fn weighs(&self) -> u64 {
+        self.sum.words.len() as u64 * 100
+    }
+    fn save(&mut self) -> Result<Vec<u8>, String> {
+        self.largest.set(self.largest.get().max(self.sum.words.len() * 100));
+        Ok(vec![0; self.sum.words.len() * 100])
+    }
+    fn restore(&mut self, _bytes: &[u8], words: &[u32]) -> Result<(), String> {
+        self.sum.words = words.to_vec();
+        Ok(())
+    }
+}
+
+#[test]
+fn rd10_a_save_past_the_room_is_never_made() {
+    let text = |of: u32, count: u32| -> Vec<u32> { (0..count).map(|word| of * 100_000 + word).collect() };
+    for (room, largest, kept) in [(250_000, 0, 0), (450_000, 300_000, 300_000)] {
+        let made = std::rc::Rc::new(std::cell::Cell::new(0));
+        // As the one who talks holds it.
+        let boxed: Box<dyn Reads> = Box::new(Heavy { sum: Sum { back: true, ..Sum::default() }, largest: made.clone() });
+        let mut reading = Reading::new(boxed, room);
+        for of in [1, 2, 1, 2] {
+            let words = text(of, 3000);
+            assert_eq!(reading.reach(&words, 2999, &mut |_| true).unwrap().unwrap().0, number(&words));
+        }
+        assert_eq!((made.get(), reading.saved()), (largest, kept), "{room}");
+    }
+}
+
+#[test]
+fn rd11_what_may_be_kept_aside() {
+    const GB: u64 = 1 << 30;
+    assert_eq!(aside(20 * GB, 2 * GB), 4 << 30);
+    assert_eq!(aside(5 * GB, 2 * GB), 3 << 29);
+    assert_eq!((aside(2 * GB, 2 * GB), aside(GB, 2 * GB)), (0, 0));
 }
 
 #[test]

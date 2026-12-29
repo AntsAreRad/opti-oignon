@@ -7,6 +7,7 @@
   The thread is not a live region: StreamingStatus, mounted where the reply
   is written, holds the stream's one status region, its waiting line and a
   run's card.
+  A long chat has its questions in the left margin (Outline).
 -->
 <script lang="ts">
 	import { page } from '$app/stores';
@@ -48,12 +49,14 @@
 	import ChatMessage from '$lib/components/chat/ChatMessage.svelte';
 	import Button from '$lib/ds/Button.svelte';
 	import ChatInput from '$lib/components/chat/ChatInput.svelte';
+	import InHand from '$lib/components/chat/InHand.svelte';
 	import ComposerCompanion from '$lib/components/sheet/ComposerCompanion.svelte';
 	import ToolAsk from '$lib/components/chat/ToolAsk.svelte';
 	import CitingLine from '$lib/components/chat/CitingLine.svelte';
 	import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
 	import ReplyBeetle from '$lib/components/sheet/ReplyBeetle.svelte';
 	import MessageSkeleton from '$lib/components/chat/MessageSkeleton.svelte';
+	import Outline from '$lib/components/chat/Outline.svelte';
 	import ScrollToBottomFab from '$lib/components/chat/ScrollToBottomFab.svelte';
 	import ErrorBoundary from '$lib/components/ui/ErrorBoundary.svelte';
 	import CodingAgentProgress from '$lib/components/chat/CodingAgentProgress.svelte';
@@ -270,6 +273,7 @@
 
 	<!-- The composer, with tighter padding on a phone -->
 	<div class="relative shrink-0 px-2 sm:px-4 pb-3 sm:pb-5 pt-2 oo-chat-foot">
+		{#if messagesContainer && !$isPhone}<Outline messages={$messages} page={messagesContainer} />{/if}
 		<ScrollToBottomFab visible={showScrollFab} onClick={handleScrollFabClick} />
 		<div class="oo-chat-foot-in mx-auto max-w-[656px]">
 			{#if elsewhere && $streamingConversation}
@@ -277,7 +281,7 @@
 					A reply is being written in <a href="/chat/{$streamingConversation}">another chat</a>. You can send when it ends.
 				</p>
 			{/if}
-			<ComposerCompanion {loader} />
+			<div class="oo-chat-over"><InHand /><ComposerCompanion {loader} /></div>
 			<ChatInput isStreaming={writing} waiting={elsewhere} submit={handleSend} stop={handleCancel} />
 		</div>
 	</div>
@@ -288,6 +292,12 @@
 		margin: 0 0 var(--oo-space-2);
 		font-size: var(--oo-text-sm);
 		color: var(--oo-fg-muted);
+	}
+	/* What the model has in hand, then the componion, both standing on the message field. */
+	.oo-chat-over {
+		display: flex;
+		align-items: flex-end;
+		justify-content: flex-end;
 	}
 	.oo-elsewhere a {
 		color: var(--oo-acc-ink);

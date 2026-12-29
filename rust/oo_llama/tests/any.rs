@@ -139,7 +139,9 @@ fn an5_what_was_read_is_taken_up_again() {
         let Some(model) = open(family) else { return };
         let (model, all) = (model.unwrap(), words(300));
         let (mut first, _) = fresh(&model, &all);
+        let said = first.weighs();
         let saved = first.save().unwrap();
+        assert!((saved.len() as u64..=saved.len() as u64 + 4096).contains(&said), "{family}: {said} said, {} taken", saved.len());
         let next = first.read(&[7], Want::Last).unwrap();
         let mut second = model.session(1200, 2).unwrap();
         second.restore(&saved, &all).unwrap();

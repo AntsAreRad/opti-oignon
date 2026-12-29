@@ -1519,6 +1519,11 @@ fail_under = 0
 # tests/test_project_forgetting_contracts.py by gd11. Each stays in the tree
 # word for word.
 #
+# gd4 of tests/test_garden_doors_contracts.py held that the catalog has 58
+# groups; the notification of a long job's end is the 59th, and te4 of
+# tests/test_tell_ended_contracts.py keeps its assertions with it. It stays in
+# the tree word for word.
+#
 # vk1 of tests/test_factcheck_vocabulary_contracts.py held that nothing of the
 # application imports the fact-check core. The application now reads one module
 # of it under an answer's quotations: vx7 of
@@ -2079,6 +2084,7 @@ addopts = """
     --deselect=tests/test_shown_while_written_contracts.py::test_sw9_a_check_on_an_absent_v3_golden_file_fails_by_name_and_creates_nothing
     --deselect=tests/test_sheet_style_contracts.py::test_st1_five_palette_files_and_no_colour_elsewhere
     --deselect=tests/test_sheet_style_contracts.py::test_st8_the_three_new_settings_have_their_place
+    --deselect=tests/test_garden_doors_contracts.py::test_gd4_the_catalog_holds_58_groups
     --deselect=tests/test_design_tokens_contracts.py::test_ds21_the_pairs_the_components_draw_pass_in_every_palette
     --deselect=tests/test_shell_contracts.py::test_sh22_the_stop_label_reaches_four_and_a_half_to_one_on_every_ground
     --deselect=tests/test_chat_surface_contracts.py::test_cm8_every_panel_has_its_tab

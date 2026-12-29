@@ -265,7 +265,8 @@
 		context_full: 'activity',
 		forecast: 'circle-dot',
 		reply_cut: 'activity',
-		asked_again: 'message-square'
+		asked_again: 'message-square',
+		call_unreadable: 'alert-triangle'
 	};
 
 	const KIND_NAME: Record<string, string> = {
@@ -282,7 +283,8 @@
 		context_full: 'Nearly full',
 		forecast: 'Expected',
 		reply_cut: 'Cut short',
-		asked_again: 'Citations'
+		asked_again: 'Asked again',
+		call_unreadable: 'Unreadable call'
 	};
 
 	const STEP_ICON: Record<string, IconName> = {

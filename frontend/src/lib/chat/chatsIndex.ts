@@ -117,6 +117,39 @@ export function dayGroups<T extends Dated>(items: T[], now: Date): DayGroup<T>[]
 	}));
 }
 
+/** A section of the index: its heading and its chats. */
+export interface Section<T> {
+	key: string;
+	label: string;
+	items: T[];
+}
+
+/** How the index is laid out: the pinned chats first, then the others by day or by project. A search shows what it
+ *  found by day alone, pinned or not. Of a chat pinned and listed, the pinned one is shown. */
+export function sections<T extends Dated & { id: string }>(
+	listed: T[],
+	places: { pinned: T[]; projects: Record<string, string> },
+	{ by, searching, now }: { by: 'day' | 'project'; searching: boolean; now: Date }
+): Section<T>[] {
+	const days = (items: T[]): Section<T>[] => dayGroups(items, now);
+	if (searching) return days(listed);
+	const first = new Set(places.pinned.map((one) => one.id));
+	const rest = listed.filter((one) => !first.has(one.id));
+	const out: Section<T>[] = places.pinned.length > 0 ? [{ key: 'pinned', label: 'Pinned', items: places.pinned }] : [];
+	if (by === 'day') return [...out, ...days(rest)];
+	const named = new Map<string, T[]>();
+	const alone: T[] = [];
+	for (const one of rest) {
+		const name = Object.hasOwn(places.projects, one.id) ? places.projects[one.id] : null;
+		if (name === null) alone.push(one);
+		else named.set(name, [...(named.get(name) ?? []), one]);
+	}
+	const groups = [...named].sort(([a], [b]) => a.localeCompare(b));
+	groups.forEach(([label, items], index) => out.push({ key: `project-${index}`, label, items }));
+	if (alone.length > 0) out.push({ key: 'no-project', label: 'In no project', items: alone });
+	return out;
+}
+
 /**
  * When a conversation last changed, as its row says it: the time of day
  * (on a 24-hour clock) today and yesterday, the weekday within the week,

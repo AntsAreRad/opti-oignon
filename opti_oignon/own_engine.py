@@ -44,7 +44,13 @@ from .gguf_server import (
     GgufServerBackend,
     parts_of,
 )
-from .inference_backend import BackendLoadedModel, BackendModelInfo, ChatResponse, StreamChunk
+from .inference_backend import (
+    BackendLoadedModel,
+    BackendModelInfo,
+    ChatResponse,
+    InferenceBackend,
+    StreamChunk,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +71,8 @@ _NAMES = {"max_tokens": "most", "temperature": "temperature", "top_k": "top_k", 
           "repeat_penalty": "repeat_penalty", "presence_penalty": "presence_penalty", "frequency_penalty": "frequency_penalty"}
 # Why the engine stopped, in the words of the others.
 _WHY = {"room": "length", "no word": "length"}
+# How long a model of Ollama's that this engine refused is left to Ollama before it is tried here again.
+GIVEN_BACK_FOR_S = 3600.0
 # What ends the answer to a request.
 _LAST = ("written", "counted", "vectors", "refused")
 # How long a request that nobody reads any more has to end, before the engine does.
@@ -253,12 +261,28 @@ def confined(program: Path, libraries: Path, files: list[Path], cards: str | Non
     return [*command, "--chdir", "/", "--", "/engine/oo-engine"]
 
 
+class NotOpened(RuntimeError):
+    """The engine refused the file: a family it does not run, or what it needs is not there."""
+
+
 class OwnEngineBackend(GgufServerBackend):
-    """``GgufServerBackend`` over the engine of ours, which this process starts on the file a request names."""
+    """``GgufServerBackend`` over the engine of ours, which this process starts on the file a request names. A file made
+    for vectors runs in a second engine, and the model a search asks its small questions (``aside``) in a third, unless it
+    is the one that writes: a search never sends away the model it is for."""
 
     def __init__(self, *args: Any, program: str | None = None, libraries: str | None = None, threads: int | None = None,
-                 cards: str | None = None, **more: Any):
+                 cards: str | None = None, beside: bool = False, **more: Any):
         super().__init__(*args, **more)
+        # The places beside this one: that of the files made for vectors, that of the model a search asks. None in them.
+        self._vectors: OwnEngineBackend | None = None
+        self._reader: OwnEngineBackend | None = None
+        if not beside:
+            self._vectors, self._reader = (
+                OwnEngineBackend(*args, program=program, libraries=libraries, threads=threads, cards=cards, beside=True, **more) for _ in range(2))
+            for place in self._beside():
+                # What was read of a file, and what Ollama said of a model, is known to all.
+                place._read, place._lent_said, place._asking = self._read, self._lent_said, self._asking
+                place._lent_eyes = self._lent_eyes
         self._program = Path(program).expanduser() if program else None
         self._libraries = libraries
         self._threads = threads
@@ -281,13 +305,60 @@ class OwnEngineBackend(GgufServerBackend):
         """What the engine said of the file it runs: its family, whose graph runs it, its room; {} when none runs."""
         return dict(self._opened) if self._process() is not None else {}
 
+    def _place_of(self, model: str) -> "OwnEngineBackend":
+        """The engine that runs ``model``, or will: the one of the vectors for a file made for them; the one that holds
+        it; the one of a search's questions for one of these; else this one."""
+        if self._vectors is None or self._reader is None:
+            return self
+        path = self._file(model)
+        if path is not None and self._header(path).get("pooled"):
+            return self._vectors
+        for place in (self, self._reader):
+            up = place._process()
+            if up is not None and up[1] == path:
+                return place
+        return self._reader if path is not None and _engine._ASIDE.get() else self
+
+    def _beside(self) -> list["OwnEngineBackend"]:
+        return [place for place in (self._vectors, self._reader) if place is not None]
+
+    def _make_room(self, path: Path) -> None:
+        # Another model comes to write: the one that only answers searches gives it the card, and finds its place again
+        # in what is left. One that is loading or answering stays.
+        up = self._process()
+        if self._reader is None or (up is not None and up[1] == path):
+            return
+        if self._reader._turn.acquire(blocking=False):
+            try:
+                if self._reader._running == 0:
+                    self._reader._end()
+            finally:
+                self._reader._turn.release()
+
     def loaded_models(self) -> list[BackendLoadedModel] | None:
-        """The one served, with what it says it took of the card."""
+        """Those served, each with what its engine says it took of the card."""
         served = super().loaded_models()
         held = self.opened().get("held")
         for one in served or []:
             one.size_vram = held if isinstance(held, int) and not isinstance(held, bool) and held > 0 else None
-        return served
+        if served is None:
+            return served
+        return [*served, *(one for place in self._beside() if place._process() is not None for one in place.loaded_models() or [])]
+
+    def context_for(self, model: str) -> int | None:
+        place = self._place_of(model)
+        return super().context_for(model) if place is self else place.context_for(model)
+
+    def unload_model(self, model_name: str) -> bool:
+        # Asked of the one that holds it: its file may be gone since.
+        return any([place.unload_model(model_name) for place in self._beside()]) or super().unload_model(model_name)
+
+    def unload_all(self) -> int:
+        return super().unload_all() + sum(place.unload_all() for place in self._beside())
+
+    def delete(self, model: str) -> dict:
+        place = self._place_of(model)
+        return super().delete(model) if place is self else place.delete(model)
 
     def _startable(self) -> str | None:
         if not _engine._is_on_this_machine(self._configured):
@@ -303,7 +374,9 @@ class OwnEngineBackend(GgufServerBackend):
     # -- what is here ------------------------------------------------------
 
     def _eyes(self, path: Path) -> Path | None:
-        """The file that sees for this one, for a model of the person's own directories."""
+        """The file that sees for this one: the one beside it in the person's own directories, the one Ollama keeps for it."""
+        if path in self._lent_eyes:
+            return None if self._header(path).get("pooled") else self._lent_eyes[path]
         return eyes_of(path) if path.suffix.lower() == ".gguf" and not self._header(path).get("pooled") else None
 
     def capabilities(self, model: str) -> tuple | None:
@@ -319,6 +392,9 @@ class OwnEngineBackend(GgufServerBackend):
         return info
 
     def cost_model(self, model: str) -> dict | None:
+        place = self._place_of(model)
+        if place is not self:
+            return place.cost_model(model)
         cost = super().cost_model(model)
         path = self._file(model)
         eyes = self._eyes(path) if cost is not None and path is not None else None
@@ -413,8 +489,10 @@ class OwnEngineBackend(GgufServerBackend):
                 if said is None:
                     # An engine that was told to end is no engine that failed.
                     self._still_wanted(stops, stopped)
+                if said is not None and said.get("refused"):
+                    raise NotOpened(f"{path.name} could not be loaded: {str(said['refused'])[:2000]}")
                 if said is None or not isinstance(said.get("opened"), dict):
-                    raise RuntimeError(f"{path.name} could not be loaded: {str((said or {}).get('refused') or self._reason())[:2000]}")
+                    raise RuntimeError(f"{path.name} could not be loaded: {str(self._reason())[:2000]}")
                 self._opened = said["opened"]
                 logger.info("%s runs on %s, with %s layers on the card", path.name, self._opened.get("way"), self._opened.get("layers") or "no")
                 return
@@ -560,6 +638,11 @@ class OwnEngineBackend(GgufServerBackend):
         schema = (payload.get("response_format") or {}).get("schema")
         if schema is not None:
             asked["schema"] = schema
+        # A thought past its budget is ended where it is written, and the reply goes on from it.
+        turn = _engine._TURN_CALL.get()
+        leave = getattr(turn.enough, "leave", None) if turn is not None else None
+        if leave is not None and "thought" in (self._opened.get("knows") or []):
+            asked["thought"] = leave()
         return asked
 
     def _pieces(self, payload: dict, timeout_s: float, ended: dict[str, Any]) -> Iterator[dict]:
@@ -594,13 +677,41 @@ class OwnEngineBackend(GgufServerBackend):
             calls.append({"function": one["call"]})
         elif "written" in one:
             said = one["written"]
+            turn = _engine._TURN_CALL.get()
+            if said.get("cut") is True and turn is not None and hasattr(turn.enough, "closed"):
+                turn.enough.closed = True
             ended.update(eval_count=_count(said["words"]), eval_duration=_nanoseconds(said["seconds"]), done_reason=_WHY.get(said["why"], "stop"))
         elif "text" in one or "thought" in one:
             return {"message": {"content": _letters(one.get("text", "")), "thinking": _letters(one.get("thought", "")), "sure": one.get("sure")}}
         return None
 
+    def _given_back(self, model: str, why: Exception) -> InferenceBackend | None:
+        """Ollama, for a model of its own that this engine refused: it runs it from now on, for a while. None for a file
+        that is not Ollama's, or when Ollama does not answer."""
+        name = _engine.ollama_name(model)
+        if self._lender is None or not self._is_lent(name) or not self._ask_lender("there", self._lender.health_check)[1]:
+            return None
+        logger.warning("%s is left to Ollama: %s", name, why)
+        self._lent_said[name] = (time.monotonic() + GIVEN_BACK_FOR_S, None)
+        return self._lender
+
     def stream(self, model: str, messages: list[dict] | None = None, options: dict | None = None, keep_alive: str = "30m",
                think: bool | None = None, images: list | None = None) -> Generator[StreamChunk, None, None]:
+        place = self._place_of(model)
+        if place is not self:
+            yield from place.stream(model, messages, options, keep_alive, think, images)
+            return
+        try:
+            yield from self._written(model, messages, options, keep_alive, think, images)
+        except NotOpened as why:
+            # Refused before a word was written: the same request, asked whole of the other.
+            other = self._given_back(model, why)
+            if other is None:
+                raise
+            yield from other.stream(model, messages, options, keep_alive, think, images)
+
+    def _written(self, model: str, messages: list[dict] | None, options: dict | None, keep_alive: str, think: bool | None,
+                 images: list | None) -> Generator[StreamChunk, None, None]:
         if self._someone_elses():
             yield from super().stream(model, messages, options, keep_alive, think, images)
             return
@@ -625,10 +736,50 @@ class OwnEngineBackend(GgufServerBackend):
 
     def generate(self, model: str, messages: list[dict] | None = None, options: dict | None = None, keep_alive: str = "30m",
                  think: bool | None = None, images: list | None = None, prompt: str | None = None) -> ChatResponse:
+        place = self._place_of(model)
+        if place is not self:
+            return place.generate(model, messages, options, keep_alive, think, images, prompt)
         if images and not self._someone_elses():
             said = [*(messages or []), *([{"role": "user", "content": str(prompt)}] if prompt is not None else [])]
             messages, prompt = _engine._inject_images(said, images), None
-        return super().generate(model, messages, options, keep_alive, think, images, prompt)
+        try:
+            return super().generate(model, messages, options, keep_alive, think, images, prompt)
+        except NotOpened as why:
+            other = self._given_back(model, why)
+            if other is None:
+                raise
+            return other.generate(model, messages, options, keep_alive, think, None if prompt is None else images, prompt)
+
+    def chances(self, model: str, messages: list[dict], among: list[str], options: dict | None = None) -> list[float] | None:
+        """The chance of each word ``among`` to open the answer, thinking left out; None when another server answers, an
+        engine built before knows nothing of it, or one of them is no single word of this model."""
+        place = self._place_of(model)
+        if place is not self:
+            return place.chances(model, messages, among, options)
+        if self._someone_elses() or not among:
+            return None
+        turn = _engine._TURN_CALL.get()
+        given, _schema, _tools = _engine._split_extras(options)
+        given, within = _engine._pop_timeout(given)
+        read: dict = {}
+        try:
+            with self._serving(model, options, turn.stopped if turn is not None else None):
+                self._provenance_gate(model)
+                asked = {**self._asked(self._payload(model, list(messages), given, None, None, False)), "among": list(among), "most": 0}
+                for one in self._ask({"write": asked}, within or FIRST_WORD_WITHIN_S):
+                    read = one.get("read") or read
+        except NotOpened as why:
+            other = self._given_back(model, why)
+            if other is None:
+                raise
+            return other.chances(model, messages, among, options)
+        except RuntimeError as why:
+            if "no single word" not in str(why):
+                raise
+        said = read.get("among") if isinstance(read, dict) else None
+        if not isinstance(said, list) or len(said) != len(among) or not all(isinstance(one, int | float) and 0 <= one <= 1 for one in said):
+            return None
+        return [float(one) for one in said]
 
     def embed(self, model: str, text: str, timeout: float | None = None) -> list[float] | None:
         many = self.embed_many(model, [text], timeout)
@@ -636,8 +787,20 @@ class OwnEngineBackend(GgufServerBackend):
 
     def embed_many(self, model: str, texts: list[str], timeout: float | None = None) -> list[list[float]] | None:
         """One vector a text, from a file made for it; None for any other, or when another server answers."""
+        place = self._place_of(model)
+        if place is not self:
+            return place.embed_many(model, texts, timeout)
         if self._someone_elses() or self.capabilities(model) != ("embedding",):
             return None
+        try:
+            return self._vectors_of(model, texts, timeout)
+        except NotOpened as why:
+            other = self._given_back(model, why)
+            if other is None:
+                raise
+            return other.embed_many(model, texts, timeout)
+
+    def _vectors_of(self, model: str, texts: list[str], timeout: float | None) -> list[list[float]]:
         with self._serving(model, None, None):
             self._provenance_gate(model)
             made: list[list[float]] = []

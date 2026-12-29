@@ -14,6 +14,7 @@ it serves, and nothing here starts, stops or restarts it. The servers started he
 so two processes of the application never take each other's for one started by hand.
 """
 
+import fnmatch
 import json
 import logging
 import os
@@ -62,6 +63,8 @@ _NO_ROOM = re.compile(r"out of memory|failed to allocate|unable to allocate", re
 _SETTINGS = ("temperature", "top_p", "top_k", "min_p", "seed", "repeat_penalty", "presence_penalty", "frequency_penalty")
 # The memory of a guessing head's own state, in GB (240 MB measured on a 27B).
 _HEAD_GB = 0.25
+# A name that stands for several.
+_PATTERN = re.compile(r"[*?[]")
 # How long what Ollama said of a model is kept (made again under its name, it is another file); how long its answer is
 # waited for, and how long after none it is asked again; how long it has to let go of a model.
 _SAID_FOR_S = 30.0
@@ -234,7 +237,7 @@ class GgufServerBackend(LlamaServerBackend):
 
     def __init__(self, host: str = "http://127.0.0.1:8080", timeout_s: float = 5.0, *, model_dirs: list[str] | None = None,
                  binary: str | None = None, n_ctx: int = 8192, idle_minutes: float = 30.0, ahead: bool = True,
-                 lent: list[str] | None = None, lender: Any = None):
+                 lent: list[str] | None = None, lender: Any = None, shelf: Any = None):
         self._up: tuple[subprocess.Popen, Path, int, str] | None = None
         # The name the file served now was last asked by, as the governor will look for it.
         self._as = ""
@@ -245,9 +248,12 @@ class GgufServerBackend(LlamaServerBackend):
         self._idle_s = max(0.0, float(idle_minutes) * 60.0)
         self._ahead = ahead
         self._heads = True
-        # The names of Ollama's models that run here, and the engine that says what they are.
-        self._lent = [_engine.ollama_name(name) for name in lent or []]
+        # The names of Ollama's models that run here, or patterns of them; the folder they are kept in, read as Ollama
+        # reads it (``model_shelf``); and the engine that says what they are when they are not found there.
+        self._lent = [name if _PATTERN.search(name) else _engine.ollama_name(name) for name in lent or []]
         self._lender = lender
+        self._shelf = shelf
+        self._lent_eyes: dict[Path, Path] = {}
         self._lent_said: dict[str, tuple[float, tuple[Path, dict] | None]] = {}
         self._asking: dict[str, tuple[threading.Thread, list]] = {}
         self._key = secrets.token_hex(16)
@@ -281,7 +287,7 @@ class GgufServerBackend(LlamaServerBackend):
     def files(self) -> dict[str, Path]:
         """The models that run here, by name: those of the model directories, then Ollama's that were given to it."""
         found = self.own_files()
-        for name in self._lent:
+        for name in self._lent_names():
             said = self._said_of(name)
             if said is not None:
                 found.setdefault(name, said[0])
@@ -292,14 +298,34 @@ class GgufServerBackend(LlamaServerBackend):
         said = self._said_of(model)
         return said[0] if said is not None else self.own_files().get(model)
 
+    def _lent_names(self) -> list[str]:
+        """Every name of Ollama's given to this engine: those named, and those kept that a pattern names."""
+        named = [name for name in self._lent if not _PATTERN.search(name)]
+        kept = sorted(self._shelf.kept()) if self._shelf is not None and len(named) < len(self._lent) else []
+        return list(dict.fromkeys([*named, *(name for name in kept if any(fnmatch.fnmatchcase(name, one) for one in self._lent))]))
+
+    def _is_lent(self, name: str) -> bool:
+        """Whether ``name`` is a model of Ollama's given to this engine; a pattern gives those that are kept alone."""
+        return name in self._lent or self._said_of(name) is not None
+
     def _said_of(self, model: str) -> tuple[Path, dict] | None:
         """The file and the settings of a model of Ollama's given to this engine; None when it cannot run here."""
         name = _engine.ollama_name(model)
-        if name not in self._lent or self._lender is None or _asks_for_pins():
+        if not any(name == one or fnmatch.fnmatchcase(name, one) for one in self._lent) or _asks_for_pins():
             return None
         until, said = self._lent_said.get(name, (0.0, None))
         if time.monotonic() < until:
             return said
+        kept = self._shelf.kept_as(name) if self._shelf is not None else None
+        if kept is not None and (self._header(kept.model).get("template") or self._header(kept.model).get("pooled")):
+            if kept.eyes is not None:
+                self._lent_eyes[kept.model] = kept.eyes
+            said = (kept.model, kept.settings)
+            self._lent_said[name] = (time.monotonic() + _SAID_FOR_S, said)
+            return said
+        if name not in self._lent or self._lender is None:
+            self._lent_said[name] = (time.monotonic() + _ASK_AGAIN_S, None)
+            return None
         _answered, info = self._ask_lender(name, lambda: self._lender.model_info(name))
         if info is None:
             # Ollama does not answer, or no longer has it: what is known holds as long as the file is there, and it is
@@ -395,8 +421,9 @@ class GgufServerBackend(LlamaServerBackend):
     def list_models(self) -> list[BackendModelInfo] | None:
         if self._someone_elses():
             return super().list_models()
-        # Those of Ollama's are in its own list.
-        return [self._info(path, name) for name, path in self.own_files().items()]
+        # Those of Ollama's are in its own list, when it runs.
+        alone = self._shelf is not None and not (self._lender is not None and self._lender.health_check())
+        return [self._info(path, name) for name, path in (self.files() if alone else self.own_files()).items()]
 
     def model_info(self, model_name: str) -> BackendModelInfo | None:
         if self._someone_elses():
@@ -476,7 +503,7 @@ class GgufServerBackend(LlamaServerBackend):
     def _named(self, model: str) -> str:
         """``model`` as this engine names it: one of Ollama's with its tag."""
         name = _engine.ollama_name(model)
-        return name if name in self._lent else model
+        return name if self._is_lent(name) else model
 
     # -- the process -------------------------------------------------------
 
@@ -646,10 +673,10 @@ class GgufServerBackend(LlamaServerBackend):
             yield
             return
         if path is None:
-            raise RuntimeError(f"{model} is in no model directory of this machine" if name not in self._lent else
+            raise RuntimeError(f"{model} is in no model directory of this machine" if not self._is_lent(name) else
                                f"{name} cannot run in this engine now: Ollama does not say what it is, it is not one file "
                                "that says how it is spoken to, or the security mode asks for a pinned file")
-        taken = name not in self._lent
+        taken = self._lender is None or not self._is_lent(name)
         while True:
             # Another file may be loading for minutes: this request hears its own stop meanwhile.
             while not self._turn.acquire(timeout=0.3):
@@ -662,6 +689,7 @@ class GgufServerBackend(LlamaServerBackend):
             self._take_over(name, path, stops, stopped)
             taken = True
         try:
+            self._make_room(path)
             decision = _engine._governor_admission(model, options)
             context = self._context(path, _engine._admitted_ctx(decision) or (options or {}).get("num_ctx"), own.get("num_ctx"))
             while self._needs(path, context) and self._running:
@@ -682,6 +710,9 @@ class GgufServerBackend(LlamaServerBackend):
                 self._last_used = time.monotonic()
                 self._turn.notify_all()
             self._watch_idle()
+
+    def _make_room(self, path: Path) -> None:
+        """Let go of what gives way to ``path``, before its place is counted; nothing here."""
 
     def _take_over(self, name: str, path: Path, stops: tuple[str, int, int], stopped: Callable[[], bool] | None) -> None:
         """Return once Ollama holds neither ``name`` nor another model of the same file: it is never in memory twice."""
@@ -747,7 +778,7 @@ class GgufServerBackend(LlamaServerBackend):
         """Delete the file ``model`` is, out of memory first; the files that follow a first part go with it."""
         path = self.own_files().get(model)
         if path is None:
-            return {"success": False, "model": model, "error": f"{model} is in no model directory" if self._named(model) not in self._lent
+            return {"success": False, "model": model, "error": f"{model} is in no model directory" if not self._is_lent(self._named(model))
                     else f"{model} is Ollama's: take it out of per_model_overrides, then delete it there"}
         up = self._process()
         if up is not None and up[1] == path:

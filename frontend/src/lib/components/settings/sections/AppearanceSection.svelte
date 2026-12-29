@@ -20,6 +20,8 @@
 -->
 <script lang="ts">
 	import SettingsGroup from '$lib/components/settings/SettingsGroup.svelte';
+	import { setTellEnded, tellEnded, tellRefused } from '$lib/stores/tellEnded';
+	import Switch from '$lib/ds/Switch.svelte';
 	import Modal from '$lib/ds/Modal.svelte';
 	import Button from '$lib/ds/Button.svelte';
 	import OptionCards from '$lib/ds/OptionCards.svelte';
@@ -324,6 +326,21 @@
 			>
 				{#if sheet && value === 'on'}<Sprite name="small" />{/if}
 			</OptionCards>
+		</SettingsGroup>
+	{/if}
+
+	{#if shows('appearance-ended')}
+		<SettingsGroup
+			id="appearance-ended"
+			title="When a long job ends"
+			description="A long document, files being read, an agent's run. It names no chat and no file."
+		>
+			<Switch
+				label="Notify me on this computer"
+				description={$tellRefused ? 'This browser does not allow it: allow notifications for this page first.' : 'Only while the app is open and not in front of you.'}
+				checked={$tellEnded}
+				on:change={(event) => void setTellEnded(event.detail)}
+			/>
 		</SettingsGroup>
 	{/if}
 

@@ -141,13 +141,14 @@
 <svelte:window on:pointerdown={onWindowPointer} />
 
 <span class="oo-menu-anchor" bind:this={anchor}>
+	<!-- Shut, it says that it opens a menu and nothing of being folded: that is for what hides a part of the page. -->
 	{#if icon}
 		<IconButton
 			{icon}
 			{label}
 			{size}
 			haspopup="menu"
-			expanded={open}
+			expanded={open || undefined}
 			controls={open ? uid : undefined}
 			on:click={onTriggerClick}
 			on:keydown={onTriggerKey}
@@ -157,7 +158,7 @@
 			{variant}
 			iconRight="chevron-down"
 			haspopup="menu"
-			expanded={open}
+			expanded={open || undefined}
 			controls={open ? uid : undefined}
 			on:click={onTriggerClick}
 			on:keydown={onTriggerKey}>{label}</Button

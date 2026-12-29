@@ -28,6 +28,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -182,6 +183,8 @@ class _RunState:
         self.thread: threading.Thread | None = None
         self.executed_count: int = 0
         self.task_id: str = ""
+        # This run's own name: the same task may be run again.
+        self.run: str = ""
         self._lock = threading.Lock()
 
     def start(self, agent, task_id: str) -> bool:
@@ -202,6 +205,7 @@ class _RunState:
             self.error = ""
             self.executed_count = 0
             self.task_id = task_id
+            self.run = uuid.uuid4().hex
             self.thread = threading.Thread(
                 target=self._run,
                 args=(agent,),
@@ -211,14 +215,14 @@ class _RunState:
             self.thread.start()
             return True
 
-    def stop(self) -> bool:
-        """Signal graceful stop to the background thread.
+    def stop(self, run: str | None = None) -> bool:
+        """Signal graceful stop to the background thread, whichever run it is at, or to the one named ``run`` alone.
 
         Returns:
             True if a running thread was signalled, False otherwise.
         """
         with self._lock:
-            if not self.is_running:
+            if not self.is_running or run not in (None, self.run):
                 return False
             self.should_stop = True
             return True

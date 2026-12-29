@@ -45,8 +45,10 @@ Oversized tool observations are capped, and the full content spills to
 (spill files are ordinary session writes under the diff walk). Old
 observations are pruned deterministically behind a protect window that
 keeps recent rounds intact. A doom-loop detector watches a sliding window
-of repeated identical tool calls and intervenes. Conservative `str_replace`
-misses get a hint instead of a silent failure, and a two-rounds reminder
+of repeated identical tool calls and intervenes. A `str_replace` that misses is
+told why: for several lines, those closest to them as the file has them now, or
+that nothing in it is like them and that it is to be read again; for one line,
+the lines closest to it. A two-rounds reminder
 keeps the model on the task. When the resource governor has admitted the
 run, the truncation caps consume the admitted context size; otherwise
 conservative static caps hold.

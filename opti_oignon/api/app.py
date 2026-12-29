@@ -84,6 +84,7 @@ from .routes_projects import router as projects_router
 from .routes_prompt import router as prompt_router
 from .routes_rag import router as rag_router
 from .routes_rag_dashboard import router as rag_dashboard_router
+from .routes_running import router as running_router
 from .routes_sandbox import router as sandbox_router
 from .routes_search import router as search_router
 from .routes_security import router as security_router
@@ -481,6 +482,7 @@ app.include_router(smart_routing_router)
 app.include_router(feedback_router)
 app.include_router(projects_router)
 app.include_router(writing_router)
+app.include_router(running_router)
 app.include_router(prompt_router)
 app.include_router(compression_router)
 app.include_router(learned_routing_router)

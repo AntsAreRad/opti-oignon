@@ -10,6 +10,8 @@ was answered "cancelled" and reached nobody.
     and anywhere only when neither came: that one is said to be cut. Whatever the size of the pieces, none is lost.
   * TB3 -- what was thought is handed back whole, with the request to act on it, and that request does not think. A
     model that thinks all the same is bounded there too, and said so. What was handed back is not counted in the conversation.
+  * TB9 -- an engine that ends a thought itself is asked to, with the words that end it: the reply goes on in the same
+    request, the thought is said to be ended, and one that goes on all the same is ended as by any other engine.
   * TB4 -- an answer or a call that has begun is never ended for its thought.
   * TB5 -- a stop closes the request being answered, and the run ends as stopped, not as failed.
   * TB6 -- a level is one of four names, from the request to the client; another is refused.
@@ -149,6 +151,63 @@ def test_tb3_one_that_thinks_all_the_same_is_bounded_and_said(monkeypatch):
         with pytest.raises(RuntimeError, match="thought past its limit twice"):
             _asked(_client(monkeypatch, served, think=level))
         assert len(served.asked) == 2 and served.read < len(long), level
+
+
+def _own(monkeypatch, knows, scripts):
+    """The engine of our own, whose process answers each request with the next script."""
+    from opti_oignon import own_engine
+
+    asked = []
+    own = own_engine.OwnEngineBackend()
+    monkeypatch.setattr(own, "_process", lambda: object())
+    monkeypatch.setattr(own, "_opened", {"knows": knows}, raising=False)
+
+    def ask(what, _timeout):
+        asked.append(what["write"])
+        yield from scripts.pop(0)
+        yield {"written": {"words": 9, "why": "end", "seconds": 0.1, "cut": bool(what["write"].get("thought"))}}
+    monkeypatch.setattr(own, "_ask", ask)
+    return own, asked
+
+
+def test_tb9_an_engine_that_can_ends_the_thought_itself(monkeypatch):
+    long = [{"thought": piece, "sure": 0.9} for piece in _pieces(("word " * 30 + "end.\n\n") * 18)]
+    messages = [{"role": "user", "content": "Do it"}]
+
+    def reply(knows, scripts, tokens=600):
+        own, asked = _own(monkeypatch, knows, scripts)
+        spent = thinking.Budget(tokens)
+        with engine.turn_call(enough=spent):
+            turn = engine._TURN_CALL.get()
+            said = engine._said_as_written(own._pieces({"messages": messages}, 5.0, {}), turn, False, None)
+        return said, spent, asked
+
+    # As long as an engine that counts better may let it be: read to its end, and the answer comes after it.
+    said, spent, asked = reply(["thought"], [[*long, {"text": "Done.", "sure": 0.9}]])
+    assert said["message"]["content"] == "Done." and spent.closed and not spent.ended and spent.report()["tokens"] > 600
+    assert asked[0]["thought"]["most"] == 600 and "act now" in asked[0]["thought"]["say"]
+    # One that never ends it is ended all the same, and one built before is asked nothing.
+    said, spent, asked = reply(["thought"], [long * 4])
+    assert spent.ended and len(said["message"]["thinking"]) < len("".join(one["thought"] for one in long)) * 3
+    said, spent, asked = reply([], [[*long, {"text": "Done.", "sure": 0.9}]])
+    assert spent.ended and not spent.closed and "thought" not in asked[0] and said["message"]["content"] == ""
+
+
+def test_tb9_a_thought_the_engine_ended_is_said_and_not_handed_back(monkeypatch):
+    client = R._OllamaModelClient("m")
+    client.think, client.stopped = "low", lambda: False
+    asked = []
+
+    class Closing:
+        def stream(self, messages, _tools):
+            asked.append(messages)
+            spent = engine._TURN_CALL.get().enough
+            spent.leave()
+            assert spent("thought " * 400) is False
+            spent.closed = True
+            yield {"content": "Done."}
+    assert client._answer(Closing(), [{"role": "user", "content": "x"}], None, 32768) == [{"content": "Done."}]
+    assert len(asked) == 1 and client.thought == {"tokens": 800, "chars": 3200, "cut": False, "handed": 0}
 
 
 def test_tb3_what_was_handed_back_is_not_counted(monkeypatch):

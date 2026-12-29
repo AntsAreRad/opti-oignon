@@ -2,7 +2,8 @@
 //!
 //! Reading is what a long conversation costs. A question that starts as the last one did goes on from there. A family
 //! that keeps a summary of what it read cannot go back to the middle of it: its state is saved where the next question
-//! is likely to start from, and taken up again.
+//! is likely to start from, and taken up again. A long text left for another, which any family does when a second
+//! conversation, a title or a search's question comes in between, is saved whole before it is forgotten.
 use std::time::Instant;
 
 use crate::ahead::Ahead;
@@ -28,6 +29,10 @@ pub trait Reads {
     fn stay(&mut self, _words: usize) -> Result<(), String> {
         Ok(())
     }
+    /// The bytes a save would take, or more; zero where nobody knows.
+    fn weighs(&self) -> u64 {
+        0
+    }
     fn save(&mut self) -> Result<Vec<u8>, String>;
     fn restore(&mut self, bytes: &[u8], words: &[u32]) -> Result<(), String>;
 }
@@ -38,6 +43,12 @@ struct Saved {
     used: u64,
 }
 
+/// The most bytes of readings to keep aside, of the `granted` that may be written to, beside a text that takes `text`: half
+/// of what is left, for a reading writes too, and 4 GB.
+pub fn aside(granted: u64, text: u64) -> usize {
+    usize::try_from((granted.saturating_sub(text) / 2).min(4 << 30)).unwrap_or(0)
+}
+
 /// How many words are read before one is asked whether to go on.
 const PIECE: usize = 512;
 /// How far past what is saved a question must part from the last one for that place to be saved too.
@@ -45,6 +56,8 @@ const APART: usize = 24;
 /// The last texts a new one is held against, to find where it parts from one of its kind: two or three kinds of question
 /// come in turn.
 const LAST: usize = 6;
+/// How many words that no save holds make a text worth saving when another one takes its place.
+const LEFT: usize = 1024;
 
 pub struct Reading<R> {
     reads: R,
@@ -55,6 +68,8 @@ pub struct Reading<R> {
     goes_back: bool,
     /// Where the question being read parts from what was held, past what is saved of it: the next one may part there too.
     parted: usize,
+    /// See `LEFT`.
+    pub left: usize,
     /// The last texts read, the latest at the end.
     last: Vec<Vec<u32>>,
     clock: u64,
@@ -87,7 +102,7 @@ fn shared(one: &[u32], two: &[u32]) -> usize {
 
 impl<R: Reads> Reading<R> {
     pub fn new(reads: R, room: usize) -> Reading<R> {
-        Reading { goes_back: reads.goes_back(), reads, saved: Vec::new(), room, parted: 0, last: Vec::new(), clock: 0, guess: None, ahead: Ahead::default(), spared: 0 }
+        Reading { goes_back: reads.goes_back(), reads, saved: Vec::new(), room, parted: 0, left: LEFT, last: Vec::new(), clock: 0, guess: None, ahead: Ahead::default(), spared: 0 }
     }
 
     pub fn words(&self) -> &[u32] {
@@ -190,6 +205,13 @@ impl<R: Reads> Reading<R> {
         Ok(guess)
     }
 
+    /// How much of a text that is held in whole can be taken up for these words: up to where they part, where one can go
+    /// back to it; else all of it or nothing.
+    fn serves(&self, held: &[u32], words: &[u32], most: usize) -> usize {
+        let alike = self.reads.whole(words, shared(held, words).min(most)).0;
+        if self.goes_back || alike == held.len() { alike } else { 0 }
+    }
+
     fn go_back(&mut self, words: &[u32], most: usize) -> usize {
         let same = self.reads.whole(words, shared(self.reads.words(), words).min(most)).0;
         let all = self.reads.words().len();
@@ -197,41 +219,67 @@ impl<R: Reads> Reading<R> {
         if same == all {
             return same;
         }
-        let best = (0..self.saved.len()).filter(|at| self.saved[*at].words.len() <= most && words.starts_with(&self.saved[*at].words))
-            .max_by_key(|at| self.saved[*at].words.len());
-        let far = best.map_or(0, |at| self.saved[at].words.len());
+        let best = (0..self.saved.len()).map(|at| (self.serves(&self.saved[at].words, words, most), at)).max().filter(|(far, _)| *far > 0);
+        let far = best.map_or(0, |(far, _)| far);
         // A save is worth a few dozen words read, and parts the reading in two: a word or two alike is no place to save.
         let alike = self.last.iter().map(|one| shared(one, words)).max().unwrap_or(0).min(most).max(same);
         if alike >= far + APART {
             self.parted = alike;
         }
         if self.goes_back && same >= far {
+            self.leave(same, None);
             if self.reads.keep(same) == same {
                 return same;
             }
             self.goes_back = false;
+            self.reads.keep(0);
+            return 0;
         }
-        let Some(at) = best else {
+        let Some((_, at)) = best else {
+            self.leave(0, None);
             self.reads.keep(0);
             return 0;
         };
         self.clock += 1;
-        self.saved[at].used = self.clock;
-        let Saved { words, bytes, .. } = &self.saved[at];
-        match self.reads.restore(bytes, words) {
-            Ok(()) => far,
-            Err(_) => {
-                self.saved.remove(at);
-                self.reads.keep(0);
-                0
-            }
+        let mut taken = self.saved.remove(at);
+        taken.used = self.clock;
+        self.leave(0, Some(&taken));
+        if self.reads.restore(&taken.bytes, &taken.words).is_err() {
+            self.reads.keep(0);
+            return 0;
+        }
+        let whole = taken.words.len();
+        self.saved.push(taken);
+        if far < whole && self.reads.keep(far) != far {
+            self.goes_back = false;
+            self.reads.keep(0);
+            return 0;
+        }
+        far
+    }
+
+    /// Another text takes the place of the one held, of which the first words stay: it is saved whole where that, and what
+    /// is saved already, `taken` for the new one among it, would leave much of it to read again.
+    fn leave(&mut self, stay: usize, taken: Option<&Saved>) {
+        let words = self.reads.words();
+        let held = self.saved.iter().chain(taken).map(|saved| self.serves(&saved.words, words, words.len())).max().unwrap_or(0);
+        if words.len() - held.max(stay) >= self.left {
+            self.store(taken.map_or(0, |taken| taken.bytes.len()));
         }
     }
 
-    /// Save what is held, for a family that cannot go back to it. A save that fails costs a reading later, no more.
+    /// Save what is held, for a family that cannot go back to it.
     fn hold(&mut self) {
+        if !self.goes_back {
+            self.store(0);
+        }
+    }
+
+    /// Save what is held, where `beside` bytes are held besides. A save that fails costs a reading later, no more.
+    fn store(&mut self, beside: usize) {
         let words = self.reads.words();
-        if self.goes_back || words.is_empty() {
+        let room = self.room.saturating_sub(beside);
+        if words.is_empty() || self.reads.weighs() > room as u64 {
             return;
         }
         self.clock += 1;
@@ -240,14 +288,30 @@ impl<R: Reads> Reading<R> {
             return;
         }
         let words = words.to_vec();
+        // Where one can go back, a text holds all that it begins with.
+        if self.goes_back {
+            self.saved.retain(|saved| !words.starts_with(&saved.words));
+        }
+        // Room is made before there are two of them in memory, where it is known how much.
+        self.fit(room.saturating_sub(self.reads.weighs() as usize), &words);
         let Ok(bytes) = self.reads.save() else { return };
-        if bytes.len() > self.room {
+        if bytes.len() > room {
             return;
         }
-        while self.saved() + bytes.len() > self.room {
-            let Some(oldest) = (0..self.saved.len()).min_by_key(|at| self.saved[*at].used) else { return };
-            self.saved.remove(oldest);
-        }
+        self.fit(room - bytes.len(), &words);
         self.saved.push(Saved { words, bytes, used: self.clock });
+    }
+
+    /// Forget until so many bytes are left at most: first what a longer one goes on from and mostly is, then the least used.
+    fn fit(&mut self, most: usize, words: &[u32]) {
+        while self.saved() > most {
+            let goes_on = |at: usize| {
+                let held = &self.saved[at].words;
+                let from = |longer: &[u32]| longer.len() > held.len() && longer.len() / 2 < held.len() && longer.starts_with(held);
+                from(words) || self.saved.iter().any(|saved| from(&saved.words))
+            };
+            let Some(first) = (0..self.saved.len()).min_by_key(|at| (!goes_on(*at), self.saved[*at].used)) else { return };
+            self.saved.remove(first);
+        }
     }
 }

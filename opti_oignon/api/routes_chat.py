@@ -578,6 +578,11 @@ class LiveChatTurns:
         """Set the stop of every live turn of one conversation; how many there were."""
         return _stop_conversation_turns(conversation_id)
 
+    def running(self) -> list[tuple[str, bool]]:
+        """The conversations a reply is being written in, each once, and whether its stop was asked."""
+        with _turns_lock:
+            return [(one, all(turn.stop.is_set() for turn in group)) for one, group in _live_turns.items()]
+
 
 live_chat_turns = LiveChatTurns()
 
@@ -852,6 +857,27 @@ async def _send_token(ws: WebSocket, token_type: str, content: str = "",
         return False
 
 
+def _nothing_kept() -> bool:
+    """The rule the drafts' own route keeps: in Bulbe, or where the mode cannot be read, nothing typed is written down."""
+    try:
+        from opti_oignon.security_mode import is_bulbe
+        return is_bulbe()
+    except Exception:  # noqa: BLE001 - an unknown mode writes nothing down
+        return True
+
+
+def _give_back(turn: ChatTurn, message: str, pasted) -> None:
+    """The question of a turn that ended with nothing stored, back in its chat's message field: the page was closed or
+    read again before the first word, or no model could answer. Never in Bulbe, where nothing typed is written down."""
+    if turn.again or _stored_rows(turn) or not turn.conversation_id or conversation_manager is None:
+        return
+    try:
+        if not _nothing_kept():
+            conversation_manager.give_back(turn.conversation_id, message, pasted or ())
+    except Exception as exc:  # noqa: BLE001 - a turn's end never fails on it
+        logger.warning("a question left unanswered was not kept (%s)", type(exc).__name__)
+
+
 async def _stream_response(
     websocket: WebSocket,
     conversation_id: str,
@@ -885,6 +911,7 @@ async def _stream_response(
         if again:
             # Harmless once settled: a turn that failed, or whose client left before ``done``, is settled here.
             await _settle_retry(turn, {})
+        await asyncio.to_thread(_give_back, turn, message, getattr(request, "pasted", None))
         _close_turn(turn)
 
 

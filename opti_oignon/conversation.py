@@ -1302,6 +1302,20 @@ class ConversationManager:
                         source TEXT PRIMARY KEY,
                         withdrawn_at TEXT NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS pins (
+                        conversation_id TEXT PRIMARY KEY,
+                        pinned_at TEXT NOT NULL,
+                        FOREIGN KEY (conversation_id)
+                            REFERENCES conversations(id) ON DELETE CASCADE
+                    );
+
+                    CREATE TABLE IF NOT EXISTS drafts (
+                        conversation_id TEXT PRIMARY KEY,
+                        body TEXT NOT NULL,
+                        FOREIGN KEY (conversation_id)
+                            REFERENCES conversations(id) ON DELETE CASCADE
+                    );
                 """)
                 # Origins, then contexts, arrived after the table: an older
                 # file gains the columns here in one transaction, which a
@@ -1743,6 +1757,44 @@ class ConversationManager:
                 return []
             finally:
                 conn.close()
+
+    def pin(self, conv_id: str, pinned: bool) -> bool:
+        """Keep a conversation before the others, or no longer; False when the store does not hold it.
+
+        It is this machine's own order: the conversation keeps its date, and neither a peer nor an export is told.
+        """
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                if conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conv_id,)).fetchone() is None:
+                    return False
+                if pinned:
+                    conn.execute("INSERT OR IGNORE INTO pins (conversation_id, pinned_at) VALUES (?, ?)",
+                                 (conv_id, datetime.now().isoformat()))
+                else:
+                    conn.execute("DELETE FROM pins WHERE conversation_id = ?", (conv_id,))
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+
+    def pinned(self) -> list[Conversation]:
+        """The conversations kept before the others, the last pinned first, without their messages."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS held
+                       FROM pins p JOIN conversations c ON c.id = p.conversation_id
+                       ORDER BY p.pinned_at DESC, c.id"""
+                ).fetchall()
+            finally:
+                conn.close()
+        read, out = _title_reader(), []
+        for row in rows:
+            out.append(self._row_to_conversation(row, read))
+            out[-1].metadata["_message_count"] = row["held"]
+        return out
 
     def answers_keeping(self, key: str, limit: int = 50) -> list[dict[str, Any]]:
         """The newest answers whose metadata keeps ``key``, across the conversations: the id of each, its
@@ -2192,7 +2244,7 @@ class ConversationManager:
         ping-pong between devices forever; the same reason the note_update
         landing suppresses its store's publish glue).
 
-        Full-state and idempotent: the conversation row is INSERT-OR-REPLACEd
+        Full-state and idempotent: the conversation row is written over
         and its messages are cleared and re-inserted from the payload, so
         applying the same winner twice converges to the same state. Message
         content arrives as plaintext (the journal is cross-device portable) and
@@ -2286,11 +2338,20 @@ class ConversationManager:
                     else:
                         source = "manual" if received == "manual" else "legacy"
                         stored_title = _encrypt(title)
+                    # Written over, never put in its place: a row that is
+                    # replaced is deleted first, and takes this machine's
+                    # own draft and pin of the conversation with it.
                     conn.execute(
-                        """INSERT OR REPLACE INTO conversations
+                        """INSERT INTO conversations
                            (id, title, created_at, updated_at, model,
-                            task_type, preset, metadata, title_source, title_basis)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')""",
+                            task_type, preset, metadata, title_source, title_basis, title_turn)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')
+                           ON CONFLICT(id) DO UPDATE SET
+                            title = excluded.title, created_at = excluded.created_at,
+                            updated_at = excluded.updated_at, model = excluded.model,
+                            task_type = excluded.task_type, preset = excluded.preset,
+                            metadata = excluded.metadata, title_source = excluded.title_source,
+                            title_basis = excluded.title_basis, title_turn = excluded.title_turn""",
                         (
                             conv_id,
                             stored_title,
@@ -2754,6 +2815,54 @@ class ConversationManager:
             context, lineage = _stored_context(row["role"], row["origin"], row["context"], row["lineage"])
             found.append({"origin": row["origin"], "segments": segments, "context": context, "lineage": lineage})
         return found
+
+    def keep_draft(self, conv_id: str, text: str, pasted: Iterable[Iterable[int]] = ()) -> bool:
+        """Keep what is typed for a conversation and not sent, in place of what was kept; an empty text keeps nothing.
+
+        Encrypted as the messages are, and gone with the conversation. It is no turn: the conversation keeps its date,
+        and neither a peer, an export nor a search is told of it. False when the store does not hold the conversation.
+        """
+        body = _encrypt(json.dumps({"text": text, "pasted": [list(span) for span in pasted]})) if text else None
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                if conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conv_id,)).fetchone() is None:
+                    return False
+                if body is None:
+                    conn.execute("DELETE FROM drafts WHERE conversation_id = ?", (conv_id,))
+                else:
+                    conn.execute("INSERT OR REPLACE INTO drafts (conversation_id, body) VALUES (?, ?)", (conv_id, body))
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+
+    def give_back(self, conv_id: str, text: str, pasted: Iterable[Iterable[int]] = ()) -> bool:
+        """Put a question that was sent and never answered back where it was typed: its turn stored nothing, and the
+        words would be gone with the page. Left alone when it is stored after all, or when other words wait there."""
+        if not text.strip() or self.draft_of(conv_id) is not None:
+            return False
+        if any(one.role == "user" and one.content == text for one in self.get_messages(conv_id)[-2:]):
+            return False
+        return self.keep_draft(conv_id, text, pasted)
+
+    def draft_of(self, conv_id: str) -> dict[str, Any] | None:
+        """What was typed for a conversation and not sent: its ``text`` and the ``pasted`` ranges of it, or None.
+        One that cannot be read is none."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                row = conn.execute("SELECT body FROM drafts WHERE conversation_id = ?", (conv_id,)).fetchone()
+            finally:
+                conn.close()
+        if row is None:
+            return None
+        try:
+            kept = json.loads(_decrypt(row["body"]))
+            return {"text": str(kept["text"]), "pasted": [[int(a), int(b)] for a, b in kept["pasted"]]}
+        except Exception as exc:  # noqa: BLE001 - a draft is a convenience: the conversation opens without it
+            logger.warning("a draft cannot be read (%s)", type(exc).__name__)
+            return None
 
     def withdrawn_sources(self) -> list[str]:
         """The sources the user has withdrawn, oldest first."""

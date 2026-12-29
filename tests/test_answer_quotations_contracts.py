@@ -76,11 +76,12 @@ def _messages(text=TEXT):
             {"role": "user", "content": f"{uc.wrap(text, source='file')}\n\n{quotations.cite()}\n\n{QUESTION}"}]
 
 
-def _entry(state, name="", said="", first=0, last=0, page="", moved=False):
-    return {"state": state, "name": name, "said": said, "first": first, "last": last, "page": page, "moved": moved}
+def _entry(state, name="", said="", first=0, last=0, page="", moved=False, at=None):
+    entry = {"state": state, "name": name, "said": said, "first": first, "last": last, "page": page, "moved": moved}
+    return {**entry, "at": at} if at else entry
 
 
-KEPT = [_entry("whole", "My paper (v2).pdf", "The roost held forty animals.", 10, 11, "page 3")]
+KEPT = [_entry("whole", "My paper (v2).pdf", "The roost held forty animals.", 10, 11, "page 3", at=[0, 17])]
 
 
 def test_aq1_the_passages_are_read_as_sent():
@@ -101,13 +102,14 @@ def test_aq2_each_quotation_says_what_it_is():
     for answer, want in (
             (ANSWER, KEPT),
             ('Loud: "calls were loud" [My paper (v2).pdf, lines 10-11].',
-             [_entry("cut", paper, "The calls were loud.", 13, 13, "page 4", True)]),
-            ('They sleep [notes.docx].', [_entry("unquoted", "notes.docx")]),
-            ('It is "never seen in any text" [notes.docx].', [_entry("absent", "notes.docx", "never seen in any text")]),
-            ('Loud: "The calls were loud." [notes.docx]', [_entry("whole", paper, "The calls were loud.", 13, 13, "page 4", True)]),
-            ('He says "some words of my own". "They fly at night."', [_entry("whole", "notes.docx", "They fly at night.")]),
-            ('Cap: "return min(tok" [cap.py, line 2]', [_entry("cut", "cap.py", "return min(tok")]),
-            ('Cap: "limit = 4096" [cap.py, line 1]', [_entry("whole", "cap.py", "limit = 4096", 1, 1)]),
+             [_entry("cut", paper, "The calls were loud.", 13, 13, "page 4", True, [0, 5])]),
+            ('They sleep [notes.docx].', [_entry("unquoted", "notes.docx", at=[0, 10])]),
+            ('It is "never seen in any text" [notes.docx].', [_entry("absent", "notes.docx", "never seen in any text", at=[0, 5])]),
+            ('Loud: "The calls were loud." [notes.docx]', [_entry("whole", paper, "The calls were loud.", 13, 13, "page 4", True,
+                                                                  [0, 5])]),
+            ('He says "some words of my own". "They fly at night."', [_entry("whole", "notes.docx", "They fly at night.", at=[32, 52])]),
+            ('Cap: "return min(tok" [cap.py, line 2]', [_entry("cut", "cap.py", "return min(tok", at=[0, 4])]),
+            ('Cap: "limit = 4096" [cap.py, line 1]', [_entry("whole", "cap.py", "limit = 4096", 1, 1, at=[0, 4])]),
             ("Hello there.", [_entry("unquoted")])):
         assert quotations.check(answer, held) == want, (answer, quotations.check(answer, held))
     assert quotations.check("The question itself said it.", held) == [_entry("unquoted")]
@@ -177,7 +179,7 @@ def test_aq4_the_optimizers_path_asks_too():
 
 def test_aq5_closed_and_encrypted(tmp_path):
     odd = [None, "x", {**KEPT[0], "state": "true"}, {**KEPT[0], "first": 9, "last": 2, "page": "page x", "more": 1,
-                                                     "moved": "yes"}]
+                                                     "moved": "yes", "at": [3, 1]}]
     assert quotations.clean(odd) == [_entry("whole", KEPT[0]["name"], KEPT[0]["said"])]
     assert quotations.clean("x") is None and quotations.clean([]) is None
     assert len(quotations.clean(KEPT * 50)) == quotations.LIMIT
@@ -218,7 +220,7 @@ def test_aq6_sent_read_back_and_shown():
     assert "if (response.quotations && !end.stopped) end.quotations = response.quotations;" in end
     message = (lib / "components" / "chat" / "ChatMessage.svelte").read_text(encoding="utf-8")
     footer = message.split("{#if !isUser && !isStreaming}\n\t\t\t<RunSummary", 1)[1].split("{/if}", 1)[0]
-    assert footer.count("<Quotations entries={message.quotations} />") == 1
+    assert footer.count("<Quotations entries={message.quotations} {beside} />") == 1
 
     def shown(entries):
         html = ssr().render("frontend/src/lib/components/chat/Quotations.svelte", {"entries": entries}).html
@@ -341,9 +343,11 @@ def test_aq10_every_answer_is_read_back(path, monkeypatch):
     finally:
         restore()
         close()
-    first = _entry("whole", "notes.docx", "Bats sleep by day.")
-    want = [first, *KEPT] if path == "think" else KEPT
+    first = _entry("whole", "notes.docx", "Bats sleep by day.", at=[0, 11])
+    want = [first, {**KEPT[0], "at": [47, 64]}] if path == "think" else KEPT
     assert turn.results.get("quotations") == want, turn.results
+    said = [store.saved[-1]["content"][slice(*one["at"])] for one in want]
+    assert said == (["First pass."] if path == "think" else []) + ["There were forty."], "counted in the answer as saved"
     assert store.saved[-1]["metadata"]["quotations"] == want and "passage_labels" not in store.saved[-1]["metadata"]
 
 

@@ -33,6 +33,7 @@ pub const HELP: &str = "\
 /contract  turn on or off the look at what the check saw of each task
 /skill NAME TASK gives a task with a skill to follow; /skill lists them
 /think LEVEL how long the model may think before each reply: off, low, medium, high
+/ask       ask again for each call, once all were allowed
 /verify    turn the second pass that checks each result on or off
 /new       forget the earlier tasks of this session; the copy stays
 /help      list the commands
@@ -50,11 +51,35 @@ const PATCH: &str = ".agent/undo";
 // What a task noted goes with what it did: put aside with the copy, and put back with it.
 const NOTES: &str = ".agent/notebook.md";
 
+/// What a person answers to a call that is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Allowed {
+    No,
+    Once,
+    /// This one, and every call of the session after it.
+    All,
+}
+
+impl Allowed {
+    /// As it was typed: nothing but these words is a yes.
+    pub fn read(typed: &str) -> Allowed {
+        match typed.trim().to_lowercase().as_str() {
+            "y" | "yes" => Allowed::Once,
+            "a" | "all" => Allowed::All,
+            _ => Allowed::No,
+        }
+    }
+}
+
 /// Where a session speaks and asks.
 pub trait Screen {
     fn say(&mut self, text: &str);
     fn wrong(&mut self, text: &str);
     fn confirm(&mut self, question: &str) -> bool;
+    /// The same of a call the agent would make, which can be answered for the whole session.
+    fn allow(&mut self, question: &str) -> Allowed {
+        if self.confirm(question) { Allowed::Once } else { Allowed::No }
+    }
     /// A run begins.
     fn begins(&mut self) {}
     /// A run goes on: what the server says it is doing now.
@@ -116,6 +141,8 @@ pub struct Session<A: Api, S: Screen> {
     pub mode: String,
     planned: Option<String>,
     saved: bool,
+    /// Whether every call of the agent runs without being asked about: the person's "a", until /ask or the end.
+    all: bool,
     pub(crate) stop: Arc<AtomicBool>,
     pub pause: Duration,
 }
@@ -181,7 +208,7 @@ impl<A: Api, S: Screen> Session<A, S> {
             id: text(&made, "session_id"), lasts: made.get("lasts").and_then(Value::as_bool).unwrap_or(false),
             conversation: String::new(), told: Vec::new(), spoken: String::new(), planned: None,
             begun: Vec::new(), several: false, mode: String::new(),
-            saved: false, stop,
+            saved: false, all: false, stop,
             pause: Duration::from_millis(250),
         };
         match session.bind(&label, left_out) {
@@ -636,6 +663,8 @@ impl<A: Api, S: Screen> Session<A, S> {
                     self.spoken = text(&data, "content");
                     self.screen.say(content.trim());
                 }
+                "asked_again" if text(&data, "for") == "answer" => self.screen.say("  asked once more for the answer"),
+                "call_unreadable" => self.screen.say("  the model's call could not be read: asked to write it again"),
                 "asked_again" => self.screen.say("  citations: asked once more for their sentences"),
                 "round_start" if data.get("task").is_none() => self.begun.clear(),
                 "tool_started" => {
@@ -739,6 +768,7 @@ impl<A: Api, S: Screen> Session<A, S> {
         let mut all = self.about();
         all.extend([
             ("look at the check", if self.contract { "on" } else { "off" }.to_string()), ("attempts", self.tries.to_string()),
+            ("agent's calls", if self.all { "all allowed; /ask asks again" } else { "asked one by one" }.to_string()),
             ("must stay", if kept.is_empty() { "nothing".to_string() } else { kept }),
             ("tasks remembered", self.told.len().to_string()),
             ("changed files", rows(&self.changes()?, "entries").len().to_string()),
@@ -771,8 +801,19 @@ impl<A: Api, S: Screen> Session<A, S> {
             if id.is_empty() || text(held, "conversation_id") != self.conversation || !asked.insert(id.clone()) {
                 continue;
             }
-            show::held(held).iter().for_each(|row| self.screen.say(row));
-            let verdict = if self.screen.confirm("Allow this call?") { "approve" } else { "deny" };
+            let allowed = if self.all {
+                // Nothing is asked, and it is still seen.
+                self.screen.say(&show::allowed(held));
+                Allowed::All
+            } else {
+                show::held(held).iter().for_each(|row| self.screen.say(row));
+                self.screen.allow("Allow this call?")
+            };
+            if allowed == Allowed::All && !self.all {
+                self.all = true;
+                self.screen.say("The agent's calls are no longer asked about in this session; /ask asks again. What is written to your folder still is.");
+            }
+            let verdict = if allowed == Allowed::No { "deny" } else { "approve" };
             if let Err(why) =
                 self.api.post(&format!("/api/security/tool-approval/{}/{verdict}", in_path(&id)), json!({}))
             {
@@ -970,6 +1011,10 @@ impl<A: Api, S: Screen> Session<A, S> {
                     format!("/think {}; it is now {now}.", THINKING.join(" or "))
                 };
                 self.screen.say(&said);
+            }
+            "/ask" => {
+                self.all = false;
+                self.screen.say("Each call that has to be is asked about.");
             }
             "/verify" => {
                 self.verify = !self.verify;

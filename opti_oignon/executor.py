@@ -858,6 +858,16 @@ def _governor_ladder() -> list[int]:
         return []
 
 
+def _keep_reply_speed(model: str, extra) -> None:
+    """Keep how fast the engine wrote this reply, by its own counts, for the list of models; a reply never fails of it."""
+    if not RESOURCE_GOVERNOR_AVAILABLE or _get_resource_governor is None:
+        return
+    try:
+        _get_resource_governor().store.record_reply_speed(model, extra)
+    except Exception as exc:  # noqa: BLE001 - the list says no speed
+        logger.debug("The reply's speed was not kept: %s", exc)
+
+
 def _turn_context(measured: int, limits, ladder: list[int]) -> int:
     """The context a turn asks for: what it holds and the answer's room. A GGUF file is loaded again for a longer
     context, minutes for a large one: it asks for a step of the governor's ``ladder``, past the last a multiple of it,
@@ -5038,6 +5048,8 @@ class Executor:
                             if _journal and getattr(chunk, "done", False) and isinstance(
                                     getattr(chunk, "extra", None), dict):
                                 _onion_engine.update(chunk.extra)
+                            if getattr(chunk, "done", False):
+                                _keep_reply_speed(routing.model, getattr(chunk, "extra", None))
 
                             if time.time() - start_time > routing.timeout:
                                 chunk_queue.put(("timeout", None))

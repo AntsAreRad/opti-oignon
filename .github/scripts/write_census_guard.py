@@ -512,6 +512,8 @@ STORES = {
                            "encrypts, shown in the lists and the exports; no model reads them back",
             "commit_refined_title": "the title the local model chose among the rule's own words, shown in the lists "
                                     "and the exports; no model reads it back",
+            "pin": "which conversations their list shows first; no model reads it",
+            "keep_draft": "what the user typed and has not sent, given back to the composer alone; no model reads it back",
             "keep_with_answer": "what the plugins made of an answer, shown beside it; no model reads it back",
             "withdraw_source": _WITHDRAWAL,
         },

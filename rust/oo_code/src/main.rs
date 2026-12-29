@@ -11,7 +11,7 @@ use oo_code::api::{Api, Http};
 use oo_code::live;
 use oo_code::look::{self, Colours, Ink};
 use oo_code::menu::{tour, Chosen, Keys, Menu};
-use oo_code::session::{Screen, Session, THINKING};
+use oo_code::session::{Allowed, Screen, Session, THINKING};
 use oo_code::terminal::{self, Person};
 use oo_code::{folder, show};
 use nix::sys::signal::{raise, SigSet, Signal};
@@ -21,7 +21,8 @@ use serde_json::Value;
 
 const USAGE: &str = "oo code [TASK] [--dir FOLDER] [--model NAME] [--check COMMAND] [--verify] [--think LEVEL] [--keep PATH] [--no-contract] [--tries N] [--all] [--api-url URL]\n\
 Give the agent tasks on a copy of a folder; nothing is written back without your yes.\n\
-Without a task it opens on a menu; --plain goes straight to the prompt, and NO_COLOR is heeded.\n\
+Without a task it opens on a menu; --plain goes straight to the prompt.\n\
+Its colours are those of the Nord theme; OO_CODE_COLOURS=terminal keeps your terminal's own, NO_COLOR shows none.\n\
 oo code --terminal [--dir FOLDER]\n\
 Share this window with the agent: each command is examined, shown and asked about here before it runs.\n";
 
@@ -39,7 +40,8 @@ impl Terminal {
     fn new() -> Terminal {
         let says = |name: &str| std::env::var(name).unwrap_or_default();
         let shown = std::io::stdout().is_terminal();
-        let colours = Colours::of(shown, std::env::var_os("NO_COLOR").is_some(), &says("TERM"));
+        let colours = Colours::of(shown, std::env::var_os("NO_COLOR").is_some(), &says("TERM"),
+                                  &says("COLORTERM"), &says("COLORFGBG"), &says("OO_CODE_COLOURS"));
         let moves = shown && !matches!(says("TERM").as_str(), "" | "dumb");
         Terminal { colours, since: None, beat: 0, drawn: 0, moves }
     }
@@ -56,21 +58,21 @@ impl Terminal {
         }
     }
 
-    fn tint(&self, code: &str, text: &str) -> String {
-        if self.colours != Colours::None { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
+    fn tint(&self, ink: Ink, text: &str) -> String {
+        look::ink(text, ink, self.colours)
     }
 }
 
 impl Screen for Terminal {
     fn say(&mut self, text: &str) {
         self.clear();
-        let code = match text.as_bytes() {
-            [b'+', ..] => "32",
-            [b'-', ..] => "31",
-            [b'@', b'@', ..] => "36",
-            [b' ', b' ', ..] | [b'[', ..] => "2",
-            _ if text.starts_with("Not observed: ") => "33",
-            _ if text.starts_with("Held: ") => "32",
+        let ink = match text.as_bytes() {
+            [b'+', ..] => Ink::Sage,
+            [b'-', ..] => Ink::Gone,
+            [b'@', b'@', ..] => Ink::Mark,
+            [b' ', b' ', ..] | [b'[', ..] => return println!("{}", look::dim(text, self.colours)),
+            _ if text.starts_with("Not observed: ") => Ink::Warning,
+            _ if text.starts_with("Held: ") => Ink::Sage,
             // A command is found again by its colour, in the list as in a sentence that begins with it.
             [b'/', ..] => {
                 for row in text.lines() {
@@ -83,12 +85,12 @@ impl Screen for Terminal {
             }
             _ => return println!("{text}"),
         };
-        println!("{}", self.tint(code, text));
+        println!("{}", self.tint(ink, text));
     }
 
     fn wrong(&mut self, text: &str) {
         self.clear();
-        eprintln!("{}", self.tint("31", text));
+        eprintln!("{}", self.tint(Ink::Gone, text));
     }
 
     fn begins(&mut self) {
@@ -129,15 +131,15 @@ impl Screen for Terminal {
     fn edited(&mut self, path: &str, whole: bool, (more, less, rows): (usize, usize, Vec<String>)) {
         self.clear();
         let side = |mark: &str| look::ink(mark, Ink::Mark, self.colours);
-        let counted = [(more, "+", "32"), (less, "-", "31")].iter().filter(|(count, ..)| *count > 0)
-            .map(|(count, sign, code)| format!("  {}", self.tint(code, &format!("{sign}{count}")))).collect::<String>();
+        let counted = [(more, "+", Ink::Sage), (less, "-", Ink::Gone)].iter().filter(|(count, ..)| *count > 0)
+            .map(|(count, sign, ink)| format!("  {}", self.tint(*ink, &format!("{sign}{count}")))).collect::<String>();
         println!("  {} {} {}{counted}", side("\u{256d}"), if whole { "wrote" } else { "edited" }, look::bold(&show::line(path), self.colours));
         let wide = size().0.saturating_sub(4).max(8);
         for row in &rows {
             for part in show::wrapped(row, wide) {
                 let part = match row.as_bytes() {
-                    [b'+', ..] => self.tint("32", &part),
-                    [b'-', ..] => self.tint("31", &part),
+                    [b'+', ..] => self.tint(Ink::Sage, &part),
+                    [b'-', ..] => self.tint(Ink::Gone, &part),
                     _ => look::dim(&part, self.colours),
                 };
                 println!("  {} {part}", side("\u{2502}"));
@@ -150,6 +152,12 @@ impl Screen for Terminal {
         self.clear();
         let Ok(mut line) = rustyline::DefaultEditor::new() else { return false };
         line.readline(&format!("{question} [y/N] ")).is_ok_and(|said| matches!(said.trim(), "y" | "Y" | "yes"))
+    }
+
+    fn allow(&mut self, question: &str) -> Allowed {
+        self.clear();
+        let Ok(mut line) = rustyline::DefaultEditor::new() else { return Allowed::No };
+        line.readline(&format!("{question} [y/n/a]  a: all, for this session  ")).map_or(Allowed::No, |said| Allowed::read(&said))
     }
 }
 

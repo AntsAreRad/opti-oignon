@@ -4,11 +4,13 @@
   Shows the model the next message goes to: the one chosen, or, while the
   choice is automatic, the one in effect with the word "auto". Its list
   holds Automatic first, then the installed models under their families,
-  each with its size on disk. A model that cannot write an answer (an
+  each with its size on disk and what this machine saw of it running: where
+  its last load lay and the speed of its last reply. A model that cannot write an answer (an
   embedding model) is left out.
 -->
 <script lang="ts">
 	import { writers } from '$lib/api/models';
+	import { seenHere } from '$lib/models/words';
 	import { automaticModel } from '$lib/projects/words';
 	import type { ProjectInfo } from '$lib/types';
 	import ListboxChip from '$lib/ds/ListboxChip.svelte';
@@ -29,6 +31,7 @@
 		...sorted.map((model) => ({
 			value: model.name,
 			label: model.name,
+			description: seenHere(model),
 			detail: model.size ? String(model.size) : undefined,
 			group: model.family || 'Other'
 		}))

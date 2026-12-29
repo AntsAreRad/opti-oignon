@@ -292,6 +292,7 @@
 		grid-template-columns: repeat(10, minmax(0, 1fr));
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-home > header {
+		z-index: 1;
 		display: flex;
 		flex-flow: row-reverse wrap;
 		align-content: flex-end;
@@ -338,6 +339,12 @@
 	}
 
 	/* -- A conversation: a gutter for who and when, the text beside it -- */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-outline {
+		background-color: var(--oo-bg-base);
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-in-hand {
+		padding-left: calc(var(--oo-gutter) + 4px);
+	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header {
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);

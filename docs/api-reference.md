@@ -2,7 +2,7 @@
 
 ## Overview
 
-Opti-Oignon exposes a REST API via FastAPI with 583 endpoints. All
+Opti-Oignon exposes a REST API via FastAPI with 588 endpoints. All
 endpoints require JWT cookie authentication unless noted otherwise.
 Admin-only endpoints require `role: admin`.
 
@@ -23,6 +23,7 @@ the backend is running.
 | `/api/rag/*` | Ingest, query, collections, streaming | User |
 | `/api/plugins/*` | Install, configure, marketplace | User |
 | `/api/sandbox/*` | Tool execution, approval | User |
+| `/api/running` | What works now for the user -- replies, long documents, files being read, indexes, runs -- in one list; `POST /api/running/stop` with `{"kind", "id"}` ends one job | User |
 | `/api/security/*` | Security settings, red team, audit -- the ceremonies take the owner's password, deleting a red team report an admin's | User |
 | `/api/benchmark/*` | Performance benchmark, history | User |
 | `/api/config/*` | System configuration | Admin |
@@ -188,6 +189,10 @@ turn's origin and segments. A turn received from a peer is stored
 | GET | `/api/memories/unendorsed` | Facts the user has not endorsed as they read now, each whole with the sha256 digest of its text |
 | POST | `/api/memories/adopt` | `{"items": [{"id", "digest"}]}`: adopt each fact whose text still has that digest; answers `adopted` and `refused` |
 | POST | `/api/conversations/withdraw` | `{"source": "kind:digest"}` or `{"kind", "value"}`: lower every turn whose lineage holds the source, set aside a memory fact named |
+| GET | `/api/conversations/places` | The `pinned` conversations, the last pinned first, and `projects`: the name of the project each linked conversation is in |
+| PUT | `/api/conversations/{id}/pin` | `{"pinned"}`: keep the conversation before the others in their list, or no longer; its date does not change |
+| GET | `/api/conversations/{id}/draft` | What was typed for the conversation and not sent: `text`, and `pasted`, the ranges of it that were pasted; an empty text when there is nothing |
+| PUT | `/api/conversations/{id}/draft` | `{"text", "pasted"}`: keep it, encrypted as the messages are, and answer `kept`; an empty text lets go of it, and in Bulbe nothing is kept |
 
 
 ## Streaming API

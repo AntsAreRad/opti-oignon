@@ -34,6 +34,7 @@ export const SPRITES = {
 	mycelium: [140, 72],
 	pepin: [93, 149],
 	pepin_asleep: [93, 149],
+	plot: [571, 225],
 	redclover: [77, 90],
 	ring: [69, 67],
 	robin: [94, 71],

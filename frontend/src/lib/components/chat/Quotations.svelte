@@ -3,15 +3,19 @@
   Under an answer, the sentences it quotes of its project's files, each with
   the place where it was found again (`quotations`): closed at first, one
   line. What is not a complete sentence of the file says so, and what the
-  answer states otherwise than the sentence it quotes is shown beside it.
+  answer states otherwise than the sentence it quotes is shown beside it. On
+  a wide page those shown beside the answer (Proofs) are left out here.
 -->
 <script lang="ts">
 	import { quotationRows, quotationSummary } from '$lib/chat/quotations';
 
 	export let entries: unknown = null;
 
-	$: rows = quotationRows(entries);
-	$: summary = quotationSummary(entries);
+	/** The rows shown beside the answer already. */
+	export let beside: readonly number[] = [];
+
+	$: rows = quotationRows(entries).filter((_, index) => !beside.includes(index));
+	$: summary = quotationSummary(entries, beside);
 </script>
 
 {#if rows.length}

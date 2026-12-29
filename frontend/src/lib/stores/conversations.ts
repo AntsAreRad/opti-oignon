@@ -9,6 +9,7 @@ import type { ConversationSummary, ConversationDetail, MessageItem } from '$lib/
 import { ApiError } from '$lib/api/client';
 import * as api from '$lib/api/conversations';
 import { getConversationBinding, handOver } from '$lib/api/sandbox';
+import { drafts } from '$lib/stores/chatDrafts';
 import { beforeSignOut } from '$lib/stores/signOut';
 
 // -- Stores --
@@ -287,6 +288,7 @@ export async function deleteConv(id: string): Promise<void> {
 	error.set(null);
 	try {
 		await api.deleteConversation(id);
+		drafts.drop(id);
 		conversations.update((list) => list.filter((c) => c.id !== id));
 
 		// Si la conversation active est supprimee, deselectionner

@@ -212,6 +212,9 @@ _DEFAULT_DB_PATH = _DATA_DIR / "resource_governor.db"
 _CEILING_RELAX_AFTER_SUCCESSES = 5
 _CEILING_RELAX_STEP_GB = 1.0
 
+# A reply shorter than this says nothing of its model's speed.
+_REPLY_TOKENS_LEAST = 20
+
 # Backpressure constants. The queue waits in bounded real-time slices so
 # a fake injected clock can drive deadline math in container tests while
 # notify-based wakes stay immediate. The refusal-rate rule raises the
@@ -2436,6 +2439,12 @@ class AdaptStore:
                         PRIMARY KEY (name, digest)
                     );
 
+                    CREATE TABLE IF NOT EXISTS reply_speeds (
+                        model TEXT PRIMARY KEY,
+                        rate REAL NOT NULL,
+                        measured_at REAL NOT NULL
+                    );
+
                     CREATE TABLE IF NOT EXISTS ceiling (
                         id INTEGER PRIMARY KEY CHECK (id = 1),
                         learned_ceiling_gb REAL,
@@ -2573,6 +2582,45 @@ class AdaptStore:
                 }
             finally:
                 conn.close()
+
+    # -- the speed of the last replies ----------------------------------------
+
+    def record_reply_speed(self, model: str, extra: Any) -> bool:
+        """Keep how fast the engine wrote a reply, by its own counts: ``eval_count`` tokens in ``eval_duration``
+        nanoseconds. One of too few tokens to tell, or whose engine does not say both, is not kept."""
+        said = extra if isinstance(extra, dict) else {}
+        tokens, spent = said.get("eval_count"), said.get("eval_duration")
+        if type(tokens) is not int or type(spent) is not int or tokens < _REPLY_TOKENS_LEAST or spent <= 0 or not model:
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("INSERT OR REPLACE INTO reply_speeds (model, rate, measured_at) VALUES (?, ?, ?)",
+                             (model, tokens / (spent / 1e9), time.time()))
+                conn.commit()
+            finally:
+                conn.close()
+        return True
+
+    def seen_running(self) -> tuple[dict[str, tuple[int, int]], dict[str, float]]:
+        """What this machine saw of its models: of each one's last load, the bytes it took and those the GPU held,
+        where both are known; and the tokens a second of its last reply. A row that does not hold together is
+        passed over."""
+        gpu = "on_gpu_bytes" if self._gpu_column else "NULL"
+        with self._lock:
+            conn = self._connect()
+            try:
+                loads = conn.execute(f"SELECT name, size_vram_bytes, {gpu} FROM model_costs ORDER BY observed_at").fetchall()
+                speeds = conn.execute("SELECT model, rate FROM reply_speeds").fetchall()
+            finally:
+                conn.close()
+        lay: dict[str, tuple[int, int]] = {}
+        for name, total, held in loads:
+            lay.pop(name, None)
+            if type(total) is int and type(held) is int and total > 0 and held >= 0:
+                lay[name] = (total, held)
+        return lay, {model: float(rate) for model, rate in speeds
+                     if isinstance(rate, (int, float)) and math.isfinite(rate) and rate > 0}
 
     # -- thread counts a tuner measured and kept ------------------------------
 

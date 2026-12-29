@@ -161,13 +161,14 @@ def test_vx5_stored_closed_and_shown(monkeypatch):
     kept = quotations.check(f'There were 50. "The roost held forty animals." [{PAPER}, lines 10-11]',
                             quotations.given(aq._messages()))
     assert quotations.clean(kept) == kept and kept[0]["stated"] == "There were 50."
+    plain = [{**aq.KEPT[0], "at": [0, 14]}]      # "There were 50.", where the answer has it
     dirty = [{**kept[0], "stated": "a\nb" + "x" * 900, "differs": [
         {"kind": "verdict", "statement": "x", "sentence": ""}, {"kind": "number", "statement": 5, "sentence": None}, "x",
         {"kind": "number", "statement": "5\n0" + "y" * 90, "sentence": "", "more": 1}]}]
     entry = quotations.clean(dirty)[0]
     assert entry["differs"] == [{"kind": "number", "statement": ("5 0" + "y" * 90)[:quotations.MAX_SIDE], "sentence": ""}]
     assert entry["stated"] == ("a b" + "x" * 900)[:quotations.MAX_SAID]
-    assert quotations.clean([{**kept[0], "differs": "x"}]) == aq.KEPT == quotations.clean([{**kept[0], "differs": []}])
+    assert quotations.clean([{**kept[0], "differs": "x"}]) == plain == quotations.clean([{**kept[0], "differs": []}])
 
     def shown(entries):
         html = ssr().render("frontend/src/lib/components/chat/Quotations.svelte", {"entries": entries}).html
@@ -184,7 +185,7 @@ def test_vx5_stored_closed_and_shown(monkeypatch):
     # The quotations found are given when the rules cannot load, and a stored difference is then left out.
     monkeypatch.setitem(sys.modules, "opti_oignon.factcheck", None)
     assert quotations.check(f'There were 50. "The roost held forty animals." [{PAPER}, lines 10-11]',
-                            quotations.given(aq._messages())) == aq.KEPT == quotations.clean(kept)
+                            quotations.given(aq._messages())) == plain == quotations.clean(kept)
 
 
 NOTES = "# Results\n\nThe drug may reduce deaths in older patients. Costs fell in every ward.\n\nTrials ran in 12 wards.\n"

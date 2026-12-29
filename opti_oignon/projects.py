@@ -1774,6 +1774,18 @@ class ProjectStore:
         finally:
             conn.close()
 
+    def names_by_conversation(self) -> dict[str, str]:
+        """The name of the project each linked conversation belongs to: of several, the one linked last."""
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT l.conversation_id, p.name FROM project_conversations l JOIN projects p ON p.id = l.project_id "
+                "ORDER BY l.linked_at, l.rowid"
+            ).fetchall()
+            return {row["conversation_id"]: row["name"] for row in rows}
+        finally:
+            conn.close()
+
     def get_project_for_conversation(self, conversation_id: str) -> str | None:
         """Find which project a conversation belongs to.
 

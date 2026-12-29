@@ -47,6 +47,7 @@ HELP = (
     "/contract  turn on or off the look at what the check saw of each task\n"
     "/skill NAME TASK gives a task with a skill to follow; /skill lists them\n"
     "/think LEVEL how long the model may think before each reply: off, low, medium, high\n"
+    "/ask       ask again for each call, once all were allowed\n"
     "/verify    turn the second pass that checks each result on or off\n"
     "/new       forget the earlier tasks of this session; the copy stays\n"
     "/help      list the commands\n"
@@ -397,11 +398,17 @@ class CodeSession:
                  color: bool = True, say: Callable[[str], None] | None = None,
                  confirm: Callable[[str], bool] | None = None, pause: float = 0.4, check: str = "",
                  left_out: Any = (), tries: int = 1, keep: Any = (), contract: bool = True,
-                 think: str = "") -> None:
+                 think: str = "", allow: Callable[[str], str] | None = None) -> None:
         self.client, self.folder, self.model = client, folder, model
         self.verify, self.color, self.pause, self.think = verify, color, pause, think
         self.say = say or click.echo
         self.confirm = confirm or (lambda question: click.confirm(question, default=False))
+        if allow is None and confirm is not None:
+            def allow(question: str) -> str:
+                return "y" if self.confirm(question) else "n"
+        self.allow = allow or (lambda question: click.prompt(f"{question} [y/n/a]  a: all, for this session", default="n",
+                                                             show_default=False))
+        self.all_allowed = False    # the person's "a": every call of the agent runs without being asked about
         self.session = self.conversation = ""
         self.lasts = False
         self.left_out, self.tries = list(left_out), max(1, tries)
@@ -708,6 +715,10 @@ class CodeSession:
             if kind == "model_output" and str(data.get("content") or "").strip():
                 self.spoken = str(data["content"])
                 self.say(_plain(data["content"]).strip())
+            elif kind == "call_unreadable":
+                self.say("  the model's call could not be read: asked to write it again")
+            elif kind == "asked_again" and data.get("for") == "answer":
+                self.say("  asked once more for the answer")
             elif kind == "asked_again":
                 self.say("  citations: asked once more for their sentences")
             elif kind == "done" and (data.get("citations") or data.get("named")):
@@ -740,6 +751,15 @@ class CodeSession:
                 echo_error(_line(data.get("error", "the run failed")), color=self.color)
         return shown
 
+    def _allowed(self, typed: str) -> bool:
+        """What the person typed of a held call; "a" stands for every call of the session after it."""
+        word = typed.strip().lower()
+        if word in ("a", "all"):
+            self.all_allowed = True
+            self.say("The agent's calls are no longer asked about in this session; /ask asks again. "
+                     "What is written to your folder still is.")
+        return word in ("y", "yes", "a", "all")
+
     def _answer(self, asked: set[str]) -> None:
         """Ask the user for each call of this session the server holds; each is asked once."""
         for held in self.client.get("/api/security/tool-approval/pending").get("pending") or ():
@@ -747,10 +767,14 @@ class CodeSession:
             if not aid or aid in asked or str(held.get("conversation_id") or "") != self.conversation:
                 continue
             asked.add(aid)
-            self.say(format_approval(held, color=self.color))
             stopped = False
             try:
-                allowed = self.confirm("Allow this call?")
+                if self.all_allowed:
+                    allowed = True
+                    self.say(f"  allowed: {_line(held.get('tool_name'))}")
+                else:
+                    self.say(format_approval(held, color=self.color))
+                    allowed = self._allowed(self.allow("Allow this call?"))
             except (KeyboardInterrupt, click.Abort):
                 allowed, stopped = False, True
             try:
@@ -887,6 +911,9 @@ def converse(session: CodeSession, first: str | None, read: Callable[[], str | N
                 for one in session.client.get("/api/agent/coding-skills").get("skills") or ():
                     session.say(f"{_line(one.get('name'))}: {_line(one.get('when'))}")
                 session.say("/skill NAME TASK: a skill is given a task to do.")
+            elif text == "/ask":
+                session.all_allowed = False
+                session.say("Each call that has to be is asked about.")
             elif text == "/verify":
                 session.verify = not session.verify
                 session.say(f"The second pass is {'on' if session.verify else 'off'}.")

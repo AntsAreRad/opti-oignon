@@ -242,6 +242,9 @@ class AgentRunManager:
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._running = False
+        # The name of the run at work, or of the last one.
+        self._run_name = ""
+        self._conversation = ""
         self._rounds = 0
         self._stop_reason = ""
         self._subscribers: set[Callable[[str], None]] = set()
@@ -364,6 +367,13 @@ class AgentRunManager:
                 **{key: value for key, value in told.items() if value},
             }
 
+    def at_work(self) -> dict[str, Any] | None:
+        """The run at work: ``{run, conversation, rounds, stopping}``, the conversation '' for a run of none; None without."""
+        with self._lock:
+            if not self._running:
+                return None
+            return {"run": self._run_name, "conversation": self._conversation, "rounds": self._rounds, "stopping": self._cancel.is_set()}
+
     def is_running(self) -> bool:
         with self._lock:
             return self._running
@@ -386,10 +396,10 @@ class AgentRunManager:
         with self._lock:
             return self._rounds
 
-    def cancel(self) -> dict[str, bool]:
-        """Request cancellation of the active run (cooperative, fail-safe)."""
+    def cancel(self, run: str | None = None) -> dict[str, bool]:
+        """Request cancellation of the active run (cooperative, fail-safe); of the one named ``run`` alone, when given."""
         with self._lock:
-            was_running = self._running
+            was_running = self._running and run in (None, self._run_name)
             if was_running:
                 self._cancel.set()
         return {"cancelled": bool(was_running)}
@@ -708,6 +718,8 @@ class AgentRunManager:
             self._rounds = 0
             self._stop_reason = ""
             self._running = True
+            self._run_name = uuid.uuid4().hex
+            self._conversation = conversation_id
             self._journal = None
             self._shown = None
             self._mapped = False
@@ -1205,6 +1217,8 @@ class _OllamaModelClient:
                        heard=self.heard):
             said = list(client.stream(messages, tools))
         if spent is None or not spent.ended:
+            if spent is not None and spent.closed:
+                self.thought = {**spent.report(), "handed": 0}
             return said
         back = thinking.handed_back(spent.text)
         self.thought = {**spent.report(), "handed": len(back["content"])}

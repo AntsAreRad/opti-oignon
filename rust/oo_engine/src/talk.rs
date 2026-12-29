@@ -3,7 +3,7 @@
 //! It has no address and listens to nothing: only the program that started it can speak to it. The first line opens the
 //! model; then each asks for a text (`write`), for vectors (`vector`), for the length of a conversation (`count`), or
 //! that what is being written stops (`stop`). An answer carries the `id` of what was asked.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,17 +17,21 @@ use serde_json::{json, Value as Json};
 
 use crate::flow::Flow;
 use crate::model::{Alphabet, Asked, Model, Way};
-use crate::pick::{Picker, Taste};
+use crate::pick::{Picked, Picker, Taste};
 use crate::reading::{Reading, Reads};
 use crate::rule::{of, Part, Rules, Walk};
 use crate::said::{Listener, Said, State};
 use crate::schema::Schemas;
-use crate::shape::{flat, learn, Heads, Kit, Shape};
+use crate::shape::{flat, learn, Bit, Heads, Kit, Shape};
 
+/// What can be asked of it that one built before did not know, and would have left aside without a word.
+const KNOWS: [&str; 1] = ["thought"];
 /// The longest line that is read.
 const LONGEST: u64 = 1 << 26;
 /// An answer of so few words is a verdict: no talk goes on from it, and where it starts is not saved.
 const NO_TALK: u64 = 4;
+/// The most answers whose chances are asked at once.
+const AMONG: usize = 256;
 
 /// The lines asked, one by one; one that is no JSON or is too long ends them.
 pub fn lines(mut from: impl BufRead, mut each: impl FnMut(Json) -> bool) {
@@ -99,6 +103,7 @@ pub fn opened(model: &Model) -> Json {
     json!({"opened": {
         "family": model.family, "way": model.way().name(), "longest": model.longest(), "room": model.room(), "cards": cards,
         "layers": model.layers, "held": model.held, "sees": model.sees(), "talks": model.template.is_some(), "why": model.why, "settings": settings,
+        "knows": KNOWS,
     }})
 }
 
@@ -133,6 +138,9 @@ impl Reads for Box<dyn Reads + '_> {
     }
     fn stay(&mut self, words: usize) -> Result<(), String> {
         (**self).stay(words)
+    }
+    fn weighs(&self) -> u64 {
+        (**self).weighs()
     }
     fn save(&mut self) -> Result<Vec<u8>, String> {
         (**self).save()
@@ -221,6 +229,25 @@ impl<'m> Talk<'m> {
         self.templates.render(source, &names, now).map_err(|why| why.0)
     }
 
+    /// The words that open each of the answers asked after: alone, or after a space. Each must be one word of the model.
+    fn among(&self, asked: &Json) -> Result<Vec<Vec<u32>>, String> {
+        let all = texts(asked, "among")?;
+        if all.len() > AMONG {
+            return Err(format!("{} answers to weigh, where {AMONG} may be", all.len()));
+        }
+        all.into_iter().map(|one| {
+            let mut words = Vec::new();
+            // Nothing, or a space, is no answer.
+            for said in [one.clone(), format!(" {one}")].into_iter().filter(|_| !one.trim().is_empty()) {
+                if let [word] = self.model.cut(&said)?[..] {
+                    words.push(word);
+                }
+            }
+            words.dedup();
+            if words.is_empty() { Err(format!("{one:?} is no single word of this model")) } else { Ok(words) }
+        }).collect()
+    }
+
     fn vectors(&self, asked: &Json) -> Result<Json, String> {
         let made: Result<Vec<Vec<f32>>, String> = texts(asked, "texts")?.iter().map(|text| self.model.vector(&self.model.framed(text)?)).collect();
         Ok(json!({"vectors": made?}))
@@ -229,7 +256,7 @@ impl<'m> Talk<'m> {
     /// What an answer is held to and how it is told apart.
     fn form(&self, asked: &Json, question: &Question) -> Result<Form, String> {
         let Some(shape) = question.shape.as_ref().filter(|_| asked["raw"] != true) else {
-            return Ok(Form { listener: Listener::new(None, None, false), kit: None, answer: Form::answer(asked)? });
+            return Ok(Form { listener: Listener::new(None, None, false), enough: None, kit: None, answer: Form::answer(asked)? });
         };
         let spell = |text: &str| self.model.spell(text);
         let answer = Form::answer(asked)?;
@@ -240,13 +267,28 @@ impl<'m> Talk<'m> {
             Some([open, close]) => Some([flat(&spell(open)?), flat(&spell(close)?)]),
             None => None,
         };
+        let enough = match (whole(&asked["thought"], "most", 0)?, &shape.thought) {
+            (most, Some([_, close])) if most > 0 => {
+                let say = asked["thought"]["say"].as_str().unwrap_or("");
+                let mut ends = self.model.cut(&format!("\n{say}\n"))?;
+                for bit in spell(close)? {
+                    match bit {
+                        Bit::Word(word, _) => ends.push(word),
+                        Bit::Letters(text) => ends.extend(self.model.cut(&text)?),
+                    }
+                }
+                ends.extend(self.model.cut("\n\n")?);
+                Some(Enough { most, ends, spent: 0, last: String::new() })
+            }
+            _ => None,
+        };
         let heads = match &shape.heads {
             Some(Heads { between, thought, answer, body }) => {
                 Some(Heads { between: flat(&spell(between)?), thought: flat(&spell(thought)?), answer: flat(&spell(answer)?), body: flat(&spell(body)?) })
             }
             None => None,
         };
-        Ok(Form { listener: Listener::new(thought, kit.as_ref(), opened).headed(heads), kit, answer })
+        Ok(Form { listener: Listener::new(thought, kit.as_ref(), opened).headed(heads), enough, kit, answer })
     }
 
     fn write(&mut self, asked: &Json, id: &Json, others: &Receiver<Json>, out: &mut impl Write) -> std::io::Result<Result<Json, String>> {
@@ -263,13 +305,13 @@ impl<'m> Talk<'m> {
                 return Err(format!("{count} words to read, where {room} have room"));
             }
             let most = (whole(asked, "most", u64::MAX)?).min((room - count) as u64);
-            let form = self.form(asked, &question)?;
+            let (form, among) = (self.form(asked, &question)?, self.among(asked)?);
             if self.reading.is_none() {
                 self.reading = Some(Reading::new(self.model.session()?, self.aside));
             }
-            Ok((question, form, Picker::new(taste), most, Flow::new(texts(asked, "stops")?)))
+            Ok((question, form, Picker::new(taste), most, Flow::new(texts(asked, "stops")?), among))
         });
-        let (Question { words, turn, .. }, Form { mut listener, kit, mut answer }, mut picker, most, mut flow) = match ready {
+        let (Question { words, turn, .. }, Form { mut listener, mut enough, kit, mut answer }, mut picker, most, mut flow, among) = match ready {
             Ok(ready) => ready,
             Err(why) => return Ok(Err(why)),
         };
@@ -291,7 +333,7 @@ impl<'m> Talk<'m> {
         };
         let (mut awaited, cost) = match reading.reach(&words, if most > NO_TALK { turn } else { 0 }, &mut go) {
             Ok(Some(read)) => read,
-            Ok(None) => return Ok(Ok(json!({"written": {"words": 0, "calls": 0, "why": "stopped", "seconds": 0.0}}))),
+            Ok(None) => return Ok(Ok(json!({"written": {"words": 0, "calls": 0, "why": "stopped", "cut": false, "seconds": 0.0}}))),
             Err(why) => {
                 self.reading = None;
                 return Ok(Err(why));
@@ -299,7 +341,11 @@ impl<'m> Talk<'m> {
         };
         // What was asked of the form and is not held to: who asked has it to check.
         let loose: BTreeSet<&String> = kit.iter().flat_map(|kit| &kit.loose).chain(answer.iter().flat_map(|(_, loose)| loose)).collect();
-        say(out, &json!({"id": id, "read": {"words": cost.words, "held": cost.held, "seconds": cost.seconds, "loose": loose}}))?;
+        let mut read = json!({"words": cost.words, "held": cost.held, "seconds": cost.seconds, "loose": loose});
+        if !among.is_empty() {
+            read["among"] = json!(chances(&awaited, &among));
+        }
+        say(out, &json!({"id": id, "read": read}))?;
         if kit.is_some() || answer.is_some() {
             self.alphabet.get_or_insert_with(|| self.model.alphabet());
         }
@@ -313,6 +359,9 @@ impl<'m> Talk<'m> {
         let (mut written, mut calls) = (0u64, 0u64);
         let mut walk: Option<Walk> = None;
         let mut sure = 0.0;
+        // What the thought is ended with, once it is long enough: said for the model, word by word, and nothing to doubt.
+        let mut due = VecDeque::new();
+        let mut cut = false;
         let why = loop {
             if written >= most {
                 break "room";
@@ -329,6 +378,7 @@ impl<'m> Talk<'m> {
                 walk = answer.take();
             }
             let picked = match (&mut walk, &self.alphabet) {
+                _ if !due.is_empty() => due.pop_front().map(|word| Picked { word, sure: 1.0 }),
                 (Some(walk), Some(alphabet)) => {
                     let ends = walk.whole();
                     picker.pick(&awaited, &said, Some(&mut |word| alphabet.may(walk, word) || ends && model.ends(word)))
@@ -354,9 +404,18 @@ impl<'m> Talk<'m> {
             if let (Some(walk), Some(alphabet)) = (&mut walk, &self.alphabet) {
                 alphabet.step(walk, picked.word);
             }
+            let thinks = matches!(listener.state, State::Thought);
+            let mut heard = Vec::new();
             for piece in model.say(picked.word, &mut flow) {
-                calls += tell(out, id, listener.hear(&piece), sure)?;
+                heard.extend(listener.hear(&piece));
             }
+            if let (true, State::Thought, Some(all), false) = (thinks, listener.state, &mut enough, cut) {
+                if all.heard(&heard) {
+                    cut = true;
+                    due.extend(all.ends.drain(..));
+                }
+            }
+            calls += tell(out, id, heard, sure)?;
             if let (Some(kit), State::Call) = (&kit, listener.state) {
                 let form = walk.get_or_insert_with(|| {
                     let mut form = kit.walk();
@@ -402,8 +461,19 @@ impl<'m> Talk<'m> {
             calls += tell(out, id, listener.call(kit), sure)?;
         }
         calls += tell(out, id, listener.end(), sure)?;
-        Ok(Ok(json!({"written": {"words": written, "ahead": spared, "calls": calls, "why": why, "seconds": began.elapsed().as_secs_f64()}})))
+        Ok(Ok(json!({"written": {"words": written, "ahead": spared, "calls": calls, "why": why, "cut": cut, "seconds": began.elapsed().as_secs_f64()}})))
     }
+}
+
+/// How likely each of these answers is to be the next word, of all the model could say.
+fn chances(awaited: &[f32], among: &[Vec<u32>]) -> Vec<f64> {
+    let top = awaited.iter().copied().filter(|one| one.is_finite()).fold(f32::NEG_INFINITY, f32::max);
+    let part = |one: f32| if one.is_finite() { f64::from(one - top).exp() } else { 0.0 };
+    let all: f64 = awaited.iter().copied().map(part).sum();
+    among.iter().map(|words| {
+        let mine: f64 = words.iter().filter_map(|word| awaited.get(*word as usize)).copied().map(part).sum();
+        if all > 0.0 { mine / all } else { 0.0 }
+    }).collect()
 }
 
 /// What was heard of a word, as it goes out; how many calls there were.
@@ -432,8 +502,35 @@ struct Question {
     shape: Option<Rc<Shape>>,
 }
 
+/// How long a thought may be, and the words that end one that is longer: what it says last, then its mark.
+struct Enough {
+    most: u64,
+    ends: Vec<u32>,
+    /// How many were written; and the last letters of it.
+    spent: u64,
+    last: String,
+}
+
+impl Enough {
+    /// One more word of a thought. Past what it may be, it ends where a paragraph does; past a quarter more, where a line
+    /// does; past a half more, there.
+    fn heard(&mut self, all: &[Said]) -> bool {
+        self.spent += 1;
+        for one in all {
+            if let Said::Thought(text) = one {
+                self.last.push_str(text);
+            }
+        }
+        let from = self.last.char_indices().rev().nth(3).map_or(0, |(at, _)| at);
+        self.last.drain(..from);
+        let (spent, most) = (self.spent as f64, self.most as f64);
+        spent >= most && self.last.ends_with("\n\n") || spent >= most * 1.25 && self.last.ends_with('\n') || spent >= most * 1.5
+    }
+}
+
 struct Form {
     listener: Listener,
+    enough: Option<Enough>,
     kit: Option<Kit>,
     /// The rule the whole answer is held to, and what it does not hold to.
     answer: Option<(Walk, BTreeSet<String>)>,

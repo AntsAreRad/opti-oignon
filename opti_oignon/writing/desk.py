@@ -276,15 +276,33 @@ def clashes(store, project_id, document_id):
 def speaker(model, stopped):
     """``say(messages, tokens)`` for the model named: its text, in a context that holds the whole request, or an error;
     ``say.cut`` is whether the last answer ended at its limit. An answer of a few ``tokens`` is always the same."""
-    from ..inference_backend import CallStoppedError, turn_call
+    from ..inference_backend import CallStoppedError, InferenceBackend, turn_call
     from ..registry_clients import backend_for
     from ..tool_executor import _tokens_sent, _with_context
 
-    def say(messages, tokens=None):
-        room = tokens or ANSWER_TOKENS
+    def engine():
         backend = backend_for(model)
         if backend is None:
             raise RuntimeError("no engine answers for this model")
+        return backend
+
+    def chances(messages, among):
+        """The chance of each word ``among`` to open the answer; None where the engine does not say."""
+        backend = engine()
+        if not isinstance(backend, InferenceBackend):
+            return None
+        with _with_context(model, messages, {"temperature": 0.0, "num_predict": 1}) as admitted, turn_call(think=False, stopped=stopped):
+            need = _tokens_sent(messages, {}) + 1
+            if (admitted.get("num_ctx") or need) < need:
+                raise RuntimeError(f"the model has {admitted['num_ctx']} tokens of context here, less than a section needs")
+            try:
+                return backend.chances(model, messages, among, {**admitted, "num_ctx": admitted.get("num_ctx") or need})
+            except CallStoppedError:
+                return None
+
+    def say(messages, tokens=None):
+        room = tokens or ANSWER_TOKENS
+        backend = engine()
         options = {"temperature": 0.0, "seed": 0, "num_predict": room} if tokens else {
             "temperature": 0.2, "num_predict": room}
         said, need, say.cut = [], _tokens_sent(messages, {}), False
@@ -306,7 +324,7 @@ def speaker(model, stopped):
                 pass
         return "".join(said)
 
-    say.cut = False
+    say.cut, say.chances = False, chances
     return say
 
 
@@ -331,12 +349,21 @@ class Desk:
     def __init__(self, find=passages, speak=speaker, halted=_halted):
         self._find, self._speak, self._halted = find, speak, halted
         self._lock, self._stop, self._job, self._thread = threading.Lock(), threading.Event(), None, None
+        self._project = ""
 
     def job(self, document_id):
         """The last job of this document: ``{kind, state, section, done, total, reports, operations, said,
         unread}``, ``unread`` the project's files that are not indexed; None."""
         with self._lock:
             return json.loads(json.dumps(self._job[1])) if self._job and self._job[0] == document_id else None
+
+    def running(self):
+        """The job at work: ``{project, document, kind, done, total, stopping}``; None when there is none."""
+        with self._lock:
+            if not self._job or self._job[1]["state"] != "running" or not self._job[0]:
+                return None
+            return {"project": self._project, "document": self._job[0], "stopping": self._stop.is_set(),
+                    **{key: self._job[1][key] for key in ("kind", "done", "total")}}
 
     def busy(self):
         """Whether a job is running."""
@@ -377,7 +404,7 @@ class Desk:
             stop = self._stop = threading.Event()
             job = {"kind": kind, "state": "running", "section": "", "done": 0, "total": total, "reports": {},
                    "operations": [], "said": "", "unread": 0}
-            self._job = (document_id, job)
+            self._job, self._project = (document_id, job), project_id
 
         began, looked = self._halted(), [time.monotonic()]
 

@@ -3,8 +3,8 @@
   The sidebar of both spaces, on the page's ground. From the top: the
   cut onion and the name, New chat, Search, the destinations of the space
   on screen (from the destination table, lib/nav/destinations.ts), the six
-  most recent chats, each with a pencil that renames it, then at the foot Preferences, the space switch and the
-  status card with Stop all.
+  most recent chats, each with a pencil that renames it, what works now with a stop for each job (RunningJobs), then
+  at the foot Preferences, the space switch and the status card with Stop all.
 
   Search opens the command palette through its store
   (lib/stores/palette.ts), expanded, on the rail and in the phone's drawer
@@ -30,6 +30,7 @@
 	import Icon from '$lib/ds/Icon.svelte';
 	import OnionMark from './OnionMark.svelte';
 	import StatusCard from './StatusCard.svelte';
+	import RunningJobs from './RunningJobs.svelte';
 	import SpaceSwitch from './SpaceSwitch.svelte';
 	import StopAllButton from './StopAllButton.svelte';
 	import ApprovalsPill from './ApprovalsPill.svelte';
@@ -192,7 +193,7 @@
 				</ul>
 			</section>
 		{/if}
-
+		{#if !collapsed}<RunningJobs {phone} left={afterNavigate} />{/if}
 	</div>
 
 	<div class="oo-side-foot">

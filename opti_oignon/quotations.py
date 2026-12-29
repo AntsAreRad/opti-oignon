@@ -18,6 +18,10 @@ quoted for one statement are read together, and none is compared when one of the
 nowhere and given no file is the answer's own business, and is left out. It never says that the answer is right: only
 that its quotations are the source's words, and that no rule found a difference.
 
+``at`` is where in the answer the statement stands that an entry bears out, in characters, first and past the last:
+the sentence before the quotation, the same one for each quotation given for it, or the quotation's own words when
+nothing was stated. It is counted in the answer's text, never asked of the model.
+
 A model that cites with no sentence, or with words of no passage, is asked once more (``ask``), for those sentences
 alone: its answer stands as it was given. What it replies is read by the same rules, and only a complete sentence found
 in a passage is kept (``completed``), said ``asked``: a reply can add a proof, never a word of its own.
@@ -190,26 +194,34 @@ def _named(bracket, names):
 
 
 def _asked(answer, passages):
-    """What the answer quotes, in order: ``(words, citation, stated)``, a citation the text of the bracket that names
-    one of the files just after it, or ''; and a citation with nothing quoted as ``('', citation, stated)``. ``stated``
-    is what the answer says before it, '' when that is another citation."""
+    """What the answer quotes, in order: ``(words, citation, stated, at)``, a citation the text of the bracket that
+    names one of the files just after it, or ''; and a citation with nothing quoted as ``('', citation, stated, at)``.
+    ``stated`` is what the answer says before it, '' when that is another citation; ``at``, the statement's place."""
     gate, _passage = _rules()
     names = {one["name"] for one in passages}
     cited = [(m.start(), m.end(), m.group(0)) for m in _BRACKET.finditer(answer)
              if _named(m.group(0), names)]
-    out, served = [], 0
+    out, served, at = [], 0, None
     for start, end, bracket in cited:
         places = gate.quoted_before(answer, start, served)
         low = places[0][0] if places else start
-        out.append((start, [answer[a:b] for a, b in places], bracket, low, end, _stated(answer, low, served)))
+        stated = _stated(answer, low, served)
+        given = [answer[a:b] for a, b in places]
+        # A second quotation of one statement stands where the statement does.
+        if stated or at is None:
+            said = stated or (given[0] if given else bracket)
+            since = answer.rfind(stated, 0, low) if stated else len(answer[:low])
+            at = (since, since + len(said))
+        out.append((start, given, bracket, low, end, stated, at))
         served = end
-    taken = [(low, end) for _s, _w, _b, low, end, _t in out]
+    taken = [(low, end) for _s, _w, _b, low, end, _t, _at in out]
     for match in gate.QUOTED.finditer(gate.BACKQUOTED.sub(lambda m: " " * len(m.group(0)), answer)):
         if not any(low <= match.end() and match.start() <= end for low, end in taken):
             words = "".join(filter(None, match.groups()))
             if len(re.findall(r"\w+", words)) >= 3:
-                out.append((match.start(), [words], "", match.start(), match.end(), ""))
-    return [(words, bracket, stated) for _s, words, bracket, _l, _e, stated in sorted(out, key=lambda one: one[0])]
+                out.append((match.start(), [words], "", match.start(), match.end(), "", match.span()))
+    return [(words, bracket, stated, at)
+            for _s, words, bracket, _l, _e, stated, at in sorted(out, key=lambda one: one[0])]
 
 
 def _stated(answer, low, floor):
@@ -330,11 +342,11 @@ def check(answer, passages, told=None):
     if not passages or not isinstance(answer, str) or not answer.strip():
         return []
     out, (gate, _passage) = [], _rules()
-    found = [(_entry(words, bracket, passages), bracket, stated)
-             for words, bracket, stated in _asked(answer[:gate.MAX_TEXT], passages)[:LIMIT * 3]]
-    _differs([(entry, stated) for entry, bracket, stated in found if bracket])
-    kept = []
-    for entry, bracket, stated in found:
+    found = [(_entry(words, bracket, passages), bracket, stated, at)
+             for words, bracket, stated, at in _asked(answer[:gate.MAX_TEXT], passages)[:LIMIT * 3]]
+    _differs([(entry, stated) for entry, bracket, stated, _at in found if bracket])
+    kept, at_of = [], []
+    for entry, bracket, stated, at in found:
         if entry is not None:
             entry.pop("source", None)
         # Words of a sentence given whole already are that sentence's own quotation marks.
@@ -343,8 +355,11 @@ def check(answer, passages, told=None):
         if entry is not None and entry not in out and not again:
             out.append(entry)
             kept.append(stated)
+            at_of.append(at)
         if len(out) == LIMIT:
             break
+    for entry, at in zip(out, at_of):
+        entry["at"] = at
     if told is not None:
         told += kept or [""]
     return clean(out) or [{"state": "unquoted", "name": "", "said": "", "first": 0, "last": 0, "page": "", "moved": False}]
@@ -389,6 +404,9 @@ def clean(value):
         out.append({"state": entry["state"], "name": _line(entry.get("name"), MAX_NAME),
                     "said": _line(entry.get("said"), MAX_SAID), "first": first, "last": last,
                     "page": page if re.fullmatch(r"page \d+", page) else "", "moved": entry.get("moved") is True})
+        at = entry.get("at")
+        if isinstance(at, (list, tuple)) and len(at) == 2 and all(type(one) is int for one in at) and 0 <= at[0] < at[1]:
+            out[-1]["at"] = [*at]
         if entry.get("asked") is True:
             out[-1]["asked"] = True
         differs = _differences_kept(entry.get("differs"))
@@ -440,14 +458,15 @@ def completed(found, told, reply, passages):
         if not 1 <= number <= len(wanted) or out[wanted[number - 1]] is not found[wanted[number - 1]]:
             continue
         at = wanted[number - 1]
-        for words, bracket, _stated_ in _asked(line, passages):
+        for words, bracket, _stated_, _at in _asked(line, passages):
             entry = _entry(words, bracket, passages) if any(words) else None
             if entry is None or entry["state"] != "whole":
                 continue
             _differs([(entry, told[at] if at < len(told) else "")])
             entry.pop("source", None)
             # The place the answer itself cited, not the one of the reply.
-            entry.update(asked=True, moved=bool(found[at]["name"]) and entry["name"] != found[at]["name"])
+            entry.update(asked=True, moved=bool(found[at]["name"]) and entry["name"] != found[at]["name"],
+                         at=found[at].get("at"))
             out[at] = entry
             break
     if all(new is old for new, old in zip(out, found)):

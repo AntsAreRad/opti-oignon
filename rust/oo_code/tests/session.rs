@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use oo_code::api::{Answer, Api};
 use oo_code::folder;
-use oo_code::session::{Screen, Session, REPAIRS};
+use oo_code::session::{Allowed, Screen, Session, REPAIRS};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -24,6 +24,7 @@ struct Told {
     waits: usize,
     said: Vec<String>,
     answers: Vec<bool>,
+    typed: Vec<&'static str>,
     commands: Vec<String>,
     /// What a run left, and whether the conversation it goes on in has the workspace.
     left: Value,
@@ -160,6 +161,17 @@ impl Screen for Fake {
         self.say(question);
         self.0.borrow_mut().answers.remove(0)
     }
+    fn allow(&mut self, question: &str) -> Allowed {
+        let typed = self.0.borrow_mut().typed.pop();
+        match typed {
+            Some(typed) => {
+                self.say(question);
+                Allowed::read(typed)
+            }
+            None if self.confirm(question) => Allowed::Once,
+            None => Allowed::No,
+        }
+    }
 }
 
 impl Fake {
@@ -174,11 +186,33 @@ impl Fake {
     }
 }
 
-fn place(name: &str) -> std::path::PathBuf {
+/// A folder of a test's own, gone with it: some hold hundreds of others, and what every run left would fill the disk.
+struct Place(std::path::PathBuf);
+
+impl std::ops::Deref for Place {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Place {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn place(name: &str) -> Place {
     let path = std::env::temp_dir().join(format!("oo_code_{}_{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
-    path
+    Place(path)
 }
 
 #[test]
@@ -281,6 +315,52 @@ fn co5_a_held_call_is_asked_once_and_only_ours() {
 }
 
 #[test]
+fn co29_a_allows_the_calls_of_the_session_and_nothing_else() {
+    for (typed, due) in [("y", Allowed::Once), (" YES ", Allowed::Once), ("a", Allowed::All), ("A", Allowed::All), ("all", Allowed::All),
+                         ("", Allowed::No), ("n", Allowed::No), ("any", Allowed::No), ("ya", Allowed::No), ("o", Allowed::No)] {
+        assert_eq!(Allowed::read(typed), due, "{typed}");
+    }
+    let folder = place("co29");
+    std::fs::write(folder.join("a.py"), "old\n").unwrap();
+    let fake = Fake::default();
+    let mut session = fake.open(&folder).unwrap();
+    let held = |id: &str, talk: &str| json!({"approval_id": id, "conversation_id": talk, "tool_name": "web_search", "arguments": {"query": "larousse"}});
+    let waits = |calls: Value| {
+        let mut told = fake.0.borrow_mut();
+        told.pending = calls;
+        told.waits = 3;
+    };
+    let asked = || fake.0.borrow().said.iter().filter(|row| *row == "Allow this call?").count();
+    // One yes is for one call.
+    waits(json!([held("a1", "c1")]));
+    fake.0.borrow_mut().typed = vec!["y"];
+    session.run("Look", false, None).unwrap();
+    waits(json!([held("a2", "c1"), held("a3", "c1"), held("b1", "other")]));
+    fake.0.borrow_mut().typed = vec!["a"];
+    session.run("Look", false, None).unwrap();
+    assert_eq!((asked(), fake.sent("/a2/approve").len(), fake.sent("/a3/approve").len()), (2, 1, 1));
+    // The next task too, each call seen; never another conversation's.
+    waits(json!([held("a4", "c1"), held("b1", "other")]));
+    session.run("Look again", false, None).unwrap();
+    assert_eq!((asked(), fake.sent("/a4/approve").len()), (2, 1));
+    assert!(fake.sent("/b1/approve").is_empty() && fake.sent("/b1/deny").is_empty());
+    assert_eq!(fake.0.borrow().said.iter().filter(|row| row.as_str() == "  allowed: web_search query=larousse").count(), 2);
+    // What is written to the folder is still asked about.
+    fake.0.borrow_mut().diff = json!({"cloned_mount": "p", "diff_hash": "h1", "entries": [{"path": "p/a.py", "kind": "modified"}]});
+    fake.0.borrow_mut().answers = vec![false];
+    assert_eq!(session.apply(), Ok(false));
+    assert!(fake.0.borrow().answers.is_empty() && fake.sent("/approve").iter().all(|body| body.get("paths").is_none()));
+    session.typed("/status");
+    assert!(fake.0.borrow().said.iter().any(|row| row.contains("agent's calls") && row.contains("all allowed")));
+    // And it is taken back.
+    session.typed("/ask");
+    waits(json!([held("a5", "c1")]));
+    fake.0.borrow_mut().typed = vec!["n"];
+    session.run("Look", false, None).unwrap();
+    assert_eq!((asked(), fake.sent("/a5/deny").len()), (3, 1));
+}
+
+#[test]
 fn co7_a_plan_is_asked_as_one_and_go_does_it() {
     let fake = Fake::default();
     let mut session = fake.open(&place("co7")).unwrap();
@@ -362,7 +442,7 @@ fn co16_leaving_never_loses_the_work_unasked() {
     let fake = Fake::default();
     let stop = Arc::new(AtomicBool::new(false));
     let (mut session, _) =
-        Session::open(fake.clone(), fake.clone(), place("co16b"), &[], String::new(), stop.clone()).unwrap();
+        Session::open(fake.clone(), fake.clone(), place("co16b").to_path_buf(), &[], String::new(), stop.clone()).unwrap();
     (session.pause, session.check, session.tries) = (Duration::ZERO, "pytest -q".into(), 3);
     fake.0.borrow_mut().checks = vec![false; 20];
     fake.0.borrow_mut().stops = Some(stop);
@@ -715,7 +795,7 @@ fn wl5_files_not_indexed_are_indexed_first_after_a_yes() {
     assert_eq!((fake.sent("/index").len(), fake.sent("/d1/plan").len()), (1, 0));
     // Ctrl+C while the first is read ends it there, and nothing is planned.
     let (fake, stop) = (open(true), Arc::new(AtomicBool::new(false)));
-    let (mut session, _) = Session::open(fake.clone(), fake.clone(), place("wl5b"), &[], "m".into(), stop.clone()).unwrap();
+    let (mut session, _) = Session::open(fake.clone(), fake.clone(), place("wl5b").to_path_buf(), &[], "m".into(), stop.clone()).unwrap();
     fake.0.borrow_mut().answers = vec![true, true, true];
     fake.0.borrow_mut().stops = Some(stop);
     session.typed("/write roost NORTH: The bats of the north");
@@ -760,7 +840,7 @@ fn wl3_ctrl_c_stops_the_writing_and_what_was_written_is_shown() {
     let fake = Fake::default();
     writing(&fake);
     let stop = Arc::new(AtomicBool::new(false));
-    let (mut session, _) = Session::open(fake.clone(), fake.clone(), folder, &[], "m".into(), stop.clone()).unwrap();
+    let (mut session, _) = Session::open(fake.clone(), fake.clone(), folder.to_path_buf(), &[], "m".into(), stop.clone()).unwrap();
     session.pause = Duration::ZERO;
     half(&fake);
     let jobs = vec![json!({"state": "running", "section": "s2", "total": 2}), json!({"state": "running", "section": "s2", "total": 2}),

@@ -223,6 +223,8 @@ class Asker:
             model = _working[-1] if self.follows and _working else self.model
         seconds = self.timeout_s if timeout_s is None else timeout_s
         vectors.machine_rule()      # its first import paid here, never on the call's own time
+        from ..inference_backend import aside
+
         deadline = time.monotonic() + seconds
         if _hanging(model):
             raise AskError(f"a call to {model} given up still lives: nothing more is asked of it until it returns")
@@ -245,7 +247,7 @@ class Asker:
         if governor is not None:
             try:
                 # On the processor when the card cannot hold it: the bridge's own model alone, never the one at work.
-                with vectors._processor(self.processor and model == self.model):
+                with vectors._processor(self.processor and model == self.model), aside():
                     decision = governor.admit(model, caller=self.caller)
             except Exception as exc:  # noqa: BLE001 - an admission that fails sends nothing
                 raise AskError(f"the admission of {model} failed: {exc}") from exc
@@ -268,7 +270,7 @@ class Asker:
         messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
 
         def call():
-            with vectors._holding(decision):
+            with vectors._holding(decision), aside():
                 return backend.generate(model, messages, options=options, think=False, **extra)
 
         if stop is not None and stop.is_set():

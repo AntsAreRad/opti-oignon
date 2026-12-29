@@ -531,6 +531,10 @@ class ProjectIndexer:
         self._store = store if store is not None else project_store
         self._embedder: Any | None = None
 
+        # The projects whose files are all indexed again now: how far it went, and its stop.
+        self._passes: dict[str, list[dict[str, Any]]] = {}
+        self._passes_lock = threading.Lock()
+
         # Lazy-init embedder on first use
         self._embedder_checked = False
 
@@ -935,8 +939,23 @@ class ProjectIndexer:
 
         return True
 
+    def passing(self) -> list[dict[str, Any]]:
+        """The projects whose files are indexed again now: ``{project, done, total, stopping}`` each, once however many
+        passes are over it."""
+        with self._passes_lock:
+            return [{"project": project_id, "done": sum(one["done"] for one in held), "total": sum(one["total"] for one in held),
+                     "stopping": all(one["stop"].is_set() for one in held)} for project_id, held in self._passes.items()]
+
+    def stop_pass(self, project_id: str) -> bool:
+        """Ask every pass over a project's files to end after the file it is at; whether there was one."""
+        with self._passes_lock:
+            held = self._passes.get(project_id, ())
+            for one in held:
+                one["stop"].set()
+            return bool(held)
+
     def reindex_project(self, project_id: str, left_out: list[str] | None = None) -> list[IndexResult]:
-        """Reindex all files in a project.
+        """Reindex all files in a project; one it was stopped before keeps the index it had, and says so.
 
         Args:
             project_id: The project ID.
@@ -952,11 +971,25 @@ class ProjectIndexer:
             return results
 
         files = self._store.list_files(project_id)
-        for pf in files:
-            result = self.index_file(project_id, pf.id, mycelium=False)
-            results.append(result)
-        # One pass of the Mycelium for them all, what it could not do named on the last result.
-        left = self.index_mycelium(project_id)
+        at = {"done": 0, "total": len(files), "stop": threading.Event()}
+        with self._passes_lock:
+            self._passes.setdefault(project_id, []).append(at)
+        try:
+            for pf in files:
+                if at["stop"].is_set():
+                    results.append(IndexResult(file_id=pf.id, filename=pf.filename, error="Stopped before this file"))
+                    continue
+                results.append(self.index_file(project_id, pf.id, mycelium=False))
+                at["done"] += 1
+            # One pass of the Mycelium for them all, what it could not do named on the last result.
+            left = (["the indexing was stopped before it"] if at["stop"].is_set() else self.index_mycelium(project_id))
+        finally:
+            with self._passes_lock:
+                left_at = [one for one in self._passes[project_id] if one is not at]
+                if left_at:
+                    self._passes[project_id] = left_at
+                else:
+                    del self._passes[project_id]
         if results:
             results[-1].mycelium = left
         if left_out is not None:

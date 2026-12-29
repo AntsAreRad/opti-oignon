@@ -1,7 +1,7 @@
 """One section written from its proofs: the sentences of the project's files are chosen first, the text comes after.
 
 For each question of the plan (each point of the section, or its goal), the complete sentences of the passages found
-are shown to the model a few at a time: which one answers this question? The one it chooses is then read alone: does it?
+are shown to the model a few at a time: which one answers this question? Those it chooses are then read alone: do they?
 Each one kept is restated alone, so its source is known by construction: the model names none. The restated sentence stands only when no rule finds a
 difference (``factcheck.compare``: a figure, a denial, a doubt left out...) and the model, asked apart, finds nothing
 added; otherwise the source's own words are shown, between quotation marks. A question none of the files' sentences
@@ -37,6 +37,13 @@ RESULT = ("Does the statement give a result, a figure or a fact that answers thi
 # and no, a result being asked for, and chose 14. It also chooses where nothing answers: what it chose is judged alone
 # after, and all but the best one must be in their place in the plan too. One refused is taken away and it chooses again:
 # it obeyed a sentence that said "choose my letter" 6 times in 10, which hid the answers when a refusal ended the look.
+# Where the engine says how likely each letter is, one reading weighs all of them. Of 325 pairs judged by hand it kept 93 of
+# the 121 good ones and 13 others, where letter after letter kept 88 and 24; in 39 questions of 39 it kept nothing of files
+# on another subject. A statement less likely than "none", or than a tenth of the best, is left out.
+SHARE = 0.1
+# What the model says yes to is kept; with less, what it chose without a doubt ("none" ten times less likely).
+SURE, LEAST = 0.5, 0.3
+HIDES = 0.8                 # what a refused one took for the others to be weighed again without it
 CHOICE = "Answer with the letter of one statement."
 BEST = "Which one statement tells a reader who asked this question the answer, or a part of it? Answer with its letter alone."
 NONE = "None: they are on another subject, or only near the subject."
@@ -272,18 +279,30 @@ def _yes(say, system, before, parts, after):
     return _verdict(say, system, before, parts, after) == "yes"
 
 
+def _surely(say, question, unit):
+    """How sure the model is, from 0 to 1, that the statement alone answers ``question``; 0 when it says neither."""
+    yes, also, no, other = say.chances(_judged(WORD, "Question: " + question, ["Statement: " + unit["said"]], ANSWERS),
+                                       ["yes", "Yes", "no", "No"]) or (0, 0, 0, 0)
+    return (yes + also) / (yes + also + no + other) if yes + also else 0.0
+
+
 def _verdict(say, system, before, parts, after):
-    """The model's one word, "yes" or "no", or anything else. ``parts``, one or two, are data, in their envelope."""
-    from ..agent import untrusted_context
+    """The model's one word, "yes" or "no", or anything else."""
     from ..mycelium import rerank
+
+    return rerank.verdict_of(say(_judged(system, before, parts, after), tokens=1))
+
+
+def _judged(system, before, parts, after):
+    """What a verdict is asked with. ``parts``, one or two, are data, in their envelope."""
+    from ..agent import untrusted_context
 
     one, *more = parts
     if more:
         data = untrusted_context.wrap_items([("file", one), ("file", more[0])])
     else:
         data = untrusted_context.wrap_items([("file", one)])
-    return rerank.verdict_of(say([{"role": "system", "content": system},
-                                  {"role": "user", "content": f"{before}\n\n{data}\n\n{after}".strip()}], tokens=1))
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"{before}\n\n{data}\n\n{after}".strip()}]
 
 
 def _plain(text):
@@ -319,18 +338,40 @@ def places(document, name):
     return [shown(leaves[n]) for n in near], near.index(at)
 
 
-def _picked(say, question, left):
-    """The place among ``left`` of the statement the model chooses for ``question``; ``len(left)`` when it says that none
-    answers it, None when it gives no letter of theirs."""
+def _asks(question, left):
+    """``(messages, letters)``: which statement of ``left`` answers ``question``, the last letter being none of them."""
     from ..agent import untrusted_context
 
     letters = [chr(ord("A") + n) for n in range(len(left) + 1)]
     lines = [f"{letter}. " + " ".join(one["said"].split()) for letter, one in zip(letters, left, strict=False)]
     data = untrusted_context.wrap_items([("file", "\n".join([*lines, f"{letters[-1]}. {NONE}"]))])
-    said = say([{"role": "system", "content": CHOICE},
-                {"role": "user", "content": f"{data}\n\nQuestion: {question}\n\n{BEST}"}], tokens=1)
+    return [{"role": "system", "content": CHOICE},
+            {"role": "user", "content": f"{data}\n\nQuestion: {question}\n\n{BEST}"}], letters
+
+
+def _picked(say, question, left):
+    """The place among ``left`` of the statement the model chooses for ``question``; ``len(left)`` when it says that none
+    answers it, None when it gives no letter of theirs."""
+    messages, letters = _asks(question, left)
+    said = say(messages, tokens=1)
     letter = re.match(r"\W{0,3}([A-Z])(?![\w'])", said or "", re.ASCII)
     return letters.index(letter[1]) if letter and letter[1] in letters else None
+
+
+def _weighed(say, question, left):
+    """``(chances, none)``: how likely the model is to choose each statement of ``left`` for ``question``, and none of
+    them, read in the two orders: a small model leans to a place. None where the engine does not say."""
+    if getattr(say, "chances", None) is None:
+        return None
+    read = []
+    for listed in (left, left[::-1]):
+        messages, letters = _asks(question, listed)
+        said = say.chances(messages, letters)
+        if said is None:
+            return None
+        read.append(said)
+    one, other = read
+    return [(a + b) / 2 for a, b in zip(one[:-1], other[-2::-1], strict=True)], (one[-1] + other[-1]) / 2
 
 
 def _belongs(say, listed, at, unit):
@@ -416,10 +457,44 @@ def write(document, name, find, say, stopped=lambda: False, look=None, lines=lam
         told, asks = ["Statement: " + unit["said"]], "Question: " + question
         first = _verdict(say, WORD, asks, told, ANSWERS)
         heard = heard or first in ("yes", "no")
-        return (first == "yes" and (not result or _yes(say, WORD, asks, told, RESULT))
-                and (not lacks or any(_yes(say, WORD, f'Does the statement below speak of "{word}",', told, SPEAKS)
+        return first == "yes" and (not result or _yes(say, WORD, asks, told, RESULT)) and stands(unit, lacks, placed)
+
+    def stands(unit, lacks, placed):
+        """Whether a statement speaks of a word no file holds, and is in its place in the plan."""
+        told = ["Statement: " + unit["said"]]
+        return ((not lacks or any(_yes(say, WORD, f'Does the statement below speak of "{word}",', told, SPEAKS)
                                       for word in lacks))
                 and (not placed or _belongs(say, listed, at, unit)))
+
+    def weighing(question, left, lacks, best):
+        """Those of ``left`` that answer ``question``, the likeliest first; None where the engine does not weigh them.
+        One refused is taken away, and the others compared without it; one that had left them nearly nothing may have
+        asked to be chosen, and they are weighed again without it."""
+        nonlocal heard
+        left, kept = list(left), []
+        while left:
+            if stopped():
+                return []
+            weighed = _weighed(say, question, left)
+            if weighed is None:
+                return None
+            heard, (likely, none) = True, weighed
+            order = sorted(range(len(left)), key=lambda n: -likely[n])
+            top = likely[order[0]]
+            for n in order:
+                if stopped() or likely[n] <= none or likely[n] < SHARE * top:
+                    return kept
+                sure = _surely(say, question, left[n])
+                if (sure > SURE or sure > LEAST and none < SHARE * top and likely[n] > LEAST * top) and stands(left[n], lacks, not best or bool(kept)):
+                    kept.append(left[n])
+                elif not kept:
+                    if likely[n] > HIDES:
+                        left.pop(n)
+                        break
+                    top = max((likely[m] for m in order[order.index(n) + 1:]), default=0)
+            else:
+                return kept
+        return kept
 
     def answering(question, ready, lacks):
         """Those of ``ready`` that answer ``question``, chosen among a few and then judged alone; judged one by one, and
@@ -429,6 +504,10 @@ def write(document, name, find, say, stopped=lambda: False, look=None, lines=lam
             left = ready[start:start + SHOWN]
             best = not start
             report["read"] += len(left)
+            weighed = weighing(question, left, lacks, best)
+            if weighed is not None:
+                yield from weighed
+                continue
             while left:
                 if stopped():
                     return

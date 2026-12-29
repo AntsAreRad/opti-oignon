@@ -16,6 +16,8 @@ export interface QuotationRow {
 	differs: string[];
 	/** The answer's statement, when something differs. */
 	stated: string;
+	/** The place in the answer of what it bears out; null when the server gave none. */
+	at: [number, number] | null;
 }
 
 const NOTES: Record<Quotation['state'], string> = {
@@ -45,6 +47,11 @@ function placeOf(entry: Partial<Quotation>): string {
 	return parts.filter(Boolean).join(', ');
 }
 
+function atOf(at: unknown): [number, number] | null {
+	if (!Array.isArray(at) || at.length !== 2 || !at.every(Number.isInteger) || at[0] < 0 || at[1] <= at[0]) return null;
+	return [at[0], at[1]];
+}
+
 export function quotationRows(value: unknown): QuotationRow[] {
 	if (!Array.isArray(value)) return [];
 	const rows: QuotationRow[] = [];
@@ -55,16 +62,18 @@ export function quotationRows(value: unknown): QuotationRow[] {
 		const note = [NOTES[state], entry.asked === true ? ASKED : '', entry.moved === true ? MOVED : ''].filter(Boolean).join(' ');
 		const differs = (Array.isArray(entry.differs) ? entry.differs : []).map(differenceOf).filter(Boolean);
 		const stated = differs.length && typeof entry.stated === 'string' ? entry.stated : '';
-		rows.push({ state, said: entry.said, place: placeOf(entry), note, differs, stated });
+		rows.push({ state, said: entry.said, place: placeOf(entry), note, differs, stated, at: atOf(entry.at) });
 	}
 	return rows;
 }
 
-/** The one line shown first; '' when there is nothing to say. */
-export function quotationSummary(value: unknown): string {
+/** The one line shown first; '' when there is nothing to say. `beside` are the rows shown beside the answer already. */
+export function quotationSummary(value: unknown, beside: readonly number[] = []): string {
 	if (!Array.isArray(value) || value.length === 0) return '';
-	const rows = quotationRows(value);
-	if (rows.length === 0) return 'No sentence of the project files is quoted';
+	const all = quotationRows(value);
+	if (all.length === 0) return 'No sentence of the project files is quoted';
+	const rows = all.filter((_, index) => !beside.includes(index));
+	if (rows.length === 0) return '';
 	const whole = rows.filter((row) => row.state === 'whole').length;
 	const rest = rows.filter((row) => row.state !== 'whole' || row.differs.length > 0).length;
 	const said = whole === 1 ? '1 source sentence found' : `${whole} source sentences found`;

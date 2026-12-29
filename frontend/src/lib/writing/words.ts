@@ -14,6 +14,34 @@ export function reading(held: LongDocument['document']): { name: string; depth: 
 	return out;
 }
 
+/** The section a text joins: the last in reading order that has none inside; null for a document without a section. */
+export function lastSection(held: LongDocument['document']): string | null {
+	return reading(held).at(-1)?.name ?? null;
+}
+
+/** A reply's words without the marks of its markdown, for a text that has none: a code block's lines stay as they are. */
+export function plainWords(reply: string): string {
+	let fence = '';
+	const out: string[] = [];
+	for (const line of reply.trim().split('\n')) {
+		const mark = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+		if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) {
+			fence = fence ? '' : mark;
+			continue;
+		}
+		out.push(
+			fence
+				? line
+				: line
+						.replace(/^\s{0,3}#{1,6}\s+/, '')
+						.replace(/^\s{0,3}>\s?/, '')
+						.replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+						.replace(/`([^`]+)`/g, '$1')
+		);
+	}
+	return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** Where a section stands: the one it is in, null at the top, and those beside it. */
 export function among(held: LongDocument['document'], name: string): { inside: string | null; names: string[] } {
 	const inside = Object.keys(held.sections).find((one) => held.sections[one].children.includes(name)) ?? null;

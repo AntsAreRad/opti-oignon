@@ -119,6 +119,11 @@ class ModelInfo(BaseModel):
     writes_text: bool | None = None
     # The engine that runs it: "ollama", or "llama_server" for a GGUF file; None when unknown.
     engine: str | None = None
+    # Where its last load lay on this machine: "card", "split" or "processor"; "too_large" for a file larger than the
+    # card that was never loaded; None when neither is known.
+    placed: str | None = None
+    # The tokens a second of its last reply here, by the engine's own counts; None when none was measured.
+    speed: float | None = None
 
 
 class ModelListResponse(BaseModel):

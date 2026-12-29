@@ -140,17 +140,54 @@ def _extract_model_info(model_data, backend=None) -> ModelInfo:
     )
 
 
+def _seen_here():
+    """What this machine knows of its models running: their last loads, their last speeds, and the card's bytes, None
+    when no card was read. Nothing is estimated."""
+    try:
+        from ..resource_governor import get_resource_governor
+
+        governor = get_resource_governor()
+        loads, speeds = governor.store.seen_running()
+        room = governor.get_snapshot_fast().capacity_gb
+        return loads, speeds, None if room is None else room * 1024**3
+    except Exception as e:  # noqa: BLE001 - the models are listed without it
+        logger.debug("Where the models ran could not be read: %s", type(e).__name__)
+        return {}, {}, None
+
+
+def _size_of(model_data) -> int | None:
+    """The bytes of the model's file, as its engine reports them."""
+    extra = getattr(model_data, "extra", None)
+    size = extra.get("size_bytes") if isinstance(extra, dict) else None
+    return size if type(size) is int and size > 0 else None
+
+
+def _placed(load: tuple[int, int] | None, size: int | None, room: float | None) -> str | None:
+    """Where the model's last load lay; for one never loaded, only that its file is larger than the card."""
+    if load is not None:
+        total, held = load
+        return "processor" if held == 0 else "card" if held >= total else "split"
+    return "too_large" if size is not None and room is not None and size > room else None
+
+
 @router.get("", response_model=ModelListResponse)
 def list_models() -> dict:
     """List the models of this machine: the active engine's, then the GGUF files."""
-    raw_models = get_ollama_models()
+    raw_models = list(get_ollama_models() or [])
     backend = backend_for() if raw_models else None
     models = [_extract_model_info(m, backend) for m in raw_models]
     # The GGUF files of this machine, beside the models of the active engine.
     files = gguf_backend()
     if files is not None and backend is not files:
         held = {model.name for model in models}
-        models += [_extract_model_info(m, files) for m in files.list_models() or [] if m.name not in held]
+        beside = [one for one in files.list_models() or [] if one.name not in held]
+        models += [_extract_model_info(one, files) for one in beside]
+        raw_models += beside
+    loads, speeds, room = _seen_here()
+    sizes = {getattr(one, "name", None): _size_of(one) for one in raw_models}
+    for model in models:
+        model.placed = _placed(loads.get(model.name), sizes.get(model.name), room)
+        model.speed = speeds.get(model.name)
 
     return ModelListResponse(
         models=models,

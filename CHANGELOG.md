@@ -11,6 +11,55 @@ package costs.
 
 ### Added
 
+- In `oo code`, a call of the agent that waits for your answer takes `y`, `n` or
+  `a`: `a` allows it and every later one of the session. Each is still printed,
+  `/status` says so and `/ask` takes it back; what is written to or deleted from
+  the folder, and a command in the shared terminal, are still asked about each
+  time (contracts CO29, SA4).
+- The composer's list of models says what this machine saw of each one: whether
+  its last load lay on the card, and how fast its last reply was written, by
+  the engine's own counts. Nothing is estimated: a model never run here says
+  nothing, or that its file is larger than the card (contracts MS1-MS3).
+- In winter, Home's sheet draws the ground around the componion: a bare apple
+  tree with a robin, knapweed gone to seed and a leaf pile, with their names.
+  It is a drawing only; the componion still opens the search, and a narrow
+  sheet or drawings turned off keep it as it was (contracts HP1-HP3).
+- A chat can be pinned, from its actions in Chats: it is then kept before the
+  others, whatever its date. The others are grouped by day or, with "By
+  project", by the project they are in (contracts PN1-PN4).
+- When a long job ends and the app is not in front of you, a notification of the
+  computer can say so: off until it is turned on in Preferences, Chats. It says
+  which kind of job ended and nothing of yours, neither a title nor a file's
+  name (contracts TE1-TE3).
+- A finished reply can be kept elsewhere from its actions: as a new note, which
+  says who wrote it, or at the end of a long document of the chat's project,
+  where its sentences stand with no source until one is found (contracts
+  KR1-KR3).
+- Above the message field, one line says what a next message goes with: the
+  chat, how many files of its project can be looked in, and whether the chat
+  has grown longer than the model reads at once. What a question finds in the
+  files is only known once it is asked, and is not promised (contracts IH1-IH3).
+- From five questions on, a chat has its outline in the left margin where there
+  is room: each question by its first line, the one being read in bold, a click
+  going to it (contracts OL1-OL3).
+- The left column says what works now: a long document and its section, files
+  being read, a project's files being indexed, an agent's run, the reply of
+  another chat. Each has its own stop and leads to its page. Indexing a project
+  can be stopped between two files; those not read keep the index they had
+  (contracts RL1-RL7).
+- On a wide page, the sentences of the project's files that a reply quotes stand
+  beside the statements they bear out, which are underlined, and what the two
+  say differently is told there. The place of a statement is counted by the
+  server in the reply's text; one that cannot be found again on the page stays
+  in the list under the reply, as on a narrow page (contracts PB1-PB5, AQ2).
+- What is typed for a chat and not sent stays with the chat and is there on the
+  way back, its pasted parts still held as pasted. The server keeps it with the
+  conversation, encrypted as the messages are, and it goes with it; no export,
+  search or peer is told. Home's composer and a project's hold theirs while the
+  tab stays open, as do attached files and a command for a plugin. In Bulbe the
+  server keeps none. Until now, words typed in one chat followed the reader into
+  the next. A question sent and never answered, because the page was closed or
+  read again before the first word, is back there too (contracts CD1-CD8).
 - The engine of the application looks at pictures by itself, with a model of the
   Qwen 3.5 kind and the file that sees for it: PNG, JPEG, GIF, BMP and WebP, on
   the card when there is room, else on the processor. Another kind of eyes still
@@ -54,8 +103,8 @@ package costs.
   it was from the chats index (contract CN2).
 - `oo code` without a task opens on an onion that grows and a menu: work, plan
   first, the model, its thinking, the check, an introduction. A run shows that
-  it goes on. Its colours are the terminal's own, whatever its theme. `--plain`
-  goes straight to the prompt; NO_COLOR is heeded (contracts LK1-LK3, MN1-MN5).
+  it goes on. `--plain` goes straight to the prompt; NO_COLOR is
+  heeded (contracts LK1, LK2, MN1-MN5).
 - A model that runs in a process of its own never takes the machine down: it is
   not started without room, is the first the system would stop, and is ended,
   with the reason told, when memory runs short because of it (contracts MM1-MM4).
@@ -3283,6 +3332,25 @@ package costs.
 
 ### Changed
 
+- A run of the agent that only searches the web is held to an answer. A small
+  model found the page that answers at its first search, searched on, and ended
+  on what it was about to do. It is now told when a search brings back pages it
+  had, given no tool for one reply after that, and asked once for the answer
+  when it ends without it; a call the engine could not read is asked for again
+  instead of ending the run (contracts SA1-SA3, SA5).
+- `oo code` wears the colours of the Nord theme for everyone, in the nearest
+  shades the terminal shows; `OO_CODE_COLOURS=terminal` keeps the terminal's
+  own (contracts LK3, LK4).
+- An edit whose text is not in the file is answered with the lines closest to it
+  as they are now, or with the word that nothing is like it and that the file is
+  to be read again. Told only that it was not found, a small model asked the
+  same again (contracts ME1-ME6).
+- A thought past its budget is ended by the application's own engine where it is
+  written, and the reply goes on from it: nothing is read again. The other
+  engines hand it back as before (contracts TK15, TB9).
+- Two long chats taken in turn on the application's own engine are no longer read
+  again at each change: the one that is left is kept in memory, within what the
+  machine has to spare (contracts RD9-RD11).
 - A tile of Home that holds one chat or one project opens it wherever it is
   pressed, its drawing included, and the mark beside the name is a cut onion
   (contracts CN1, CN3).

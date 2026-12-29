@@ -37,7 +37,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let aside = first["open"]["aside"].as_u64().and_then(|aside| usize::try_from(aside).ok()).unwrap_or(1 << 30);
-    let served = say(&mut out, &opened(&model)).and_then(|()| Talk::new(&model, templates, aside).serve(&asked, &mut out));
+    let served = say(&mut out, &opened(&model)).and_then(|()| Talk::new(&model, templates, model.aside()).serve(&asked, &mut out));
     if served.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

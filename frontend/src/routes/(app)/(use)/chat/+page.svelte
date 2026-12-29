@@ -1,6 +1,6 @@
 <!--
-  The chats index: every conversation, newest first, grouped by the day it
-  last changed.
+  The chats index: every conversation, newest first, the pinned ones before
+  the others, which are grouped by the day they last changed or by project.
 
   The search is the server's: its words go in `q` (the address carries
   them, so the command palette's "Every chat matching" entry lands here),
@@ -11,7 +11,7 @@
   lib/chat/chatsIndex.ts builds each request and sorts what comes back.
 
   Every row keeps its actions in sight: a menu button, always drawn, opens
-  Rename, Export and Delete, and, for a title the user gave, Use automatic
+  Pin, Rename, Export and Delete, and, for a title the user gave, Use automatic
   title, which gives it back to the server's rule. Delete asks in a dialog,
   which shows why the server refused, if it does; Rename and Export open the
   shell's own. A rename or a delete goes through the conversations store, so the
@@ -30,14 +30,14 @@
 	import Menu from '$lib/ds/Menu.svelte';
 	import SpecimenMark from '$lib/components/sheet/SpecimenMark.svelte';
 	import type { MenuItem } from '$lib/ds/types';
-	import { listConversations } from '$lib/api/conversations';
+	import { getPlaces, listConversations, pinConversation } from '$lib/api/conversations';
 	import {
 		SEARCH_LIMIT,
-		dayGroups,
 		indexParams,
 		limitReached,
 		messagesOf,
 		morePages,
+		sections,
 		whenOf
 	} from '$lib/chat/chatsIndex';
 	import { automaticTitleConv, deleteConv } from '$lib/stores/conversations';
@@ -45,7 +45,7 @@
 	import { lastRenamed, openRenameDialog } from '$lib/stores/renameDialog';
 	import { isPhone } from '$lib/stores/ui';
 	import { toastError } from '$lib/stores/notifications';
-	import type { ConversationSummary } from '$lib/types';
+	import type { ConversationPlaces, ConversationSummary } from '$lib/types';
 
 	const ACTIONS: MenuItem[] = [
 		{ id: 'rename', label: 'Rename', icon: 'pencil' },
@@ -55,9 +55,11 @@
 	const AUTO_TITLE: MenuItem = { id: 'auto-title', label: 'Use automatic title', icon: 'retry' };
 
 	/** A chat's actions: a title the user gave can be given back to the automatic one. */
-	function actionsFor(chat: ConversationSummary): MenuItem[] {
-		return chat.title_source === 'manual' ? [ACTIONS[0], AUTO_TITLE, ...ACTIONS.slice(1)] : ACTIONS;
-	}
+	let actionsFor: (chat: ConversationSummary) => MenuItem[];
+	$: actionsFor = (chat) => {
+		const own = chat.title_source === 'manual' ? [ACTIONS[0], AUTO_TITLE, ...ACTIONS.slice(1)] : ACTIONS;
+		return [{ id: 'pin', label: pins.has(chat.id) ? 'Unpin' : 'Pin', icon: 'pin' }, ...own];
+	};
 
 	/** The words the listing was asked for: the address's `q`. */
 	let query = '';
@@ -78,7 +80,29 @@
 	/** Each request's ticket: an answer to an older one is dropped. */
 	let ticket = 0;
 
-	$: groups = dayGroups(chats, now);
+	/** The pinned chats and each chat's project; without them the list is as it was. */
+	let places: ConversationPlaces = { pinned: [], projects: {} };
+	let by: 'day' | 'project' = 'day';
+	$: inProjects = Object.keys(places.projects).length > 0;
+	$: groups = sections(chats, places, { by: inProjects ? by : 'day', searching: query !== '', now });
+	$: pins = new Set(places.pinned.map((chat) => chat.id));
+
+	async function readPlaces() {
+		try {
+			places = await getPlaces();
+		} catch {
+			// The chats are listed all the same.
+		}
+	}
+
+	async function pin(chat: ConversationSummary) {
+		try {
+			await pinConversation(chat.id, !pins.has(chat.id));
+			await readPlaces();
+		} catch (err: unknown) {
+			toastError(err instanceof Error ? err.message : 'The chat could not be pinned');
+		}
+	}
 
 	function titleOf(chat: ConversationSummary): string {
 		return chat.title?.trim() || 'Untitled chat';
@@ -89,6 +113,7 @@
 		query = nextQuery;
 		loading = true;
 		failed = null;
+		void readPlaces();
 		try {
 			const list = await listConversations(indexParams(nextQuery, 0));
 			if (mine !== ticket) return;
@@ -155,7 +180,13 @@
 	onDestroy(lastRenamed.subscribe(follow));
 
 	function follow(done: ConversationSummary | null) {
-		if (done) chats = chats.map((c) => (c.id === done.id ? { ...c, title: done.title, title_source: done.title_source } : c));
+		if (done) retitle(done.id, { title: done.title, title_source: done.title_source });
+	}
+
+	function retitle(id: string, now: Pick<ConversationSummary, 'title' | 'title_source'>) {
+		const told = (c: ConversationSummary) => (c.id === id ? { ...c, title: now.title, title_source: now.title_source } : c);
+		chats = chats.map(told);
+		places = { ...places, pinned: places.pinned.map(told) };
 	}
 
 	// -- Delete, asked in its dialog. ----------------------------
@@ -165,7 +196,9 @@
 
 	function act(action: string, chat: ConversationSummary) {
 		dialogError = null;
-		if (action === 'rename') {
+		if (action === 'pin') {
+			void pin(chat);
+		} else if (action === 'rename') {
 			openRenameDialog(chat.id, chat.title);
 		} else if (action === 'delete') {
 			deleting = chat;
@@ -179,9 +212,7 @@
 	async function autoTitle(chat: ConversationSummary) {
 		try {
 			const summary = await automaticTitleConv(chat.id);
-			chats = chats.map((c) =>
-				c.id === chat.id ? { ...c, title: summary.title, title_source: summary.title_source } : c
-			);
+			retitle(chat.id, { title: summary.title, title_source: summary.title_source });
 		} catch (err: unknown) {
 			toastError(err instanceof Error ? err.message : 'The automatic title could not be restored');
 		}
@@ -200,8 +231,10 @@
 		dialogError = null;
 		try {
 			await deleteConv(chat.id);
+			// A pinned chat may be on a page not read yet: only one of these pages moves the next one.
+			if (chats.some((c) => c.id === chat.id)) removed += 1;
 			chats = chats.filter((c) => c.id !== chat.id);
-			removed += 1;
+			places = { ...places, pinned: places.pinned.filter((c) => c.id !== chat.id) };
 			busy = false;
 			closeDialogs();
 		} catch (err: unknown) {
@@ -241,7 +274,7 @@
 				<InlineError message={`The chats could not be read: ${failed}`} />
 				<Button variant="secondary" shape="pill" on:click={() => load(query)}>Try again</Button>
 			</div>
-		{:else if chats.length === 0}
+		{:else if groups.length === 0}
 			{#if query}
 				<EmptyState
 					icon="search"
@@ -266,6 +299,12 @@
 					{chats.length}
 					{chats.length === 1 ? 'chat matches' : 'chats match'} "{query}"
 				</p>
+			{/if}
+
+			{#if inProjects && !query}
+				<Button variant="ghost" size="sm" pressed={by === 'project'} on:click={() => (by = by === 'day' ? 'project' : 'day')}>
+					By project
+				</Button>
 			{/if}
 
 			{#each groups as group (group.key)}

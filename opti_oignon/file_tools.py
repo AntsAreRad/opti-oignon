@@ -26,11 +26,13 @@ Author: Leon
 import contextlib
 import difflib
 import errno
+import heapq
 import io
 import logging
 import os
 import re
 import stat
+from collections import Counter
 
 logger = logging.getLogger(__name__)
 
@@ -842,6 +844,96 @@ def _miss_hint(content_lines, old_str: str) -> str:
     return "closest lines: " + "; ".join(parts)
 
 
+# From how much alike a place of the file is the one that was meant, how many are compared, and the most shown of one.
+# Measured with a 4B model on edits of whole functions: a text that had changed since was 0.96 alike and more, one that
+# was gone 0.80 at most (27 edits).
+_PLACE_ALIKE = 0.85
+_PLACES_COMPARED = 8
+_PLACE_LINES = 80
+_PLACE_CHARS = 6000
+# The most pairs of the same word the texts compared may hold in all, a second or so; and the longest file whose places
+# are told by their words too.
+_PLACE_PAIRS = 600_000
+_PLACE_FILE = 2_000_000
+_PLACE_WORDS = re.compile(r"\w+|[^\w\s]")
+
+
+def _likely_starts(content_lines, old_str: str, size: int) -> list[int]:
+    """Where a place like ``old_str`` may begin: those that hold most of its lines, and those that hold most of its
+    words, in whatever order, for a name that changed on every line leaves none of them as it was."""
+    wanted = {line.strip() for line in old_str.split("\n") if line.strip()}
+    found = [line.strip() in wanted for line in content_lines]
+    alike = sum(found[:size])
+    by_lines, by_words = [(-alike, 0)], []
+    for start in range(1, max(1, len(content_lines) - size + 1)):
+        alike += found[start + size - 1] - found[start - 1]
+        by_lines.append((-alike, start))
+    if sum(map(len, content_lines)) <= _PLACE_FILE:
+        held, have, alike = Counter(_PLACE_WORDS.findall(old_str)), Counter(), 0
+        rows = [_PLACE_WORDS.findall(line) if len(line) <= _PLACE_CHARS else () for line in content_lines]
+        for at, row in enumerate(rows):
+            for word in row:
+                have[word] += 1
+                alike += have[word] <= held[word]
+            for word in rows[at - size] if at >= size else ():
+                alike -= have[word] <= held[word]
+                have[word] -= 1
+            if at >= size - 1:
+                by_words.append((-alike, at - size + 1))
+    return sorted({start for scored in (by_lines, by_words) for _alike, start in heapq.nsmallest(_PLACES_COMPARED, scored)})
+
+
+def _nearest_place(content_lines, old_str: str):
+    """The lines of the file most like ``old_str``: first, end, and how much, from 0 to 1. Blanks do not count. Of the
+    likeliest places only: 0 where none is enough alike, None where one is too long, or they are too many, to be compared."""
+    size, last = len(old_str.strip("\n").split("\n")), len(content_lines)
+    words = _PLACE_WORDS.findall(old_str)
+    held, places, cut = Counter(words), [], False
+    for start in _likely_starts(content_lines, old_str, size):
+        for end in range(max(start + 1, start + size - 2), min(last, start + size + 2) + 1):
+            if sum(map(len, content_lines[start:end])) > 2 * _PLACE_CHARS:
+                cut = True
+                break
+            there = _PLACE_WORDS.findall("\n".join(content_lines[start:end]))
+            counted = Counter(there)
+            # In whatever order they come, no more of its words than these are there.
+            most = sum((held & counted).values())
+            if 2 * most >= _PLACE_ALIKE * (len(words) + len(there)):
+                places.append((-most, start, end, there, sum(count * counted[word] for word, count in held.items())))
+    # Whether it is alike enough, how much of it is there, how alike, the lines it takes below zero, the first.
+    best, left = (False, -1, 0.0, 0, 0), _PLACE_PAIRS
+    for most, start, end, there, pairs in sorted(places, key=lambda place: place[:3]):
+        if best[0] and -most < best[1]:
+            break
+        left -= pairs
+        if left < 0:
+            cut = True
+            break
+        alike = difflib.SequenceMatcher(None, words, there, autojunk=False)
+        # First the one that holds most of it: a line put into it since makes it no other place. Then the shortest.
+        best = max(best, (alike.ratio() >= _PLACE_ALIKE, sum(block.size for block in alike.get_matching_blocks()), alike.ratio(), start - end, start))
+    return best[4], best[4] - best[3], None if cut and not best[0] else best[2]
+
+
+def _miss_place(content_lines, old_str: str) -> str:
+    """What a model needs to try again where it copied several lines that are not in the file: those that are there
+    now, word for word, or that nothing is like them. Told only that they are not found, it asks the same again."""
+    lines = old_str.strip("\n").split("\n")
+    if len(lines) < 2 or len(lines) > _PLACE_LINES or len(old_str) > _PLACE_CHARS:
+        return ""
+    first, end, share = _nearest_place(content_lines, old_str)
+    if share is None:
+        return ""
+    if share < _PLACE_ALIKE:
+        return ("Nothing in the file is like it: the file is not as you remember it. "
+                "Read it again with view before you edit it.")
+    there = "\n".join(content_lines[first:end])
+    if len(there) > _PLACE_CHARS:
+        return ""
+    return (f"Lines {first + 1} to {end} of the file are close to it, and read now:\n{there}\n"
+            f"Call str_replace again with old_str copied from these lines.")
+
+
 def _handle_sandbox_str_replace(
     session_id: str,
     path: str,
@@ -960,7 +1052,8 @@ def _replace_in(
         recovered = _attempt_recovery(rewrite, content, old_str, new_str)
         if recovered is not None:
             return recovered
-        hint = _miss_hint(content.split("\n"), old_str)
+        lines = content.split("\n")
+        hint = _miss_place(lines, old_str) or _miss_hint(lines, old_str)
         not_found = (
             f"Error: String not found in {path}. "
             f"The file has {len(content):,} characters. "

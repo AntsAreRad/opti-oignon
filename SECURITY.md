@@ -628,6 +628,12 @@ from external hosts. Additionally:
 - Per-turn RAM wipe of sensitive context
 - Startup security checklist runs automatically with strict scoring
 
+What is typed for a chat and not sent is kept with the conversation, encrypted
+as its messages are, and removed with it; nothing typed is written to the
+browser's own storage, except a first message on its way from Home to the chat
+it starts, which the tab's session storage holds for that moment. In Bulbe no
+draft is kept.
+
 Conversation wipe is RAM-only by default: it zeroes in-memory buffers but does
 not delete the persisted conversation rows, which remain SQLCipher-encrypted at
 rest in Bulbe mode. Deleting stored history is a distinct operation; the

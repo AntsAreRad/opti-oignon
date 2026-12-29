@@ -114,6 +114,11 @@ MAX_STEPS_REMINDER = (
     "what remains]"
 )
 
+# What a server says when the call its model wrote cannot be read; how many times a run survives it.
+_UNREADABLE = re.compile(r"XML syntax error|error parsing tool call", re.IGNORECASE)
+_UNREADABLE_CALLS = 2
+UNREADABLE_CALL = "[Your last tool call could not be read: it was cut or badly written. Write it again, short and whole, or answer.]"
+
 HARDENING_DEFAULTS: dict[str, Any] = {
     "obs_max_bytes": AGENT_OBS_MAX_BYTES,
     "obs_max_lines": AGENT_OBS_MAX_LINES,
@@ -1385,6 +1390,74 @@ def _run_stop(
     return stop
 
 
+# -- A run that only searches the web --------------------------------------------------------------------------------
+
+SEARCH_KNOWN = ("[This search brought back pages you already had. Answer the task now from what the pages above say; search again only for "
+         "something they do not say.]")
+SEARCH_ANSWER = ("[You ended without the answer. Give it now, in the language the task was asked in, from what the pages above say, and "
+         "name the address of the page that says it. Do not search again and do not say what you will do. If the pages do not "
+         "say it, say so. If what you wrote was the answer, give it again whole.]")
+SEARCH_ENOUGH = ("[Your searches keep bringing back the same pages. Write the answer now, in the language the task was asked in, from what "
+          "the pages above say, and name the address of the page that says it. If they do not say it, say so.]")
+# How many times a run is told that it has the pages already.
+_SEARCH_TOLD = 2
+# The words of the pages an answer holds at least, that neither the task nor a query held.
+_SEARCH_WORDS = 3
+_SEARCH_URL = re.compile(r"^URL: (\S+)", re.MULTILINE)
+_SEARCH_WORD = re.compile(r"[^\W_]{4,}|\d+(?:[.,]\d+)*")
+
+
+def _told_words(text: Any) -> set[str]:
+    return {word.casefold() for word in _SEARCH_WORD.findall(str(text or ""))}
+
+
+class _Found:
+    """What one run searched the web for and was shown: a run that only searches is held to an answer.
+
+    A small model finds the page that answers at its first search, searches again for the same, and ends on "I will now
+    look for it" or on nothing: six times in ten with a 0.8B model on one question whose answer was in its first result.
+    By counts, never by a model: a search that brings back pages the run had is followed by a word that says so
+    (``took``); told twice, the run is given no tool for its next reply (``enough``); an ending that holds next to nothing
+    of the pages is asked for once more (``unanswered``). A run that did anything else than search is let be."""
+
+    def __init__(self, task: str) -> None:
+        self._asked, self._shown, self._pages = _told_words(task), set(), set()
+        self._told, self._only = 0, True
+        # The next reply is to be the answer: no tool is offered for it.
+        self.enough = False
+
+    def took(self, calls: Any, results: Any) -> str:
+        """Take a round in: what the model is to be told after it, or ''."""
+        self.enough, pages = False, set()
+        for result in results or ():
+            if getattr(result, "executed", False) is not True:
+                continue
+            if getattr(result, "tool_name", "") != agent_tools.TOOL_WEB_SEARCH:
+                self._only = False
+                continue
+            said = str(getattr(result, "observation", "") or "")
+            pages.update(_SEARCH_URL.findall(said))
+            self._shown |= _told_words(_SEARCH_URL.sub("", said))
+        for call in calls or ():
+            for value in (getattr(call, "arguments", None) or {}).values():
+                self._asked |= _told_words(value)
+        known, self._pages = len(pages & self._pages), self._pages | pages
+        if not self._only or not known or 2 * known < len(pages):
+            return ""
+        self._told += 1
+        self.enough = self._told > _SEARCH_TOLD
+        return SEARCH_ENOUGH if self.enough else SEARCH_KNOWN
+
+    def unanswered(self, text: str) -> bool:
+        """Whether ``text``, on which the run would end, says next to nothing of what the pages say."""
+        if not self._only or not self._shown:
+            return False
+        held = _told_words(text) & self._shown - self._asked
+        # "1889", "Yes", "Canberra": an answer can be short. Saying what one will do takes more words.
+        short = 0 < len(str(text).split()) <= _SEARCH_WORDS
+        return not short and len(held) < _SEARCH_WORDS and not any(word[0].isdigit() for word in held)
+
+
 def _final(on_final: Callable[[str, bool], tuple[str, str]] | None, text: str, more: bool) -> tuple[str, str]:
     """The answer to keep, and what is asked of the model again ('' ends the run): ``on_final``'s word, asked only
     while a round remains; the answer as it is without one, or when it fails."""
@@ -1403,7 +1476,7 @@ def _second_answer(model_client: Any, messages: list[dict[str, Any]], tools: Any
     """The answer kept once the model was asked again: one reply, its calls never run. The transcript ends with the
     answer that is kept, for whoever reads it next."""
     held = len(messages)
-    _emit(on_event, "asked_again", rnd, {})
+    _emit(on_event, "asked_again", rnd, {"for": "answer"} if asked == SEARCH_ANSWER else {})
     _emit(on_event, "round_start", rnd, {})
     try:
         sent = [*messages, {"role": "user", "content": asked}]
@@ -1583,6 +1656,7 @@ def run(
         )
 
     rounds = 0
+    found, unreadable = _Found(task), 0
     while rounds < cap:
         if should_continue is not None and _halted(halt) == STOP_CANCELLED:
             stop_reason = STOP_CANCELLED
@@ -1602,7 +1676,8 @@ def run(
             keeper.opened(rounds, messages)
         context = _turn_context(messages) if on_call is not None else None
         try:
-            content, native_calls = _consume_stream(_invoke_model(model_client, messages, tools))
+            content, native_calls = _consume_stream(
+                _invoke_model(model_client, messages, None if found.enough else tools))
         except Exception as exc:
             messages.append({"role": "assistant", "content": ""})
             if should_continue is not None and _halted(halt) == STOP_CANCELLED:
@@ -1614,6 +1689,12 @@ def run(
             messages.append(
                 untrusted_context.tool_output_message(f"[round {rounds} model error] {exc}")
             )
+            if _UNREADABLE.search(str(exc)) and unreadable < _UNREADABLE_CALLS and rounds < cap:
+                # The model's own slip, not the server's: it is told, and writes its call again.
+                unreadable += 1
+                messages.append({"role": "user", "content": UNREADABLE_CALL})
+                _emit(on_event, "call_unreadable", rounds, {"error": str(exc)})
+                continue
             _emit(on_event, "error", rounds, {"error": str(exc)})
             stop_reason = STOP_ERROR
             break
@@ -1693,10 +1774,12 @@ def run(
                 break
         if not results:
             final_text, asked = _final(on_final, content, rounds < cap)
-            if asked:
+            unanswered = not asked and rounds < cap and found.unanswered(final_text)
+            if asked or unanswered:
                 rounds += 1
-                final_text = _second_answer(
-                    model_client, messages, tools, on_final, final_text, asked, on_event, rounds)
+                # Asked for the answer its searches hold, it is given nothing to search with.
+                final_text = _second_answer(model_client, messages, None if unanswered else tools, on_final, final_text,
+                                            SEARCH_ANSWER if unanswered else asked, on_event, rounds)
                 if should_continue is not None and _halted(halt) == STOP_CANCELLED:
                     stop_reason = STOP_CANCELLED
                     _emit(on_event, "aborted", rounds, {"reason": STOP_CANCELLED})
@@ -1738,6 +1821,9 @@ def run(
             )
         for r in results:
             _emit(on_event, "tool_result", rounds, r.to_dict())
+        known = found.took(pre_calls, results)
+        if known:
+            messages.append({"role": "user", "content": known})
         reason = _halted(halt)
         if reason:
             _emit(on_event, "aborted", rounds, {"reason": reason})

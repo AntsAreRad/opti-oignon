@@ -26,6 +26,7 @@
 	import type { MessageItem, VerificationInfo, ToolCallInfo, ReasoningStepInfo, ReasoningMetaInfo, SandboxFileEntry } from '$lib/types';
 	import WebSources from './WebSources.svelte';
 	import Quotations from './Quotations.svelte';
+	import Proofs from './Proofs.svelte';
 	import PluginTextLine from './PluginTextLine.svelte';
 	import ToolCallDisplay from './ToolCallDisplay.svelte';
 	import ReasoningDisplay from './ReasoningDisplay.svelte';
@@ -35,6 +36,7 @@
 	import SandboxFileManager from '$lib/components/panels/SandboxFileManager.svelte';
 	import CodingAgentInline from './CodingAgentInline.svelte';
 	import ReplyActions from './ReplyActions.svelte';
+	import KeepReply from './KeepReply.svelte';
 	import Markdown from './markdown/Markdown.svelte';
 	import PlainText from './markdown/PlainText.svelte';
 	import RunSummary from './RunSummary.svelte';
@@ -147,6 +149,12 @@
 	// a reply).
 	$: collapseKeep = Math.min(20, Math.floor(collapseThreshold / 10));
 
+	// The sentences the reply stands on, beside it where there is room: over the words the server read, and no other.
+	let words: HTMLElement;
+	let beside: number[] = [];
+	$: proven = isReply && !isStreaming && (message.quotations?.length ?? 0) > 0 && displayContent === message.content;
+	$: if (!proven) beside = [];
+
 	/** The whole message, as it is shown. */
 	async function copyReply() {
 		await navigator.clipboard.writeText(displayContent);
@@ -232,7 +240,7 @@
 		{/if}
 
 		<!-- Content: a reply's markdown, rendered; any other message as written -->
-		<div class="break-words msg-content">
+		<div class="break-words msg-content" bind:this={words}>
 			{#if isReply}
 				<Markdown
 					source={displayContent}
@@ -245,6 +253,10 @@
 				<PlainText text={displayContent} collapseAbove={collapseThreshold} {collapseKeep} />
 			{/if}
 		</div>
+
+		{#if proven && words}
+			<Proofs entries={message.quotations} answer={message.content} host={words} bind:beside />
+		{/if}
 
 		<!-- Badges de verification de code -->
 		{#if !isUser && !isStreaming && hasVerification}
@@ -281,7 +293,7 @@
 		{#if !isUser && !isStreaming}
 			<RunSummary steps={message.steps} record={message.pipeline_run} durationMs={message.duration_ms} stopped={message.stopped === true} />
 			<ProjectContextLine facts={message.project_context} />
-			<Quotations entries={message.quotations} />
+			<Quotations entries={message.quotations} {beside} />
 			<WebSources sources={message.web_sources} />
 			{#if changed}<PluginTextLine by={changed.by} bind:original />{/if}
 		{/if}
@@ -315,6 +327,7 @@
 					taskType={effectiveRouting?.task_type ?? ''}
 					pipelineUsed={effectiveRouting?.pipeline ?? ''}
 				/>
+				{#if displayContent}<KeepReply reply={displayContent} model={message.model} />{/if}
 			</ReplyActions>
 		{/if}
 	</div>
@@ -343,6 +356,7 @@
 		color: var(--oo-fg-primary);
 	}
 	.oo-message-body {
+		position: relative;
 		min-width: 0;
 		color: var(--oo-fg-primary);
 	}

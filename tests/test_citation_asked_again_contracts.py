@@ -89,8 +89,8 @@ def test_wa2_only_a_proof_is_kept():
     found, told, held = _checked(LACKS)
     # The words of no passage the answer quoted stay said: the sentence given afterwards comes beside them.
     assert found[1]["state"] == "absent" and quotations.completed(found, told, REPLY, held) == [
-        dict(aq._entry("whole", "notes.docx", "Bats sleep by day."), asked=True), found[1],
-        dict(aq._entry("whole", PAPER, "The calls were loud.", 13, 13, "page 4"), asked=True), found[2]]
+        dict(aq._entry("whole", "notes.docx", "Bats sleep by day.", at=found[0]["at"]), asked=True), found[1],
+        dict(aq._entry("whole", PAPER, "The calls were loud.", 13, 13, "page 4", at=found[1]["at"]), asked=True), found[2]]
     for nothing in ("", None, "1. NONE\n2. NONE", '1. "Bats sleep all winter long." [notes.docx]',
                     '1. "sleep by day" [notes.docx]', '7. "Bats sleep by day." [notes.docx]',
                     '3. "The calls were loud." [My paper (v2).pdf]', "Bats sleep by day."):
@@ -148,7 +148,7 @@ def _turn(monkeypatch, answer, reply, onion=False, preference=None, leaves=False
         close()
 
 
-ASKED = [dict(aq._entry("whole", "notes.docx", "Bats sleep by day."), asked=True)]
+ASKED = [dict(aq._entry("whole", "notes.docx", "Bats sleep by day.", at=[0, 17]), asked=True)]
 SHORT = "They sleep by day [notes.docx]."
 
 
@@ -173,7 +173,7 @@ def test_wa3_the_turn_asks_once(onion, monkeypatch):
 
 
 def test_wa4_what_does_not_ask(monkeypatch):
-    plain = [aq._entry("unquoted", "notes.docx")]
+    plain = [aq._entry("unquoted", "notes.docx", at=[0, 17])]
 
     def fails(world):
         raise RuntimeError("the engine went away")
@@ -400,7 +400,8 @@ def test_wa9_a_model_with_tools_is_asked_too(onion, path, monkeypatch):
         sent, results = record["requests"], record["results"]
         assert results["pipeline"] == ("think_tools" if think else "tools"), results
         assert record["statuses"].count(line) == 1 and len(results.get("tool_calls") or []) == tools, record["statuses"]
-        assert results["quotations"] == ASKED and "answer_whole" not in results, results
+        [asked] = results["quotations"]
+        assert {**asked, "at": [0, 17]} == ASKED[0] and "answer_whole" not in results, results
         *_, last = sent
         assert last["messages"][-2]["role"] == "assistant" and SHORT in last["messages"][-2]["content"], last
         assert "1. your quotation number 1" in last["messages"][-1]["content"], last["messages"][-1]
@@ -413,6 +414,8 @@ def test_wa9_a_model_with_tools_is_asked_too(onion, path, monkeypatch):
             assert last["options"]["num_ctx"] == sent[0]["options"]["num_ctx"], last["options"]
         answers = [one for one in record["writes"] if one["role"] == "assistant"]
         assert len(answers) == 1 and answers[0]["content"].endswith(SHORT), record["writes"]
+        # The place is counted in the answer as it is saved, whatever was written before its last words.
+        assert answers[0]["content"][slice(*asked["at"])] == SHORT[:17], (answers[0]["content"], asked)
         assert "Bats sleep by day." not in "".join(str(one) for one in record["yields"]), record["yields"]
     # The preference off asks nothing; a stop while it is asked leaves the answer whole, and saved.
     record = _tool_turn(monkeypatch, onion, think, direct, preference=False)

@@ -36,7 +36,7 @@
 </script>
 
 <div class="oo-project-ask">
-	<ChatInput home submit={start} waiting={$isStreaming} prompt="Start a chat in this project" />
+	<ChatInput home from={projectId} submit={start} waiting={$isStreaming} prompt="Start a chat in this project" />
 	{#if $isStreaming}<p role="status">A reply is being written in another chat. You can send when it ends.</p>{/if}
 </div>
 

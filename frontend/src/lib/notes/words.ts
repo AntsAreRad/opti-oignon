@@ -14,6 +14,15 @@ export function firstWords(body: string, most = 120): string {
 	return '';
 }
 
+/** A chat's reply as a note: named by its first words, its text whole, and who wrote it said under it. */
+export function asNote(reply: string, model: string | null | undefined): { title: string; body: string } {
+	const by = model?.trim();
+	return {
+		title: firstWords(reply, 80) || 'A reply',
+		body: `${reply.trim()}\n\n---\n\n${by ? `From a reply of ${by}.` : 'From a reply in a chat.'}\n`
+	};
+}
+
 /** Where the passage an action was asked about stands now: at `near` when it is still there, else the one place it is
  *  found; null when it is gone, or stands in several. */
 export function placeOf(body: string, asked: string, near: number): number | null {

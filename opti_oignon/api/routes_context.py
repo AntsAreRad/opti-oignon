@@ -16,8 +16,10 @@ from .deps import (
     CONTEXT_WINDOW_AVAILABLE,
     CONVERSATION_AVAILABLE,
     EXECUTOR_AVAILABLE,
+    PROJECT_CONTEXT_AVAILABLE,
     conversation_manager,
     executor,
+    project_store,
     token_budget_manager,
 )
 
@@ -179,6 +181,30 @@ def _get_budget_allocation(model: str | None = None) -> dict[str, Any]:
     return result
 
 
+def _in_hand(conversation: dict[str, Any], budget: dict[str, Any]) -> dict[str, Any]:
+    """What a next message of the conversation is sent with, as far as it is known before it is written.
+
+    ``project``: the name of the one it belongs to, '' for none; ``files``: how many of its files are indexed, so can be
+    looked in; ``instructions``: whether the project has some; ``whole``: whether the messages fit what the model reads
+    beside its answer, None when that is not known. What a question finds in the files is only known once it is asked.
+    """
+    out: dict[str, Any] = {"project": "", "files": 0, "instructions": False, "whole": None}
+    room = budget["context_window"] - budget["reserved_for_response"]
+    if budget["context_window"] > 0:
+        out["whole"] = conversation["estimated_tokens"] <= room
+    if not conversation["conversation_id"] or not PROJECT_CONTEXT_AVAILABLE or project_store is None:
+        return out
+    try:
+        project_id = project_store.get_project_for_conversation(conversation["conversation_id"])
+        project = project_store.get_project(project_id) if project_id else None
+        if project is not None:
+            out.update(project=project.name, instructions=bool(project.system_instructions.strip()),
+                       files=sum(1 for one in project_store.list_files(project_id) if one.indexed))
+    except Exception as e:
+        logger.debug(f"The conversation's project could not be read: {type(e).__name__}")
+    return out
+
+
 @router.get("/health")
 def context_health(
     conversation_id: str | None = Query(None, description="ID de conversation specifique"),
@@ -214,6 +240,7 @@ def context_health(
         "conversation_available": CONVERSATION_AVAILABLE,
         "current_conversation": conv_context,
         "budget_allocation": budget_allocation,
+        "in_hand": _in_hand(conv_context, budget_allocation),
     }
 
 

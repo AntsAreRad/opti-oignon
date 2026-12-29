@@ -36,6 +36,7 @@
 	import { destinationFor } from '$lib/nav/active';
 	import { phoneFrame } from '$lib/nav/phone';
 	import { rememberRoute, spaceOf } from '$lib/nav/space';
+	import { watchEnds } from '$lib/stores/running';
 	import { refreshSecurityMode } from '$lib/stores/securityMode';
 	import { lastRoutes } from '$lib/stores/lastRoutes';
 	import { isPhone, PHONE_QUERY, sidebarOpen, toggleSidebar } from '$lib/stores/ui';
@@ -50,6 +51,8 @@
 
 	$: frame = phoneFrame(pathname, spaceOf(pathname) ?? 'use', shown);
 	$: tabs = $isPhone ? frame.tabs : [];
+
+	onMount(watchEnds);
 
 	let drawerPanel: HTMLElement | undefined;
 	let wasOpen = false;

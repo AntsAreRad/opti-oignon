@@ -27,7 +27,7 @@
 	import { noteDocument } from '$lib/notes/document';
 	import { saver } from '$lib/stores/noteSaver';
 	import type { AttachedFile } from '$lib/types';
-	import { GARDEN, besides, columnsFor, homeSheet } from '$lib/garden/homeSheet';
+	import { GARDEN, PLOTS, besides, columnsFor, homeSheet } from '$lib/garden/homeSheet';
 	import { place } from '$lib/garden/place';
 	import { seasonOf, specimenOf } from '$lib/garden/specimens';
 	import { dateLine, resumeTiles } from '$lib/home/resume';
@@ -60,6 +60,7 @@
 	$: sheet = squared
 		? homeSheet(cols, Math.ceil(height / SQUARE), tiles.length, $drawings === 'none' ? [] : besides(garden.extras, specimens))
 		: null;
+	$: plot = (sheet?.plot && $drawings !== 'none' && PLOTS[seasonOf(now)]) || null;
 	$: told = sheet?.extras.find((one) => one.extra.sprite === garden.about) ?? null;
 
 	// A project's New chat names it in the address: the chat that starts here goes into it.
@@ -152,10 +153,10 @@
 					<p class="oo-home-note" role="status">A reply is being written in another chat. You can send when it ends.</p>
 				{/if}
 			</div>
-			{#if told}<p class="oo-home-line"><span>Square {told.number}.</span> {garden.line}</p>{/if}
+			{#if told && !plot}<p class="oo-home-line"><span>Square {told.number}.</span> {garden.line}</p>{/if}
 		</div>
 		<ResumeTiles {tiles} boxes={sheet?.tiles ?? []} {specimens} />
-		{#if sheet}<HomeGarden {sheet} />{/if}
+		{#if sheet}<HomeGarden {sheet} {plot} />{/if}
 		{#if $isPhone}<RecentChats />{/if}
 	</div>
 </div>

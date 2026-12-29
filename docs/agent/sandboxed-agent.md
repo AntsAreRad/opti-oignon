@@ -236,8 +236,18 @@ The running agent is controlled over `/api/agent/*`:
 - `WS /api/agent/stream` emits the live `AgentEvent` stream (`round_start`,
   `model_output`, `tool_result`, `done`, `error`, `aborted` -- a run ended
   for the reason it names: repeating the same call, writing past the bound,
-  the round cap, a cancel --, `verifier_output`, and `asked_again`: the
-  answer's citations did not hold, and one more round asks for them).
+  the round cap, a cancel --, `verifier_output`, `asked_again`: the
+  answer's citations did not hold, and one more round asks for them, or, with
+  `for` set to `answer`, the run ended without the answer its searches hold --,
+  and `call_unreadable`: the model wrote a call the engine could not read, and
+  is asked to write it again, twice at most).
+
+A run that only searches the web is held to an answer. When a search brings
+back pages it already had, the model is told to answer from them; after two
+such words it is given no tool for its next reply. When it still ends on
+nothing, or on what it is about to do, it is asked once for the answer. These
+are counts of pages and words, not the judgement of a model: they do not say
+whether the answer is right.
 
 The agent panel in the UI consumes this surface: it shows the live tool stream,
 the round and step display, a cancel control, and the Bulbe approval prompts,

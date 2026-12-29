@@ -10,6 +10,9 @@
 //!  * TK8 -- a picture is read where it was said, once, and as itself; what is none is refused, as is one nobody can see.
 //!  * TK9 -- a model in several files writes as the one it was cut from, and none of them can be another's.
 //!  * TK11 -- our own graph runs on a card with as many of its layers as are asked for, or as have room, and says how many.
+//!  * TK14 -- the chances of the answers asked after are those the model gives, whatever it would have said itself.
+//!  * TK15 -- a thought longer than it may be ends where a paragraph does, or soon after, with what it is told to say; the
+//!    answer comes after it in the same breath, and one that is short enough is left as it is.
 //!  * TK10 -- as many layers go on a card as it has room for, with what they keep of a text and what sees.
 //!
 //! They run on the libraries that Ollama ships, and say so where there are none.
@@ -149,6 +152,36 @@ fn tk1_what_is_written_is_what_the_model_gives() {
             let (_, _, end) = engine.write(json!({"text": "1257<", "temperature": 0}));
             assert!(end["written"]["words"] == 251 && end["written"]["why"] == "room", "{end}");
         }
+    }
+}
+
+#[test]
+fn tk14_the_chances_of_given_answers_are_the_models() {
+    let Some(ggml) = ggml() else { return };
+    let path = endless("llama");
+    let writer = Writer::open(ggml, &path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let awaited = writer.session(256, on(1)).unwrap().read(&[1, 2, 5, 7, 12], Want::Last).unwrap();
+    let all: f64 = awaited.iter().map(|one| f64::from(*one).exp()).sum();
+    let mut engine = Engine::open(endless("llama"), json!({"room": 256})).unwrap();
+    let among = [5u32, 9, 4, 9];
+    // Whatever the taste and the end of what is written.
+    for more in [json!({"most": 0}), json!({"most": 3, "temperature": 1.5, "top_k": 1, "repeat_penalty": 2.0})] {
+        let mut asked = json!({"text": "1257<", "among": among.map(|word| letters(&[word]))});
+        more.as_object().unwrap().iter().for_each(|(name, value)| asked[name] = value.clone());
+        let (said, read, end) = engine.write(asked);
+        let seen: Vec<f64> = read["among"].as_array().unwrap().iter().map(|one| one.as_f64().unwrap()).collect();
+        for (word, chance) in among.iter().zip(&seen) {
+            let due = f64::from(awaited[*word as usize]).exp() / all;
+            assert!((chance - due).abs() < 1e-5 && *chance > 0.0, "{word}: {chance}, {due}");
+        }
+        assert!(seen.len() == 4 && end["written"]["words"] == more["most"] && said.is_empty() == (more["most"] == 0), "{end} {seen:?} {said:?}");
+    }
+    let (_, read, _) = engine.write(json!({"text": "1257<", "most": 1}));
+    assert!(read.get("among").is_none(), "{read}");
+    for (wrong, why) in [(json!(["1257"]), "no single word"), (json!([""]), "no single word"), (json!(vec!["1"; 300]), "answers to weigh"), (json!([4]), "no list of texts")] {
+        let (_, _, end) = engine.write(json!({"text": "1257<", "most": 0, "among": wrong}));
+        assert!(end["refused"].as_str().is_some_and(|said| said.contains(why)), "{end}");
     }
 }
 
@@ -325,6 +358,46 @@ fn folded(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn tk15_a_long_thought_is_ended_and_answered() {
+    // A model that never chooses to end its thought: its answer comes only if it is ended for it.
+    let source = caller("qwen3");
+    let Some(mut engine) = Engine::open(source, json!({"room": 4096})) else { return };
+    assert!(engine.opened["opened"]["knows"].as_array().unwrap().contains(&json!("thought")));
+    let messages = json!([{"role": "user", "content": "go"}]);
+    let template = "{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n<think>\n{% endif %}";
+    let mut said = |thought: Json, seed: u64| {
+        engine.ask(json!({"id": 1, "write": {"messages": messages, "template": template, "temperature": 1.0, "seed": seed, "most": 260, "thought": thought}}));
+        let (mut thoughts, mut answer, mut words) = (String::new(), String::new(), 0);
+        loop {
+            let one = engine.next();
+            assert!(one["refused"].is_null(), "{one}");
+            thoughts.push_str(one["thought"].as_str().unwrap_or(""));
+            words += u32::from(one["thought"].is_string());
+            answer.push_str(one["text"].as_str().unwrap_or(""));
+            if one["written"].is_object() {
+                return (thoughts, answer, words, one["written"].clone());
+            }
+        }
+    };
+    let mut ended = 0;
+    for seed in 0..6 {
+        let free = said(Json::Null, seed);
+        let (thoughts, answer, words, end) = said(json!({"most": 40, "say": "Enough."}), seed);
+        if end["cut"] == true {
+            ended += 1;
+            assert!(thoughts.trim_end().ends_with("\nEnough.") && !answer.is_empty(), "{thoughts:?} {answer:?} {end}");
+            // Forty words, half as many more, and what it says last.
+            assert!((40..=75).contains(&words), "{words}: {thoughts:?}");
+            assert!(free.0.starts_with(thoughts.split("\nEnough.").next().unwrap().trim_end()), "the thought is its own up to there");
+        } else {
+            assert_eq!((thoughts, answer), (free.0, free.1), "one that is short enough is left as it is");
+        }
+        assert_eq!(free.3["cut"], false);
+    }
+    assert!(ended > 2, "{ended} ended");
+}
+
+#[test]
 fn tk8_a_picture_is_read_where_it_was_said_and_only_once() {
     // By our own eyes, which come first, and by those of llama.cpp: they answer alike.
     if let (Some(ours), Some(theirs)) = (seen_by(Json::Null, "own"), seen_by(json!("llama.cpp"), "llama.cpp")) {
@@ -428,6 +501,8 @@ fn tk10_as_many_layers_as_have_room() {
     // What is kept of a long text takes its room, and so does what sees.
     assert_eq!([fits(2 * giga, 0, 1 << 24, 3 * giga), fits(2 * giga, 0, 1 << 24, 5 * giga), fits(2 * giga, 2 * giga, 0, 5 * giga), fits(2 * giga, 4 * giga, 0, 5 * giga)], [1, 2, 1, 0]);
     assert_eq!(fits(u64::MAX, u64::MAX, u32::MAX, u64::MAX), 0);
+    // What the text takes of the machine's own memory is that of the layers that are not on the card.
+    assert_eq!([0, 1, 2, 3].map(|away| oo_engine::model::holds(&head, 1 << 20, away)), [128 << 20, 64 << 20, 0, 0]);
     // Where one layer in so many keeps the text, the others take no room for it: a long one goes on the card too.
     let bytes = small("llama").0.with("llama.full_attention_interval", 4, &4u32.to_le_bytes()).file();
     let head = oo_infer::gguf::Gguf::read(&bytes[..], bytes.len() as u64).unwrap();

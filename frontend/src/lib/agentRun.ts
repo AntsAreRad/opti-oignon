@@ -72,6 +72,8 @@ export function stepSentence(event: StepEvent): string {
 	}
 	if (event.kind === 'context_full') return 'The thread is nearly full. It was asked to finish this step and say what comes next.';
 	if (event.kind === 'reply_cut') return 'Its reply was cut for want of room. It was asked to say it in fewer words.';
+	if (event.kind === 'call_unreadable') return "The model's call could not be read: asked to write it again.";
+	if (event.kind === 'asked_again' && data.for === 'answer') return 'Asked once more for the answer.';
 	if (event.kind === 'asked_again') return 'Asked once more for the sentences it cites.';
 	return '';
 }

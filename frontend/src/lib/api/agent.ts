@@ -43,6 +43,7 @@ export type AgentEventKind =
 	| 'notebook'
 	| 'compaction'
 	| 'asked_again'
+	| 'call_unreadable'
 	| 'tool_started'
 	| 'context'
 	| 'todo_updated';
@@ -62,6 +63,7 @@ export const AGENT_EVENT_KINDS: AgentEventKind[] = [
 	'notebook',
 	'compaction',
 	'asked_again',
+	'call_unreadable',
 	'tool_started',
 	'context',
 	'todo_updated'

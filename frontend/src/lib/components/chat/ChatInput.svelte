@@ -23,6 +23,10 @@
   The message goes to `submit`, and the composer empties only once it was
   taken: nothing written is lost when a chat could not be started. On Home
   (`home`) the text is larger and no context is measured.
+
+  What is typed and not sent stays with its chat, or with the page a chat is
+  started from (lib/stores/chatDrafts.ts), and is there when the reader comes
+  back; so are, while the tab stays open, the files put beside it.
 -->
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
@@ -44,6 +48,7 @@
 	import { runPluginCommand } from '$lib/api/plugins';
 	import { parseApiError } from '$lib/api/errorHandler';
 	import { looksLikeCommand, suggested, written, type PluginCommand } from '$lib/plugins/words';
+	import { drafts, letFilesGo, setAside, startsAt, takeBack } from '$lib/stores/chatDrafts';
 	import { activeConversationId } from '$lib/stores/conversations';
 	import { toastError } from '$lib/stores/notifications';
 	import { commandsKnown, pluginCommands, wantCommands } from '$lib/stores/plugins';
@@ -51,12 +56,14 @@
 	import type { AttachedFile, AttachedImage } from '$lib/types';
 	import type { ComposedMessage } from '$lib/chat/composed';
 	import { FOCUS_COMPOSER } from '$lib/nav/newChat';
-	import { applyEdit, editBetween, isTypedInput, sendable, commandOf, typedCommand, type Range } from '$lib/pasteRanges';
+	import { applyEdit, commandOf, editBetween, isTypedInput, normalize, sendable, typedCommand, type Range } from '$lib/pasteRanges';
 
 	export let disabled: boolean = false;
 	export let isStreaming: boolean = false;
 	/** Home's composer, which starts a chat. */
 	export let home: boolean = false;
+	/** The page this composer starts a chat from, whose draft it keeps. */
+	export let from: string = 'home';
 	/** Takes the message; false keeps it here. */
 	export let submit: (message: ComposedMessage) => Promise<boolean>;
 	/** Stops the reply being written. */
@@ -106,6 +113,54 @@
 	$: chat = home || !$activeConversationId ? null : String($activeConversationId);
 	let answeredIn: string | null = null;
 	$: if (answered && chat !== answeredIn) answered = null;
+
+	// The place whose draft is on screen: changing it puts away what was typed there, and brings back this one's.
+	$: place = home ? startsAt(from) : chat;
+	let shown: string | null = null;
+	let mounted = false;
+	$: if (mounted && place !== shown) turnTo(place);
+
+	function write(text: string, pasted: Range[]) {
+		inputText = text;
+		tracked = text;
+		pastedRanges = normalize(pasted, text.length);
+	}
+
+	/** Holds what is typed as the draft of the place on screen. */
+	function hold() {
+		if (shown !== null) drafts.edit(shown, { text: inputText, pasted: pastedRanges });
+	}
+
+	/** Puts the files away with their place; a document the page put in comes back with the page. */
+	function putAway() {
+		if (shown === null) return clearAttachments();
+		setAside(shown, { images: attachedImages, files: attachedFiles.filter((file) => file !== given) });
+		attachedImages = [];
+		attachedFiles = [];
+	}
+
+	async function turnTo(next: string | null) {
+		putAway();
+		reading = [];
+		selection = null;
+		shown = next;
+		const here = next === null ? null : drafts.held(next);
+		write(here?.text ?? '', here?.pasted ?? []);
+		if (next !== null) {
+			const back = takeBack(next);
+			attachedImages = back.images;
+			attachedFiles = given ? [...back.files, given] : back.files;
+			const kept = here ?? (await drafts.open(next));
+			// Another place is on screen, or words were typed while the server was asked: they stay.
+			if (gone || shown !== next) return;
+			if (kept && !inputText) write(kept.text, kept.pasted);
+		}
+		await tick();
+		// An empty field keeps the height its style gives it.
+		if (inputText) autoResize();
+		else if (textarea) textarea.style.height = '';
+	}
+
 	$: hasAttachments = attachedImages.length + attachedFiles.length > 0;
 	/** The message is with `submit`: neither changed nor sent twice meanwhile. */
 	let submitting = false;
@@ -142,6 +197,7 @@
 
 	async function handleInput(event: Event) {
 		trackEdit(event);
+		hold();
 		await tick();
 		autoResize();
 	}
@@ -156,9 +212,8 @@
 	}
 
 	function choose(one: PluginCommand) {
-		inputText = written(one.usage);
-		tracked = inputText;
-		pastedRanges = [];
+		write(written(one.usage), []);
+		hold();
 		textarea?.focus();
 	}
 
@@ -168,16 +223,16 @@
 		// In the plugin's own spelling, however it was typed.
 		const text = command.command + inputText.trim().slice(command.command.length);
 		const asked = chat;
+		const at = shown;
 		submitting = true;
 		try {
 			const reply = await runPluginCommand(text, asked);
-			if (gone) return;
+			if (at !== null) drafts.edit(at, { text: '', pasted: [] });
+			if (gone || at !== shown) return;
 			answeredIn = asked;
 			// A token given to a plugin is not shown again.
 			answered = { command: text.startsWith('/gh auth ') ? '/gh auth' : text.split('\n')[0].slice(0, 80), ...reply };
-			inputText = '';
-			tracked = '';
-			pastedRanges = [];
+			write('', []);
 			await tick();
 			autoResize();
 		} catch (error) {
@@ -211,10 +266,16 @@
 		const images = attachedImages.map((image) => image.base64_data);
 		const documents = attachedFiles.map(({ filename, content }) => ({ filename, content }));
 		const message: ComposedMessage = { text, images, pasted, documents };
+		const at = shown;
 		submitting = true;
 		const taken = await submit(message);
 		submitting = false;
+		if (taken && at !== null) {
+			drafts.edit(at, { text: '', pasted: [] });
+			letFilesGo(at);
+		}
 		if (!taken || gone) return;
+		if (at !== shown) return;
 		inputText = '';
 		tracked = '';
 		pastedRanges = [];
@@ -374,6 +435,7 @@
 		if (!$isPhone) takeFocus();
 	});
 	onMount(() => {
+		mounted = true;
 		wantCommands();
 		window.addEventListener(FOCUS_COMPOSER, takeFocus);
 		window.addEventListener('opti-send-message', handleSend);
@@ -381,7 +443,7 @@
 
 	onDestroy(() => {
 		gone = true;
-		clearAttachments();
+		putAway();
 		if (typeof window === 'undefined') return;
 		window.removeEventListener('opti-send-message', handleSend);
 		window.removeEventListener(FOCUS_COMPOSER, takeFocus);

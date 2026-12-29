@@ -23,7 +23,13 @@
   * OE16 -- its folder is counted and dropped whatever it did to it, bounded while it runs, and left while it is used;
   * OE17 -- it does not outlive the application, even one that is killed;
   * OE18 -- what it says it took of the card is what the application counts as taken by it, so that the same file opened
-    for a longer text still has that place.
+    for a longer text still has that place;
+  * OE19 -- a file made for vectors runs beside the one that writes: neither sends the other away, each is counted for
+    its own place, let go of alone or with all, and in a reading of what is loaded both are there;
+  * OE21 -- the small questions of a search are asked of their model beside the one that writes, which stays loaded; the
+    same model for both is loaded once, whoever came first; another model that comes to write has the card first;
+  * OE20 -- the chances of given words to open an answer come from one reading, nothing written nor thought; an engine
+    that does not say, or a word that is several, gives none, and a refusal of another kind is still an error.
 
 The engine is a stand-in program that speaks as the real one does; no model is reached.
 """
@@ -54,6 +60,10 @@ BUDGET_S = {
     "test_oe7_a_server_started_elsewhere": 3.0,
     "test_oe8_the_built_engine": 5.0,
     "test_oe18_what_it_took_of_the_card_is_its_own": 4.0,
+    "test_oe21_a_search_asks_beside_the_one_that_writes": 6.0,
+    "test_oe21b_the_mycelium_asks_beside": 2.0,
+    "test_oe20_the_chances_of_given_words": 3.0,
+    "test_oe19_vectors_beside_the_one_that_writes": 5.0,
     "test_oe9_a_picture_goes_with_its_message": 4.0,
     "test_oe9b_the_file_that_sees_is_found": 2.0,
     "test_oe10_the_card_and_its_layers": 5.0,
@@ -99,7 +109,10 @@ while (one := lines.get()) is not None:
     words = asked["messages"][-1]["content"]
     if words == "refuse": say(id=me, refused="0 words to read"); continue
     say(id=me, reading={"read": 512, "of": 900}); say(id=999, text="another's")
-    say(id=me, read={"words": 900, "held": 100, "seconds": 0.5, "loose": []})
+    among = {"among": [{"A": 0.5, "B": 0.25, "odd": 2, "words": [0]}.get(one, 0.0) for one in asked["among"]]} if "among" in asked and words != "older" else {}
+    if "two words" in asked.get("among", []): say(id=me, refused="'two words' is no single word of this model"); continue
+    say(id=me, read={"words": 900, "held": 100, "seconds": 0.5, "loose": [], **among})
+    if asked.get("most") == 0 and words != "asked": say(id=me, written={"words": 0, "calls": 0, "why": "room", "seconds": 0.0}); continue
     if words == "see":
         others = [name for name in os.listdir("/proc") if name.isdigit()]
         words = json.dumps({"home": reach(%r, "r"), "model": reach(model, "rb"), "writes": reach(model, "ab"), "env": sorted(os.environ), "net": socket.if_nameindex(), "at": out(), "pids": len(others), "open": first})
@@ -327,6 +340,128 @@ def test_oe8_the_built_engine(world, tmp_path):
     finally:
         held.unload_all()
     assert os.access(own_program(), os.X_OK)
+
+
+def test_oe21_a_search_asks_beside_the_one_that_writes(world):
+    from opti_oignon.inference_backend import aside
+
+    held = world.backend()
+    names = lambda: sorted(one.name for one in held.loaded_models())  # noqa: E731
+    pid = lambda place: place._process()[0].pid  # noqa: E731
+    _heard(held, "a.gguf", "go")
+    first = pid(held)
+    # Asked while an answer is being written.
+    reading = held.stream("a.gguf", _say("long"))
+    assert next(reading).content == "w0 "
+    made: list = []
+
+    def search():
+        with aside():
+            made.append(held.cost_model("b.gguf")["weights_gb"])
+            made.append(held.generate("b.gguf", _say("go")).content)
+            made.append(held.chances("b.gguf", _say("which"), ["A"]))
+    asked = threading.Thread(target=search, daemon=True)
+    asked.start()
+    asked.join(5)
+    waited = asked.is_alive()
+    if waited:
+        reading.close()
+        asked.join(5)
+    assert not waited and made[1:] == ["w0 w1", [0.5]] and next(reading).content == "w1 ", made
+    reading.close()
+    assert names() == ["a.gguf", "b.gguf"] and pid(held) == first and held._reader._process()[1].name == "b.gguf"
+    # The one that writes answers a search itself; the one of the searches, once asked to write, writes where it is.
+    second = pid(held._reader)
+    with aside():
+        assert _heard(held, "a.gguf", "go")[0] == "w0 w1"
+    assert _heard(held, "b.gguf", "go")[0] == "w0 w1" and (pid(held), pid(held._reader)) == (first, second) and names() == ["a.gguf", "b.gguf"]
+    # Another one comes to write: it has the card before a place is counted for it.
+    (world.folder / "c.gguf").write_bytes((world.folder / "a.gguf").read_bytes())
+    seen = []
+    admitted = held._context
+    held._context = lambda *given: seen.append(held._reader._process()) or admitted(*given)
+    _heard(held, "c.gguf", "go")
+    assert names() == ["c.gguf"] and seen[0] is None, "counted beside the other"
+    held._context = admitted
+    with aside():
+        _heard(held, "b.gguf", "go")
+    assert names() == ["b.gguf", "c.gguf"] and held.unload_model("b.gguf") is True and names() == ["c.gguf"]
+    # One that is answering a search is not cut.
+    with aside():
+        reading = held.stream("b.gguf", _say("long"))
+        next(reading)
+    _heard(held, "a.gguf", "go")
+    assert next(reading).content == "w1 " and names() == ["a.gguf", "b.gguf"]
+    reading.close()
+    assert held.unload_all() == 2 and names() == []
+
+
+def test_oe21b_the_mycelium_asks_beside(monkeypatch):
+    from types import SimpleNamespace
+
+    from opti_oignon import inference_backend
+    from opti_oignon.mycelium import bridge, vectors
+
+    seen = []
+    say = lambda what: seen.append((what, inference_backend._ASIDE.get()))  # noqa: E731
+    backend = SimpleNamespace(name="llama_server", generate=lambda *given, **more: say("asked") or SimpleNamespace(content="yes"))
+    monkeypatch.setattr(vectors, "_registry", lambda: SimpleNamespace(resolve_backend=lambda model: backend))
+    monkeypatch.setattr(vectors, "_governor", lambda: SimpleNamespace(admit=lambda model, caller: say("admitted")))
+    monkeypatch.setattr(bridge, "_on_this_machine", lambda backend: True)
+    assert bridge.Asker("m", 5).ask("does it?", 1) == "yes" and seen == [("admitted", True), ("asked", True)]
+    assert inference_backend._ASIDE.get() is False
+
+
+def test_oe20_the_chances_of_given_words(world):
+    held = world.backend()
+    assert held.chances("a.gguf", _say("which"), ["B", "A", "C"]) == [0.25, 0.5, 0.0]
+    for words, among in (("older", ["A"]), ("which", ["A", "two words"]), ("which", ["odd"]), ("which", ["words"]), ("which", [])):
+        assert held.chances("a.gguf", _say(words), among) is None, (words, among)
+    with pytest.raises(RuntimeError, match="0 words to read"):
+        held.chances("a.gguf", _say("refuse"), ["A"])
+    asked = []
+    told = held._ask
+    held._ask = lambda what, within: asked.append(what["write"]) or told(what, within)
+    held.chances("a.gguf", _say("which"), ["A"], {"num_ctx": 2048, "temperature": 0.0})
+    assert asked[0]["most"] == 0 and asked[0]["among"] == ["A"] and asked[0]["sets"] == {"enable_thinking": False}, asked
+    assert _heard(held, "a.gguf", "go")[0] == "w0 w1", "the next request is another's"
+
+
+def test_oe19_vectors_beside_the_one_that_writes(world):
+    held = world.backend()
+    _gguf(world.folder / "embed2.gguf", arch="nomic-bert", context=2048)
+    assert held.cost_model("embed.gguf")["weights_gb"] > 0
+    _heard(held, "a.gguf", "go")
+    pid = held._process()[0].pid
+    # Asked while an answer is being written: it does not wait for its end, nor end it.
+    reading = held.stream("a.gguf", _say("long"))
+    assert next(reading).content == "w0 "
+    made: list = []
+    asked = threading.Thread(target=lambda: made.extend([held.embed_many("embed.gguf", ["ab", "c"]), held.embed("embed.gguf", "abc")]), daemon=True)
+    asked.start()
+    asked.join(5)
+    waited = asked.is_alive()
+    if waited:
+        reading.close()
+        asked.join(5)
+    assert not waited and made == [[[2, 1.0], [1, 1.0]], [3, 1.0]], "the vectors waited for the answer to end"
+    assert next(reading).content == "w1 "
+    reading.close()
+    assert _heard(held, "a.gguf", "go")[0] == "w0 w1" and held._process()[0].pid == pid, "the one that writes was loaded again"
+    assert sorted(one.name for one in held.loaded_models()) == ["a.gguf", "embed.gguf"]
+    assert held.cost_model("embed.gguf") is None is held.cost_model("a.gguf"), "both are loaded: neither is to be"
+    # What takes the place of a file is weighed against that one alone.
+    assert held.cost_model("embed2.gguf")["weights_gb"] < 1e-6 and held.context_for("embed2.gguf") == 2048
+    assert held.opened()["family"] == "qwen3" and held.served_path() == str(world.folder / "a.gguf")
+    assert held.unload_model("embed.gguf") is True and [one.name for one in held.loaded_models()] == ["a.gguf"]
+    held.embed("embed2.gguf", "a")
+    assert held.unload_model("a.gguf") is True and [one.name for one in held.loaded_models()] == ["embed2.gguf"]
+    assert held.embed("embed2.gguf", "ab") == [2, 1.0]
+    _heard(held, "b.gguf", "go")
+    assert held.delete("embed2.gguf")["success"] is True and not (world.folder / "embed2.gguf").exists()
+    assert [one.name for one in held.loaded_models()] == ["b.gguf"]
+    held.embed("embed.gguf", "a")
+    assert held.unload_all() == 2 and held.loaded_models() == []
 
 
 def test_oe9_a_picture_goes_with_its_message(world):

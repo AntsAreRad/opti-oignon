@@ -207,10 +207,24 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `/keep PATH` | Add a file or folder that must stay as it is; `/keep off` removes them all |
 | `/contract` | Turn on or off the look at what the check saw |
 | `/verify` | Turn the second pass on or off |
+| `/ask` | Ask again for each call, after an `a` allowed them all |
 | `/think LEVEL` | How long the model may think before each reply; `/think` alone says the level |
 | `/skill NAME TASK` | Give a task with a skill to follow; `/skill` alone lists those that come with the program |
 | `/new` | Forget the earlier tasks of this session; the copy stays |
 | `/quit` | End the session; changes not written are asked about, and a writing that fails does not end it |
+
+A call the agent may not make by itself, such as a web search, is shown with
+who wrote each of its values, and waits for your answer: `y` allows it, `n`
+or anything else refuses it, `a` allows it and every later call of this session
+without asking. Each call allowed so is still printed, `/status` says that they
+are, and `/ask` takes it back. An `a` never covers what is written to or deleted
+from your folder, nor a command in the shared terminal: those are asked about
+each time.
+
+The colours are those of the [Nord](https://www.nordtheme.com/) theme, in the
+nearest shades the terminal can show. `OO_CODE_COLOURS=terminal` keeps your
+terminal's own, which is also what a terminal that says its background is light
+gets; `NO_COLOR` shows none.
 
 The whole folder is copied, less what git ignores: start from one project's
 folder. One that is too large is not copied: before a server starts or a
@@ -243,7 +257,8 @@ The model is told how long it may think before it starts: about 400 words at
 context. A thought that goes past is not dropped: it is let run to the end of
 its paragraph, given back to the model whole, and the model is asked to act on
 it. A line says so. One with no line break at all is ended where it is once it
-is half as long again, and the line says that too.
+is half as long again, and the line says that too. The application's own engine
+ends the thought itself, as it is written, and the reply goes on from there.
 This holds for a thought the engine hands over apart from the answer; a model
 that writes its thoughts inside its answer is only told.
 

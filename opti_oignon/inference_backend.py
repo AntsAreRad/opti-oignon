@@ -810,6 +810,21 @@ class _TurnCall:
 _TURN_CALL: ContextVar[_TurnCall | None] = ContextVar("oo_turn_call", default=None)
 
 
+# Whether the calls made here are the small questions of a search.
+_ASIDE: ContextVar[bool] = ContextVar("oo_aside", default=False)
+
+
+@contextmanager
+def aside() -> Iterator[None]:
+    """The model calls made inside, by this thread, are a search's own small questions: an engine that has a place beside
+    the one that writes answers them there, so that the model of a conversation keeps its own."""
+    token = _ASIDE.set(True)
+    try:
+        yield
+    finally:
+        _ASIDE.reset(token)
+
+
 @contextmanager
 def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = None,
               draft: Callable[[str, bool], None] | None = None,
@@ -1126,6 +1141,11 @@ class InferenceBackend(ABC):
         handed on: a caller that zips vectors with texts would pair a text
         with another's vector.
         """
+        return None
+
+    def chances(self, model: str, messages: list[dict], among: list[str], options: dict | None = None) -> list[float] | None:
+        """How likely ``model`` is to begin its answer to ``messages`` by each of the words ``among``, from one reading
+        and nothing written; None when this backend does not say, or when one of them is no single word of the model."""
         return None
 
     def endpoint(self) -> str | None:
@@ -3361,6 +3381,7 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
             "timeout_s": float(server_cfg.get("timeout_s", 5.0) or 5.0),
         }
         if server_cfg.get("start") is True:
+            from . import model_shelf
             from .gguf_server import GgufServerBackend
 
             runs, more = GgufServerBackend, {}
@@ -3377,8 +3398,8 @@ def init_backends_from_config(config_path: str | None = None) -> BackendRegistry
                 n_ctx=int(server_cfg.get("n_ctx") or 8192), idle_minutes=float(server_cfg.get("idle_minutes", 30)),
                 ahead=server_cfg.get("write_ahead", True) is True,
                 lent=[name for name, engine in registry.overrides.items() if engine == "llama_server"
-                      and not name.endswith(".gguf") and not any(sign in name for sign in "*?[")],
-                lender=registry.get("ollama"),
+                      and not name.endswith(".gguf")],
+                lender=registry.get("ollama"), shelf=model_shelf,
             ))
         else:
             registry.register(LlamaServerBackend(**at))

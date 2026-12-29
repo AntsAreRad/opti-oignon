@@ -447,6 +447,18 @@ impl Writer {
         self.kept((room as u64).saturating_add(GROWS - 1) / GROWS * GROWS).iter().fold(0, |all, shape| all.saturating_add(shape.kind.bytes(shape.dims).unwrap_or(u64::MAX)))
     }
 
+    /// Whether the layer of a shape `kept` gives is on the card: what a layer keeps is where the layer is.
+    fn away(&self, at: usize) -> bool {
+        let count = self.layers.len();
+        self.card.as_ref().is_some_and(|(_, layers)| at % count >= count.saturating_sub(*layers as usize))
+    }
+
+    /// The bytes a session of `room` words keeps in the machine's own memory from its start to its end.
+    pub fn keeps_here(&self, room: usize) -> u64 {
+        self.kept((room as u64).next_multiple_of(GROWS)).iter().enumerate().filter(|(at, _)| !self.away(*at))
+            .fold(0, |all, (_, shape)| all.saturating_add(shape.kind.bytes(shape.dims).unwrap_or(u64::MAX)))
+    }
+
     /// What is kept of a text, layer by layer: the keys then the values of each word, in two bytes a number; or what the
     /// window last saw, then the summary.
     fn kept(&self, room: u64) -> Vec<Shape> {
@@ -469,18 +481,15 @@ impl Writer {
         if room == 0 || room as u64 > self.sizes.longest {
             return unfit(format!("a text of {room} words, where the model takes {}", self.sizes.longest));
         }
-        // What a layer keeps is where the layer is.
-        let (count, card) = (self.layers.len(), self.card.as_ref().map(|(card, _)| card));
-        let first = count.saturating_sub(self.card.as_ref().map_or(0, |(_, layers)| *layers as usize));
+        let card = self.card.as_ref().map(|(card, _)| card);
         let shapes = self.kept((room as u64).next_multiple_of(GROWS));
-        let there = |at: usize| card.is_some() && at % count >= first;
         // A card says for itself that it has no room: the limit is the machine's own memory.
-        let keeps = shapes.iter().enumerate().filter(|(at, _)| !there(*at)).fold(0u64, |all, (_, shape)| all.saturating_add(shape.kind.bytes(shape.dims).unwrap_or(u64::MAX)));
+        let keeps = self.keeps_here(room);
         let Some(left) = means.bytes.checked_sub(keeps) else {
             return unfit(format!("a text of {room} words keeps {keeps} bytes, where {} may be taken", means.bytes));
         };
         let kept = Split::of(
-            &shapes, |at, _| there(at),
+            &shapes, |at, _| self.away(at),
             |shapes| Store::blank(self.ggml, None, shapes), |shapes| Store::blank(self.ggml, card, shapes),
         )?;
         let cards: Vec<Card> = card.into_iter().cloned().collect();

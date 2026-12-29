@@ -28,6 +28,19 @@ export function nameProblem(name: string): string | null {
 		: 'A name holds letters, digits and . _ : / - with no space.';
 }
 
+const PLACED: Record<NonNullable<ModelInfo['placed']>, string> = {
+	card: 'On the card last time',
+	split: 'Partly on the card last time',
+	processor: 'On the processor last time',
+	too_large: 'Larger than the card'
+};
+
+/** What this machine saw of the model running, in one line; nothing when it saw nothing. */
+export function seenHere(model: Pick<ModelInfo, 'placed' | 'speed'>): string | undefined {
+	const speed = model.speed ? `${model.speed < 10 ? model.speed.toFixed(1) : Math.round(model.speed)} tokens/s` : '';
+	return [model.placed ? PLACED[model.placed] : '', speed].filter(Boolean).join(', ') || undefined;
+}
+
 export function sized(bytes: number): string {
 	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
 	let value = bytes;

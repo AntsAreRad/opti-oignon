@@ -24,6 +24,12 @@ export interface ConversationSummary {
 	total_tokens?: number;
 }
 
+/** Where chats stand in their list: the pinned ones, the last pinned first, and the project's name of each one in a project. */
+export interface ConversationPlaces {
+	pinned: ConversationSummary[];
+	projects: Record<string, string>;
+}
+
 /** A conversation's title as it stands; while the local model refines it, when to ask again (from the server). */
 export interface ConversationTitle {
 	title: string;
@@ -139,6 +145,8 @@ export interface Quotation {
 	stated?: string;
 	/** The sentence was given when the model was asked once more: the answer itself does not quote it. */
 	asked?: boolean;
+	/** Where in the answer the statement it bears out stands, in characters: the first, and past the last. */
+	at?: [number, number];
 }
 
 /** What an answer kept of its project's context (the server's `project_facts`): closed forms, never a name. */
@@ -208,6 +216,10 @@ export interface ModelInfo {
 	writes_text?: boolean | null;
 	/** The engine that runs it: 'ollama', or 'llama_server' for a GGUF file. */
 	engine?: string | null;
+	/** Where its last load lay; 'too_large' for a file larger than the card, never loaded; null when unknown. */
+	placed?: 'card' | 'split' | 'processor' | 'too_large' | null;
+	/** Tokens a second of its last reply on this machine; null when none was measured. */
+	speed?: number | null;
 }
 
 export interface ModelListResponse {
@@ -1069,6 +1081,17 @@ export interface ContextHealthResponse {
 	conversation_available: boolean;
 	current_conversation: ContextConversationInfo;
 	budget_allocation: ContextBudgetAllocation;
+	in_hand?: ContextInHand;
+}
+
+/** What a next message goes with, known before it is written (routes_context.py, _in_hand). */
+export interface ContextInHand {
+	project: string;
+	/** The project's files that can be looked in. */
+	files: number;
+	instructions: boolean;
+	/** Whether the whole chat fits what the model reads; null when that is not known. */
+	whole: boolean | null;
 }
 
 export interface ContextBudgetResponse {

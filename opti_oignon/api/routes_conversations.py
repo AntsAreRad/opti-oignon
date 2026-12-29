@@ -10,6 +10,7 @@ import logging
 import sys
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from .deps import CONVERSATION_AVAILABLE, conversation_manager
 from .schemas import (
@@ -24,6 +25,24 @@ from .schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class ConversationDraft(BaseModel):
+    """What is typed for a conversation and not sent, and which ranges of it were pasted rather than typed."""
+    text: str = Field(default="", max_length=400_000)
+    pasted: list[tuple[int, int]] = Field(default_factory=list, max_length=10_000)
+
+
+class ConversationPin(BaseModel):
+    """Whether a conversation is kept before the others."""
+    pinned: bool
+
+
+class ConversationPlaces(BaseModel):
+    """Where conversations stand in their list: the pinned ones, and the name of the project each linked one is in."""
+    pinned: list[ConversationSummary] = Field(default_factory=list)
+    projects: dict[str, str] = Field(default_factory=dict)
+
 
 # Audit fix: require authentication for all endpoints
 try:
@@ -133,6 +152,29 @@ def list_conversations(
     except Exception as e:
         logger.error(f"Erreur listing conversations: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/places", response_model=ConversationPlaces)
+def conversation_places() -> dict:
+    """The pinned conversations, the last pinned first, and the project's name of each conversation that is in one."""
+    _check_available()
+    try:
+        from .deps import project_store
+
+        projects = project_store.names_by_conversation() if project_store is not None else {}
+    except Exception as e:  # noqa: BLE001 - the chats are listed without their projects
+        logger.warning("the projects of the conversations could not be read (%s)", type(e).__name__)
+        projects = {}
+    return {"pinned": [_conv_to_summary(one) for one in conversation_manager.pinned()], "projects": projects}
+
+
+@router.put("/{conv_id}/pin", response_model=ConversationPin)
+def pin_conversation(conv_id: str, body: ConversationPin) -> dict:
+    """Keep the conversation before the others, or no longer."""
+    _check_available()
+    if not conversation_manager.pin(conv_id, body.pinned):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"pinned": body.pinned}
 
 
 @router.post("/withdraw", response_model=SourceWithdrawResponse)
@@ -311,6 +353,41 @@ def get_conversation_title(conv_id: str) -> dict:
     return ConversationTitle(
         title=title, title_source=source, title_pending=pending, retry_after_ms=retry_after_ms
     ).model_dump()
+
+
+@router.get("/{conv_id}/draft", response_model=ConversationDraft)
+def get_draft(conv_id: str) -> dict:
+    """What was typed for the conversation and not sent; an empty text when there is nothing."""
+    _check_available()
+    kept = None if _nothing_kept() else conversation_manager.draft_of(conv_id)
+    return ConversationDraft(**(kept or {})).model_dump()
+
+
+def _nothing_kept() -> bool:
+    """Whether what is typed and not sent must not be written down: in Bulbe, or where the mode cannot be read."""
+    try:
+        from opti_oignon.security_mode import is_bulbe
+        return is_bulbe()
+    except Exception:  # noqa: BLE001 - an unknown mode writes nothing down
+        return True
+
+
+@router.put("/{conv_id}/draft")
+def keep_draft(conv_id: str, body: ConversationDraft) -> dict:
+    """Keep what is typed for the conversation, encrypted as its messages are, and say whether it is ``kept``.
+
+    An empty text lets go of what was kept. In Bulbe nothing is kept, and what an earlier day left is let go of.
+    """
+    _check_available()
+    text = "" if _nothing_kept() else body.text
+    try:
+        held = conversation_manager.keep_draft(conv_id, text, body.pasted)
+    except Exception as e:
+        logger.error("a draft was not kept (%s)", type(e).__name__)
+        raise _refused(e) or HTTPException(status_code=500, detail="The draft was not kept") from e
+    if not held:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"kept": bool(text)}
 
 
 @router.get("/{conv_id}/messages", response_model=list[MessageItem])

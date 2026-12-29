@@ -27,6 +27,11 @@ export interface Extra {
 	scale: 1 | 2;
 }
 
+export interface Plot {
+	sprite: SpriteName;
+	names: { said: string; right: number; top: number }[];
+}
+
 export interface HomeSheet {
 	rows: number;
 	head: Box;
@@ -35,6 +40,8 @@ export interface HomeSheet {
 	plain: Box;
 	/** Absent where the sheet is too narrow for it. */
 	stage: Box | null;
+	/** The ground around the componion, drawn behind the head: absent where it would run under the words. */
+	plot: Box | null;
 	tiles: Box[];
 	extras: (Box & { extra: Extra })[];
 	free: Box[];
@@ -91,6 +98,19 @@ export const GARDEN: Record<Season, { extras: Extra[]; about: SpriteName; line: 
 	}
 };
 
+/** What is drawn around the componion, the season it is drawn for, and what the drawing shows, each with its place in
+ *  drawn pixels from the right edge and from the top. A season without one keeps the componion alone on its squares. */
+export const PLOTS: Partial<Record<Season, Plot>> = {
+	winter: {
+		sprite: 'plot',
+		names: [
+			{ said: 'Apple, at rest', right: 166, top: 62 },
+			{ said: 'Leaf pile', right: 254, top: 211 },
+			{ said: 'Knapweed, gone to seed', right: 150, top: 211 }
+		]
+	}
+};
+
 /** The season's drawings, less those a tile already shows: one earthworm on the sheet is enough. */
 export function besides(extras: readonly Extra[], shown: readonly { small: SpriteName; large: SpriteName }[]): Extra[] {
 	const drawn = new Set(shown.flatMap((one) => [one.small, one.large]));
@@ -138,6 +158,7 @@ export function homeSheet(cols: number, least: number, tiles: number, extras: re
 	const ask = box(1, 2, askCols, 2);
 	const plain = take(box(1, 3, askCols, 1));
 	const stage = cols >= 6 ? box(cols - side + 1, 1, side, 3) : null;
+	const plot = cols >= 8 ? box(1, 1, cols, HEAD_ROWS) : null;
 	const resumed = Array.from({ length: tiles }, () => settle(2, 2));
 	const drawn = extras.map((extra) => ({ ...settle(extra.cols, extra.rows), extra }));
 	const last = [...resumed, ...drawn].reduce((most, one) => Math.max(most, one.row + one.rows - 1), HEAD_ROWS);
@@ -145,5 +166,5 @@ export function homeSheet(cols: number, least: number, tiles: number, extras: re
 	const free: Box[] = [];
 	for (let row = 1; row <= rows; row += 1)
 		for (let col = 1; col <= cols; col += 1) if (!taken.has(`${col},${row}`)) free.push(box(col, row, 1, 1));
-	return { rows, head, ask, plain, stage, tiles: resumed, extras: drawn, free };
+	return { rows, head, ask, plain, stage, plot, tiles: resumed, extras: drawn, free };
 }

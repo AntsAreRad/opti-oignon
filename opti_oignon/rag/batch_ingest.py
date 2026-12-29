@@ -790,6 +790,14 @@ class BatchIngestEngine:
 
         return True
 
+    def working(self) -> list[IngestJobRecord]:
+        """The jobs a worker of this process is at, one that was asked to stop included until its worker ends. A job
+        that only the database says is running was left by a process that is no more."""
+        with self._lock:
+            ids = [job_id for job_id, thread in self._workers.items() if thread.is_alive()]
+        over = (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
+        return [job for job in map(self.db.get_job, ids) if job is not None and job.status not in over]
+
     def cancel_job(self, job_id: str) -> bool:
         """
         Cancel a running or pending job.

@@ -2,11 +2,13 @@
  * Typed API functions for conversation endpoints.
  */
 
-import { apiGet, apiPost, apiDelete, apiPatch } from './client';
+import { apiGet, apiPost, apiPut, apiDelete, apiPatch } from './client';
+import type { Draft } from '$lib/chat/drafts';
 import type {
 	ConversationSummary,
 	ConversationDetail,
 	ConversationCreate,
+	ConversationPlaces,
 	ConversationTitle,
 	MessageItem
 } from '$lib/types';
@@ -53,6 +55,26 @@ export async function automaticTitle(id: string): Promise<ConversationSummary> {
 /** The title as it stands and whether the local model is refining it; while it is, `retry_after_ms` says when to ask again. */
 export async function getConversationTitle(id: string): Promise<ConversationTitle> {
 	return apiGet<ConversationTitle>(`/api/conversations/${id}/title`);
+}
+
+/** What was typed for the conversation and not sent; an empty text when there is nothing. */
+export async function getDraft(id: string): Promise<Draft> {
+	return apiGet<Draft>(`/api/conversations/${id}/draft`);
+}
+
+/** Keeps what is typed for the conversation; an empty text lets go of it. In Bulbe the server keeps nothing. */
+export async function putDraft(id: string, draft: Draft): Promise<void> {
+	await apiPut<{ kept: boolean }>(`/api/conversations/${id}/draft`, draft);
+}
+
+/** The pinned chats, and the project each chat is in. */
+export async function getPlaces(): Promise<ConversationPlaces> {
+	return apiGet<ConversationPlaces>('/api/conversations/places');
+}
+
+/** Keeps a chat before the others in their list, or no longer. */
+export async function pinConversation(id: string, pinned: boolean): Promise<void> {
+	await apiPut<{ pinned: boolean }>(`/api/conversations/${id}/pin`, { pinned });
 }
 
 export async function deleteConversation(id: string): Promise<void> {

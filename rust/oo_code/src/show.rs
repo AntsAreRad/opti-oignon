@@ -132,6 +132,16 @@ pub fn held(call: &Value) -> Vec<String> {
     rows
 }
 
+/// A call that runs without being asked about, in one row.
+pub fn allowed(call: &Value) -> String {
+    let given = call.get("arguments").and_then(Value::as_object).map_or_else(String::new, |all| {
+        all.iter().map(|(name, value)| format!("{name}={}", value.as_str().map_or_else(|| value.to_string(), str::to_owned))).collect::<Vec<_>>().join(", ")
+    });
+    let shown = line(&given);
+    let cut: String = shown.chars().take(160).collect();
+    format!("  allowed: {} {cut}{}", line(words(call, "tool_name")), if cut.len() < shown.len() { "..." } else { "" })
+}
+
 /// The most rows of an edit shown as it is made: /diff shows the whole.
 pub const EDITED: usize = 24;
 

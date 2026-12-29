@@ -470,6 +470,13 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// The bytes `save` would take now, or a little more.
+    pub fn weighs(&self) -> u64 {
+        // SAFETY: a question about a context that is there.
+        let size = unsafe { (self.any.llama.table.llama_state_seq_get_size)(self.context.as_ptr(), 0) };
+        (size + (self.seen.len() * 3 + 1) * 8) as u64
+    }
+
     /// What the model holds of the words read, to be taken up again by this very model later.
     pub fn save(&mut self) -> Result<Vec<u8>, Fault> {
         let table = &self.any.llama.table;

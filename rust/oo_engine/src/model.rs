@@ -16,7 +16,7 @@ use oo_infer::writer::{Session as OwnSession, Want as Each, Writer};
 use oo_llama::{Any, Llama, Part, Picture, Place, Session as AnySession, Want, NAMES};
 
 use crate::flow::{Flow, Piece};
-use crate::reading::Reads;
+use crate::reading::{Reads, aside};
 use crate::rule::Walk;
 use crate::shape::Bit;
 
@@ -135,6 +135,8 @@ pub struct Model {
     pub layers: u32,
     /// The bytes it took of them, with a text begun.
     pub held: u64,
+    /// The bytes the longest text takes of the machine's own memory, by what the file says.
+    text: u64,
     seen: RefCell<Seen>,
     sees: Option<Sees>,
 }
@@ -148,14 +150,11 @@ fn between(made: &Rendered, from: usize, upto: usize) -> Rendered {
 /// What a card keeps for itself, for the numbers of a reading and for the screen.
 const SPARE: u64 = 1 << 30;
 
-/// How many layers have room on a card with so many bytes free: the weights of each, and what it keeps of a text.
-pub fn fitting(head: &Gguf, weights: u64, sees: u64, room: u32, free: u64) -> u16 {
+/// The layers of a model, the bytes one of them keeps of a text of so many words, and one in how many keeps it.
+fn text_of(head: &Gguf, room: u32) -> (u64, u64, u64) {
     let family = head.text("general.architecture").unwrap_or_default();
     let whole = |key: &str| head.whole(&format!("{family}.{key}"));
     let layers = whole("block_count").unwrap_or(0);
-    if layers == 0 || layers > 1000 {
-        return 0;
-    }
     let heads = whole("attention.head_count").unwrap_or(1).max(1);
     let width = whole("embedding_length").unwrap_or(0) / heads;
     // Where it is said layer by layer, all are taken to keep as much as the most there can be.
@@ -163,7 +162,22 @@ pub fn fitting(head: &Gguf, weights: u64, sees: u64, room: u32, free: u64) -> u1
     // One layer in so many may keep the text, the others a summary of it. The last ones go on the card, and the very last
     // may be one that keeps it.
     let every = whole("full_attention_interval").unwrap_or(1).max(1);
-    let (each, text) = (weights / layers, kept.saturating_mul(2 * u64::from(room)));
+    (layers, kept.saturating_mul(2 * u64::from(room)), every)
+}
+
+/// The bytes of the machine's own memory a text of so many words takes, with so many of the last layers on a card.
+pub fn holds(head: &Gguf, room: u32, away: u32) -> u64 {
+    let (layers, text, every) = text_of(head, room);
+    text.saturating_mul(layers.saturating_sub(u64::from(away)).div_ceil(every))
+}
+
+/// How many layers have room on a card with so many bytes free: the weights of each, and what it keeps of a text.
+pub fn fitting(head: &Gguf, weights: u64, sees: u64, room: u32, free: u64) -> u16 {
+    let (layers, text, every) = text_of(head, room);
+    if layers == 0 || layers > 1000 {
+        return 0;
+    }
+    let each = weights / layers;
     let left = free.saturating_sub(SPARE).saturating_sub(sees.saturating_mul(3) / 2);
     // One more than there are: what comes after the last goes there too.
     (1..=layers + 1).take_while(|&count| each.saturating_mul(count).saturating_add(text.saturating_mul(count.min(layers).div_ceil(every))) <= left).count() as u16
@@ -210,7 +224,8 @@ impl Model {
         let family = head.text("general.architecture").unwrap_or_default().to_string();
         let template = head.text("tokenizer.chat_template").map(str::to_string);
         let settings = SETTINGS.into_iter().filter_map(|(ours, theirs)| Some((ours, number(&head, theirs)?))).collect();
-        Ok(Model { asked, runs, words, family, template, cards, settings, why, layers, held, seen: RefCell::default(), sees })
+        let text = holds(&head, asked.room, layers);
+        Ok(Model { asked, runs, words, family, template, cards, settings, why, layers, held, text, seen: RefCell::default(), sees })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -631,6 +646,15 @@ impl Model {
         }
     }
 
+    /// The most bytes of readings that may be kept aside, where the longest text is held too.
+    pub fn aside(&self) -> usize {
+        aside(self.asked.bytes, match &self.runs {
+            Runs::Own(own) => own.keeps_here(self.room() as usize),
+            // The library says it of the words it holds alone: this is by the file's own numbers.
+            Runs::Any(_) => self.text,
+        })
+    }
+
     /// One vector for this text.
     pub fn vector(&self, words: &[u32]) -> Result<Vec<f32>, String> {
         match &self.runs {
@@ -758,6 +782,13 @@ impl Reads for Own<'_> {
         self.ahead = 0;
         self.session.stay(words).map_err(|why| why.0)
     }
+    fn weighs(&self) -> u64 {
+        match &self.model.runs {
+            Runs::Own(own) => own.keeps(self.session.len()),
+            // Theirs is never held here.
+            Runs::Any(_) => 0,
+        }
+    }
     fn save(&mut self) -> Result<Vec<u8>, String> {
         self.session.save().map_err(|why| why.0)
     }
@@ -803,6 +834,9 @@ impl Reads for Stands<'_> {
     }
     fn whole(&self, words: &[u32], at: usize) -> (usize, usize) {
         self.model.around(words, at)
+    }
+    fn weighs(&self) -> u64 {
+        self.session.weighs()
     }
     fn save(&mut self) -> Result<Vec<u8>, String> {
         self.session.save().map_err(|why| why.0)
