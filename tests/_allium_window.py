@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _isolation import isolate, source  # noqa: E402
 
-REFERENCE = ("wire", "fx", "rng", "lawfiles")
+REFERENCE = ("wire", "fx", "rng", "lawfiles", "growth", "portrait")
 ORGANS = ("genome", "compile", "bounds", "phon")
 # The life's reference modules under ``ref/``, after the fact identity and before the protocol, in this order.
 LIFE_REF = ("civil", "lawdata")

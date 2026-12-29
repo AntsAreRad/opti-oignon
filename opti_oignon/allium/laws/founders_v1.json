@@ -16,9 +16,9 @@
     },
     {
       "alleles": [
-        {"body": [14, 49152, 4681, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
-        {"body": [14, 49152, 4096, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
-        {"body": [14, 49152, 3641, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
+        {"body": [14, 25600, 3648, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
+        {"body": [14, 25600, 3520, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
+        {"body": [14, 25600, 3392, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
       ],
       "locus": 2
     },
@@ -31,9 +31,9 @@
     },
     {
       "alleles": [
-        {"body": [15, 49152, 4681, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
-        {"body": [15, 49152, 4096, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
-        {"body": [15, 49152, 3641, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
+        {"body": [15, 25600, 3648, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
+        {"body": [15, 25600, 3520, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
+        {"body": [15, 25600, 3392, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
       ],
       "locus": 4
     },
@@ -46,9 +46,9 @@
     },
     {
       "alleles": [
-        {"body": [16, 49152, 4681, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
-        {"body": [16, 49152, 4096, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
-        {"body": [16, 49152, 3641, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
+        {"body": [16, 25600, 3648, -8192, 16384], "freq": 1, "name": "early", "window": [0, 512, 64, 0, 0]},
+        {"body": [16, 25600, 3520, -8192, 16384], "freq": 2, "name": "mid", "window": [0, 512, 64, 0, 0]},
+        {"body": [16, 25600, 3392, -8192, 16384], "freq": 1, "name": "late", "window": [0, 512, 64, 0, 0]}
       ],
       "locus": 6
     },
@@ -100,6 +100,38 @@
         {"body": [12, 15359, 0], "freq": 2, "name": "dark", "window": [0, 768, 0]}
       ],
       "locus": 13
+    },
+    {
+      "alleles": [
+        {"body": [26, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [26, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [26, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 14
+    },
+    {
+      "alleles": [
+        {"body": [34, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [34, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [34, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 15
+    },
+    {
+      "alleles": [
+        {"body": [42, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [42, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [42, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 16
+    },
+    {
+      "alleles": [
+        {"body": [50, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [50, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [50, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 17
     },
     {
       "alleles": [
@@ -201,15 +233,15 @@
     },
     {
       "alleles": [
-        {"body": [22, 4096, 4096, 2, 0], "freq": 3, "name": "a", "window": [0, 256, 256, 0, 0]},
-        {"body": [22, 12287, 4096, 2, 0], "freq": 1, "name": "b", "window": [0, 256, 256, 0, 0]}
+        {"body": [22, 4096, 4096, 2, 1], "freq": 3, "name": "a", "window": [0, 256, 256, 0, 0]},
+        {"body": [22, 12287, 4096, 2, 1], "freq": 1, "name": "b", "window": [0, 256, 256, 0, 0]}
       ],
       "locus": 270
     },
     {
       "alleles": [
-        {"body": [30, 4096, 4096, 2, 1], "freq": 3, "name": "a", "window": [0, 256, 256, 0, 0]},
-        {"body": [30, 12287, 4096, 2, 1], "freq": 1, "name": "b", "window": [0, 256, 256, 0, 0]}
+        {"body": [30, 4096, 4096, 2, 0], "freq": 3, "name": "a", "window": [0, 256, 256, 0, 0]},
+        {"body": [30, 12287, 4096, 2, 0], "freq": 1, "name": "b", "window": [0, 256, 256, 0, 0]}
       ],
       "locus": 271
     },
@@ -262,6 +294,38 @@
         {"body": [21, 0, 0], "freq": 7, "name": "plain", "window": [0, 0, 0]}
       ],
       "locus": 278
+    },
+    {
+      "alleles": [
+        {"body": [27, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [27, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [27, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 279
+    },
+    {
+      "alleles": [
+        {"body": [35, 9200, 0], "freq": 25, "name": "low", "window": [0, 9000, 0]},
+        {"body": [35, 32768, 0], "freq": 13, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [35, 56300, 0], "freq": 12, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 280
+    },
+    {
+      "alleles": [
+        {"body": [43, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [43, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [43, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 281
+    },
+    {
+      "alleles": [
+        {"body": [51, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [51, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [51, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 282
     },
     {
       "alleles": [
@@ -468,6 +532,30 @@
     },
     {
       "alleles": [
+        {"body": [28, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [28, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [28, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 541
+    },
+    {
+      "alleles": [
+        {"body": [36, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [36, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [36, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 542
+    },
+    {
+      "alleles": [
+        {"body": [44, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [44, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [44, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 543
+    },
+    {
+      "alleles": [
         {"body": [0, 5, 2, 255, 16384, 2048, 32768], "freq": 3, "name": "a", "window": [0, 0, 0, 0, 512, 128, 512]},
         {"body": [0, 5, 2, 255, 24575, 2048, 32768], "freq": 1, "name": "b", "window": [0, 0, 0, 0, 512, 128, 512]}
       ],
@@ -587,10 +675,41 @@
     },
     {
       "alleles": [
+        {"body": [4, 1], "freq": 7, "name": "l_on", "window": [0, 0]},
+        {"body": [4, 0], "freq": 1, "name": "l_off", "window": [0, 0]}
+      ],
+      "locus": 785
+    },
+    {
+      "alleles": [
         {"body": [13, 1024, 0], "freq": 3, "name": "light", "window": [0, 768, 0]},
         {"body": [13, 15359, 0], "freq": 2, "name": "dark", "window": [0, 768, 0]}
       ],
-      "locus": 785
+      "locus": 786
+    },
+    {
+      "alleles": [
+        {"body": [29, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [29, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [29, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 787
+    },
+    {
+      "alleles": [
+        {"body": [37, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [37, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [37, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 788
+    },
+    {
+      "alleles": [
+        {"body": [45, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [45, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [45, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 789
     },
     {
       "alleles": [
@@ -661,20 +780,6 @@
         {"body": [1, 0], "freq": 1, "name": "c_off", "window": [0, 0]}
       ],
       "locus": 1033
-    },
-    {
-      "alleles": [
-        {"body": [2, 1], "freq": 1, "name": "red", "window": [0, 0]},
-        {"body": [2, 0], "freq": 1, "name": "yellow", "window": [0, 0]}
-      ],
-      "locus": 1034
-    },
-    {
-      "alleles": [
-        {"body": [3, 1], "freq": 1, "name": "golden", "window": [0, 0]},
-        {"body": [3, 0], "freq": 1, "name": "shallot", "window": [0, 0]}
-      ],
-      "locus": 1035
     },
     {
       "alleles": [
@@ -769,27 +874,51 @@
     },
     {
       "alleles": [
-        {"body": [23, 0, 0], "freq": 5, "name": "brush", "window": [0, 0, 0]},
-        {"body": [23, 1, 0], "freq": 7, "name": "straight", "window": [0, 0, 0]},
-        {"body": [23, 2, 0], "freq": 4, "name": "droopy", "window": [0, 0, 0]},
-        {"body": [23, 3, 0], "freq": 4, "name": "curled", "window": [0, 0, 0]}
+        {"body": [23, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [23, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [23, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
       ],
       "locus": 1049
     },
     {
       "alleles": [
-        {"body": [24, 1, 0], "freq": 1, "name": "small", "window": [0, 0, 0]},
-        {"body": [24, 2, 0], "freq": 1, "name": "medium", "window": [0, 0, 0]},
-        {"body": [24, 3, 0], "freq": 1, "name": "large", "window": [0, 0, 0]}
+        {"body": [24, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [24, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [24, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
       ],
       "locus": 1050
     },
     {
       "alleles": [
-        {"body": [25, 1, 0], "freq": 2, "name": "thick", "window": [0, 0, 0]},
-        {"body": [25, 0, 0], "freq": 3, "name": "thin", "window": [0, 0, 0]}
+        {"body": [25, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [25, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [25, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
       ],
       "locus": 1051
+    },
+    {
+      "alleles": [
+        {"body": [30, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [30, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [30, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1052
+    },
+    {
+      "alleles": [
+        {"body": [38, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [38, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [38, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1053
+    },
+    {
+      "alleles": [
+        {"body": [46, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [46, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [46, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1054
     },
     {
       "alleles": [
@@ -909,8 +1038,9 @@
     },
     {
       "alleles": [
-        {"body": [4, 8, 0], "freq": 3, "name": "a", "window": [0, 0, 0]},
-        {"body": [4, 10, 0], "freq": 1, "name": "b", "window": [0, 0, 0]}
+        {"body": [4, 6, 0], "freq": 1, "name": "few", "window": [0, 0, 0]},
+        {"body": [4, 8, 0], "freq": 1, "name": "mid", "window": [0, 0, 0]},
+        {"body": [4, 11, 0], "freq": 1, "name": "many", "window": [0, 0, 0]}
       ],
       "locus": 1296
     },
@@ -989,6 +1119,30 @@
         {"body": [20, 96, 0], "freq": 1, "name": "retained", "window": [0, 0, 0]}
       ],
       "locus": 1306
+    },
+    {
+      "alleles": [
+        {"body": [31, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [31, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [31, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1307
+    },
+    {
+      "alleles": [
+        {"body": [39, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [39, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [39, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1308
+    },
+    {
+      "alleles": [
+        {"body": [47, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [47, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [47, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1309
     },
     {
       "alleles": [
@@ -1097,10 +1251,48 @@
     },
     {
       "alleles": [
+        {"body": [2, 1], "freq": 1, "name": "red", "window": [0, 0]},
+        {"body": [2, 0], "freq": 1, "name": "yellow", "window": [0, 0]}
+      ],
+      "locus": 1551
+    },
+    {
+      "alleles": [
+        {"body": [3, 1], "freq": 1, "name": "golden", "window": [0, 0]},
+        {"body": [3, 0], "freq": 1, "name": "shallot", "window": [0, 0]}
+      ],
+      "locus": 1552
+    },
+    {
+      "alleles": [
         {"body": [14, 1024, 0], "freq": 3, "name": "light", "window": [0, 768, 0]},
         {"body": [14, 15359, 0], "freq": 2, "name": "dark", "window": [0, 768, 0]}
       ],
-      "locus": 1551
+      "locus": 1553
+    },
+    {
+      "alleles": [
+        {"body": [32, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [32, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [32, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1554
+    },
+    {
+      "alleles": [
+        {"body": [40, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [40, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [40, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1555
+    },
+    {
+      "alleles": [
+        {"body": [48, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [48, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [48, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1556
     },
     {
       "alleles": [
@@ -1241,6 +1433,30 @@
         {"body": [16, 15359, 0], "freq": 2, "name": "dark", "window": [0, 768, 0]}
       ],
       "locus": 1811
+    },
+    {
+      "alleles": [
+        {"body": [33, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [33, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [33, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1812
+    },
+    {
+      "alleles": [
+        {"body": [41, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [41, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [41, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1813
+    },
+    {
+      "alleles": [
+        {"body": [49, 9200, 0], "freq": 19, "name": "low", "window": [0, 9000, 0]},
+        {"body": [49, 32768, 0], "freq": 12, "name": "middle", "window": [0, 9000, 0]},
+        {"body": [49, 56300, 0], "freq": 19, "name": "high", "window": [0, 9000, 0]}
+      ],
+      "locus": 1814
     }
   ],
   "name": "v1",

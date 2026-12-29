@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from opti_oignon.allium import lawfiles, rng, wire  # noqa: E402
+from opti_oignon.allium import growth, lawfiles, rng, wire  # noqa: E402
 from opti_oignon.allium.ref.organs import compile as organ_compile  # noqa: E402
 from opti_oignon.allium.ref.organs import genome as g  # noqa: E402
 
@@ -37,11 +37,16 @@ COLOURS = ("golden", "red", "shallot", "white")
 # The beard's SHAPE trait codes (the full law's layout), and how they read.
 MEL_TRAITS = (12, 13, 14, 16)
 T_MC1R, T_ONSET, T_SPAN, T_CEILING, T_CREAM = 17, 18, 19, 20, 21
-T_MOUSTACHE, T_FORM, T_SIZE, T_THICK = 22, 23, 24, 25
+T_MOUSTACHE, T_CURL, T_REACH, T_BODY = 22, 23, 24, 25
 MEL_CUTS = (30, 58, 86, 114, 142, 170, 198)
 BEARD_CLASSES = ("platinum", "cream", "golden", "honey", "light_chestnut", "chestnut", "brown", "dark_brown")
 RED_SHADES = ("venetian", "copper", "red", "auburn")
+# How a moustache's three rules of growth read in words, and on the small drawing: by absolute cuts, as the body does.
 FORMS = ("brush", "straight", "droopy", "curled")
+CURL_CUTS = (21845, 43691)            # its ends go down, stay, or go up
+REACH_CUTS = (21845, 43691)           # small, medium, large
+BRUSH_CUT = 16384                     # one so short that its ends show no turn
+THICK_CUT = 39322
 
 # The body's continuous SHAPE trait codes, and how they read. A value is first
 # rounded to its genotype step s = (value + 2048) >> 12: every allele is a
@@ -75,13 +80,18 @@ def _spread(values):
     return {"max": max(values), "min": min(values), "sum": sum(values)}
 
 
-def _colour(alleles):
-    """A provisional reading of the four pigment loci: I, C, R, G."""
+def _colour(alleles, carries_l):
+    """A provisional reading of the pigment loci: I, C, L, R, G.
+
+    Red takes both R and L; either one lost leaves the yellow that G shades.
+    ``carries_l`` says the law has the L locus: a law without it reads L as
+    working, while a genome that lost the locus reads it as lost.
+    """
     if alleles.get(0, 0) == 1:
         return "white"
     if alleles.get(1, 0) == 0:
         return "white"
-    if alleles.get(2, 0) == 1:
+    if alleles.get(2, 0) == 1 and (not carries_l or alleles.get(4, 0) == 1):
         return "red"
     if alleles.get(3, 0) == 1:
         return "golden"
@@ -157,8 +167,9 @@ def beard_potential(shape):
     colour = RED_SHADES[level >> 1] if mc1r == 0 else BEARD_CLASSES[level]
     grey = [shape.get(trait) for trait in (T_ONSET, T_SPAN, T_CEILING)]
     moustache = None
-    if (shape.get(T_MOUSTACHE) or 0) >= 1 and None not in (shape.get(T_FORM), shape.get(T_SIZE)):
-        moustache = {"form": FORMS[shape[T_FORM]], "size": shape[T_SIZE], "thick": shape.get(T_THICK) == 1}
+    if (shape.get(T_MOUSTACHE) or 0) >= 1 and None not in (shape.get(T_CURL), shape.get(T_REACH)):
+        form = "brush" if shape[T_REACH] < BRUSH_CUT else ("droopy", "straight", "curled")[_count(CURL_CUTS, shape[T_CURL])]
+        moustache = {"form": form, "size": 1 + _count(REACH_CUTS, shape[T_REACH]), "thick": (shape.get(T_BODY) or 0) >= THICK_CUT}
     return {"colour": colour, "cream": cream, "glints": mc1r == 1, "grey": None if None in grey else grey,
             "level": level, "mc1r": mc1r, "melanin": melanin, "moustache": moustache}
 
@@ -206,12 +217,14 @@ def report(law_name, count, root, pool=None, native=False):
     genomes = {}
     clock, photoperiod, vu_req, works = [], [], [], []
     colours = {name: 0 for name in COLOURS}
+    carries_l = any(locus.name == "pig_l" for locus in lawview.loci.values())
     beards = {name: 0 for name in BEARD_CLASSES + RED_SHADES}
     glints = 0
     moustaches = {name: 0 for name in ("none",) + FORMS}
     sizes = {1: 0, 2: 0, 3: 0}
     thick = 0
     greys = []
+    plaits = 0
     body = {name: [0] * size for name, size in BODY_CLASSES.items()}
     size = 0
     for i in range(count):
@@ -236,8 +249,9 @@ def report(law_name, count, root, pool=None, native=False):
         if vern:
             vu_req.append(vern[3])
         pig = dict(zip(_column(tables, "pig", "class"), _column(tables, "pig", "allele")))
-        colours[_colour(pig)] += 1
+        colours[_colour(pig, carries_l)] += 1
         shape = shape_traits(tables)
+        plaits += growth.plaited(growth.rules(shape)["beard"])
         for name, index in body_classes(body_levels(shape)).items():
             body[name][index] += 1
         beard = beard_potential(shape)
@@ -251,7 +265,7 @@ def report(law_name, count, root, pool=None, native=False):
         if beard["grey"] is not None:
             greys.append(beard["grey"])
     out = {
-        "beard_potential": {"colour": beards, "moustache": moustaches, "red_glints": glints,
+        "beard_potential": {"colour": beards, "moustache": moustaches, "plaited": plaits, "red_glints": glints,
                             "sizes": [sizes[1], sizes[2], sizes[3]], "thick": thick},
         "body_potential": body,
         "clock_deg": _spread(clock),

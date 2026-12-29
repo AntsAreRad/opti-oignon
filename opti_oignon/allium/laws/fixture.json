@@ -26,7 +26,7 @@
     "tag": {"kind": "lazy", "length": 256, "tau": 3},
     "trace": {"kind": "iter", "tau": 2}
   },
-  "founders": {"name": "fixture", "sha256": "98f3953e927b380149675f7b993e3dceec591d44c8212a7f786484d4dd6a7a64"},
+  "founders": {"name": "fixture", "sha256": "c412ff8ccfa060994d077cd0082f226ed145fd3426ccb87772bbcec9b753ee51"},
   "genome": {
     "chromosomes": [
       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
@@ -101,7 +101,7 @@
       {
         "code": 7,
         "fields": [
-          {"hi": 3, "lo": 0, "name": "class"},
+          {"hi": 4, "lo": 0, "name": "class"},
           {"hi": 1, "lo": 0, "name": "allele"}
         ],
         "name": "pig"
@@ -154,7 +154,7 @@
       {
         "code": 11,
         "fields": [
-          {"hi": 31, "lo": 0, "name": "trait"},
+          {"hi": 63, "lo": 0, "name": "trait"},
           {"hi": 65535, "lo": 0, "name": "value"},
           {"hi": 65535, "lo": 0, "name": "window"}
         ],
@@ -241,8 +241,8 @@
       {
         "box": [
           {"field": "out", "hi": 14, "lo": 14},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],
@@ -269,8 +269,8 @@
       {
         "box": [
           {"field": "out", "hi": 15, "lo": 15},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],
@@ -297,8 +297,8 @@
       {
         "box": [
           {"field": "out", "hi": 16, "lo": 16},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],

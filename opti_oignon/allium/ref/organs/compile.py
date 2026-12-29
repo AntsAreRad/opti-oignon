@@ -8,7 +8,8 @@ Steps, in order:
    dose 1 keeps the allele as it is; dose 2 combines by the locus's mode --
    DOM_MAX keeps the allele with the larger ``(strength, body bytes)`` key,
    ADD floors the mean of every field that is not structural, LOAD_REC emits
-   a load row only when both alleles carry the load;
+   a load row only when no allele present is clean, so a load left alone by a
+   lost homolog shows;
 4. edges: for each gene, the union of the CIS loci in its promoters on the
    homologs where it is present, in ascending CIS locus id, each combined by
    its own mode as in step 3;
@@ -121,8 +122,7 @@ def compile_genome(data, law, lawview, law_digest):
             continue
         values = _combine(locus.kind, locus.mode, alleles)
         loaded = None
-        if locus.kind == g.KIND_LOAD and len(alleles) == 2 \
-                and alleles[0][0][1] > 0 and alleles[1][0][1] > 0:
+        if locus.kind == g.KIND_LOAD and all(fields[1] > 0 for fields, _body in alleles):
             loaded = values
         edges = []
         for cis_id in sorted(cis_occurrences):

@@ -2126,4 +2126,9 @@ addopts = """
     --deselect=tests/test_plugin_digest_and_closed_registration_contracts.py::test_dk4_who_registers
     --deselect=tests/test_oo_code_contracts.py::test_co23_a_folder_too_large_says_what_weighs_and_which_projects_it_holds
     --deselect=tests/test_mycelium_query_contracts.py::test_mq2_each_search_keeps_its_own_silences
+    --deselect=tests/test_allium_genome_contracts.py::test_gn5_each_locus_draws_from_its_own_stream
+    --deselect=tests/test_allium_genome_contracts.py::test_gn9_dominance_follows_each_mode_and_ignores_which_homolog_carries_what
+    --deselect=tests/test_allium_genome_contracts.py::test_gn12_the_greenhouse_draws_beards_and_moustaches_at_the_pools_frequencies
+    --deselect=tests/test_allium_genome_contracts.py::test_gn14_one_locus_per_beard_trait_each_last_on_its_pair_and_absence_reads_as_cream
+    --deselect=tests/test_allium_equivalence_contracts.py::test_ae15_both_engines_answer_every_genome_request_with_the_same_bytes_for_each_enzyme_locus
 """

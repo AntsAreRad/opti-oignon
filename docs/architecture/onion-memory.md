@@ -1031,6 +1031,15 @@ laws and founder pools under `opti_oignon/allium/laws/` are written by
 a cohort of founders without simulating a day, including the body levels and
 the adult beard and moustache each founder's genes allow.
 
+What a being looks like is not in its genome as a shape. Thirty-four genes
+each set one rule of growth, between a floor and a ceiling
+(`opti_oignon/allium/growth.py`): how many locks a beard has and how they
+gather, sway or turn around each other, how a hat bends under its weight,
+where a bulb is widest. `opti_oignon/allium/portrait.py` grows the drawing
+from those rules, in integers, and gives palette roles rather than colours.
+The componion the app shows before any being is sown is one such drawing,
+kept by `scripts/allium_author_specimen.py`.
+
 The second organ is the phonology: eight operations read a being's
 language block from its genome, decode the sounds it can make, judge
 whether forms are sayable, coin forms for concepts, give its first sound,

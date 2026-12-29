@@ -108,6 +108,16 @@ def _drawn(name, script, body, phone=True):
     return ssr().render(path, {}).html
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _a_wide_screen_after():
+    """The renderer is the session's: the suites that follow find the wide screen they started with."""
+    yield
+    path = f"{_CHAT}/__contract_phone_wide_again.svelte"
+    ssr().plant(path, "<script>\n\timport { isPhone, sidebarOpen } from '$lib/stores/ui';\n"
+                      "\tisPhone.set(false);\n\tsidebarOpen.set(true);\n</script>\n")
+    ssr().render(path, {})
+
+
 def test_mb1_the_tabs_are_the_tables_use_pages():
     out = _node("frame", ["/", "/notes", "/notes/n1", "/projects/p1", "/preferences"])
     four = ["home", "chats", "notes", "projects"]

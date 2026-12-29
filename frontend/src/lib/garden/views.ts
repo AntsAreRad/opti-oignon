@@ -130,13 +130,20 @@ export const thingsOf = (view: View, night: boolean): readonly Thing[] => (night
 export const drawingSource = (drawing: string, night: boolean): string =>
 	`/garden/views/${night ? 'night' : 'day'}/${drawing}.png`;
 
+/** What a page keeps beside the drawing, up and down: the words under it, and a window's title over it. */
+const WORDS = 84;
+const TITLE = 166;
+
 /**
- * Screen pixels for a drawn one in `room`, never more than the view asks: whole on the screen's own dots, so no drawn
- * pixel is wider than its neighbour, and never under one. A drawing wider than its room is cut on both sides.
+ * Screen pixels for a drawn one in `room`, never more than the view asks, or a quarter more on a page so `tall` that it
+ * holds all the drawing: whole on the screen's own dots, so no drawn pixel is wider than its neighbour, and never under
+ * one. A drawing wider than its room is cut on both sides.
  */
-export function scaleIn(view: View, room: number, dots = 1): number {
+export function scaleIn(view: View, room: number, dots = 1, tall = 0): number {
 	const dense = dots > 0 ? dots : 1;
-	const most = Math.floor(view.scale * dense);
+	const free = tall - WORDS - (view.id === 'window' ? TITLE : 0);
+	const larger = Math.min(view.scale * 1.25, free / view.size[1]);
+	const most = Math.floor(Math.max(view.scale, larger) * dense + 1e-9);
 	return Math.max(1, Math.min(most, Math.floor((room * dense) / view.size[0])) / dense);
 }
 

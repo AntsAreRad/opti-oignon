@@ -14,5 +14,6 @@ pub mod menu;
 pub mod review;
 pub mod session;
 pub mod show;
+pub mod suggest;
 pub mod terminal;
 pub mod write;

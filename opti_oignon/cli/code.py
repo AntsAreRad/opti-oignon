@@ -107,12 +107,14 @@ def native_program() -> Path | None:
 
 
 def run_native(program: Path, folder: Path, task: str | None, *, model: str, check: str, verify: bool, whole: bool, tries: int,
-               api_url: str, color: bool, keep: Any = (), contract: bool = True, think: str = "", plain: bool = False) -> int:
+               api_url: str, color: bool, keep: Any = (), contract: bool = True, think: str = "", plain: bool = False,
+               empty: bool = False) -> int:
     """Hand the terminal to the built program; its exit code."""
     # Each value is joined to its option, and the task follows "--": none can be read as an option.
     words = [str(program), f"--dir={folder}", f"--api-url={api_url}", f"--tries={tries}"]
     words += [f"--{name}={value}" for name, value in (("model", model), ("check", check), ("think", think)) if value]
     words += (["--verify"] if verify else []) + (["--all"] if whole else []) + (["--plain"] if plain else [])
+    words += ["--empty"] if empty else []
     words += [f"--keep={name}" for name in keep] + ([] if contract else ["--no-contract"])
     words += ["--", task] if task else []
     env = child_env()
@@ -157,13 +159,39 @@ def share_terminal(program: Path, folder: Path, *, window: bool) -> int:
         signal.signal(signal.SIGINT, before)
 
 
+def empty_folder() -> list[Path]:
+    """Make a new folder of the person's, for a session that starts from nothing: what ``/apply`` writes goes there.
+    The folders that were made, that one first."""
+    held, made = Path.home().resolve() / "oo-code", []
+    if not held.is_dir():
+        held.mkdir()
+        made.append(held)
+    name = time.strftime("%Y-%m-%d-%H%M")
+    for more in ("", *(f"-{at}" for at in range(2, 100))):
+        try:
+            (held / f"{name}{more}").mkdir()
+        except FileExistsError:
+            continue
+        return [held / f"{name}{more}", *made]
+    raise OSError(f"{held} holds too many folders of this minute")
+
+
+def leave_no_empty_folder(made: list[Path]) -> None:
+    """Remove the folders ``empty_folder`` made where nothing was written there: one that holds anything stays."""
+    for one in made:
+        try:
+            one.rmdir()
+        except OSError:
+            return
+
+
 def refused_folder(folder: Path) -> str | None:
     """Why ``folder`` is not one to copy whole, or None: not a folder, the root, the home folder or one above it."""
     if not folder.is_dir():
         return f"{folder} is not a folder"
     home = Path.home().resolve()
     if folder == home or folder in home.parents:
-        return f"{folder} holds your whole home: choose a project's folder"
+        return f"{folder} holds your whole home: choose a project's folder, or start from nothing with --empty"
     return None
 
 

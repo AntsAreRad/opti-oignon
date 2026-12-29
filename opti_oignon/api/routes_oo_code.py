@@ -40,8 +40,8 @@ _TERMINALS = (("alacritty", "-e"), ("kitty", "--"), ("konsole", "-e"), ("gnome-t
 
 
 class OpenRequest(BaseModel):
-    """The folder ``oo code`` opens on."""
-    folder: str = Field(..., min_length=1, max_length=4096)
+    """The folder ``oo code`` opens on; none, and it starts from nothing in an empty workspace."""
+    folder: str = Field("", max_length=4096)
 
 
 def _terminal() -> list[str] | None:
@@ -79,27 +79,28 @@ def choose_oo_code(asked: dict) -> dict:
 
 @router.post("/open")
 def open_oo_code(asked: OpenRequest, request: Request) -> dict:
-    """Open ``oo code`` on a folder in a terminal of this machine."""
+    """Open ``oo code`` in a terminal of this machine, on a folder or, where none is given, from nothing."""
     from opti_oignon.cli.beside import _AGAIN
     from opti_oignon.cli.code import refused_folder
 
     if not _here(request):
         raise HTTPException(status_code=403, detail="oo code opens in a terminal of the PC itself: be at it.")
-    folder = Path(asked.folder).expanduser()
+    empty = not asked.folder.strip()
+    folder = Path.home() if empty else Path(asked.folder).expanduser()
     if not folder.is_absolute():
         raise HTTPException(status_code=422, detail="Give the folder's whole path.")
     folder = folder.resolve()
-    why = refused_folder(folder)
+    why = None if empty else refused_folder(folder)
     if why:
         raise HTTPException(status_code=422, detail=why)
     terminal = _terminal()
     if terminal is None:
         raise HTTPException(status_code=503, detail="No terminal was found here: type oo code in yours.")
     try:
-        subprocess.Popen([*terminal, sys.executable, "-c", _AGAIN, "code", f"--dir={folder}"], cwd=str(folder),
+        subprocess.Popen([*terminal, sys.executable, "-c", _AGAIN, "code", "--empty" if empty else f"--dir={folder}"], cwd=str(folder),
                          env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as exc:
         logger.warning("oo code: the terminal did not open (%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="The terminal did not open: type oo code in yours.") from exc
-    return {"opened": str(folder)}
+    return {"opened": "" if empty else str(folder)}

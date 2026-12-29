@@ -12,6 +12,7 @@ use oo_code::live;
 use oo_code::look::{self, Colours, Ink};
 use oo_code::menu::{tour, Chosen, Keys, Menu};
 use oo_code::session::{Allowed, Screen, Session, THINKING};
+use oo_code::suggest::Suggests;
 use oo_code::terminal::{self, Person};
 use oo_code::{folder, show};
 use nix::sys::signal::{raise, SigSet, Signal};
@@ -19,7 +20,7 @@ use nix::sys::signalfd::{SfdFlags, SignalFd};
 use rustyline::error::ReadlineError;
 use serde_json::Value;
 
-const USAGE: &str = "oo code [TASK] [--dir FOLDER] [--model NAME] [--check COMMAND] [--verify] [--think LEVEL] [--keep PATH] [--no-contract] [--tries N] [--all] [--api-url URL]\n\
+const USAGE: &str = "oo code [TASK] [--dir FOLDER] [--model NAME] [--check COMMAND] [--verify] [--think LEVEL] [--keep PATH] [--no-contract] [--tries N] [--all] [--empty] [--api-url URL]\n\
 Give the agent tasks on a copy of a folder; nothing is written back without your yes.\n\
 Without a task it opens on a menu; --plain goes straight to the prompt.\n\
 Its colours are those of the Nord theme; OO_CODE_COLOURS=terminal keeps your terminal's own, NO_COLOR shows none.\n\
@@ -172,6 +173,8 @@ struct Asked {
     whole: bool,
     terminal: bool,
     plain: bool,
+    /// The folder was made for this session, and holds nothing.
+    empty: bool,
     keep: Vec<String>,
     unlooked: bool,
     tries: usize,
@@ -201,6 +204,7 @@ fn asked(mut words: impl Iterator<Item = String>) -> Result<Asked, String> {
             "--all" => asked.whole = true,
             "--terminal" => asked.terminal = true,
             "--plain" => asked.plain = true,
+            "--empty" => asked.empty = true,
             "--keep" => asked.keep.push(value()?),
             "--contract" => asked.unlooked = false,
             "--no-contract" => asked.unlooked = true,
@@ -363,8 +367,8 @@ fn welcome(asked: &mut Asked, api: &Http, place: &std::path::Path) -> Result<Opt
         Err(why) if why.starts_with("Opti-Oignon is not started") => look::ink(&show::fit("not started: the command oo code starts it, or open the app", room), Ink::Mark, colours),
         Err(why) => look::ink(&show::fit(&format!("no list of models: {why}"), room), Ink::Warning, colours),
     };
-    let here = show::fit(&place.to_string_lossy(), room);
-    let words = [look::bold("opti-oignon code", colours), look::dim(&show::fit("an agent at work on a copy of your folder", room), colours), here, ready];
+    let here = show::fit(&if asked.empty { "an empty workspace, nothing of yours in it".into() } else { place.to_string_lossy() }, room);
+    let words = [look::bold("opti-oignon code", colours), look::dim(&show::fit(if asked.empty { "an agent at work, from nothing" } else { "an agent at work on a copy of your folder" }, room), colours), here, ready];
     println!();
     grow(&words, colours)?;
     println!();
@@ -438,14 +442,19 @@ fn start() -> Result<(), String> {
     session.kept = asked.keep.into_iter().filter(|name| !name.trim().is_empty() && !name.contains('\n'))
         .map(|name| (name, None)).collect();
     session.contract = !asked.unlooked;
-    session.screen.say(&format!(
-        "{files} files copied from {}. The agent works on the copy; /help lists the commands.", place.display()));
+    session.screen.say(&if asked.empty {
+        format!("An empty workspace. /open shows what is made there in your file explorer, /apply writes it to {}; / shows the commands.", place.display())
+    } else {
+        format!("{files} files copied from {}. The agent works on the copy; / shows the commands.", place.display())
+    });
     if !left_out.is_empty() {
         session.screen.say(&format!(
             "{} file(s) or folder(s) git ignores were left out; --all copies them.", left_out.len()));
     }
     session.learn();
-    session.follow();
+    if !asked.empty {
+        session.follow();
+    }
     if plans {
         session.screen.say("What should it plan? Type the task; /go does it once you have read the plan.");
     }
@@ -458,7 +467,12 @@ fn start() -> Result<(), String> {
 }
 
 fn talk(session: &mut Session<Http, Terminal>, first: String, mut plans: bool) -> Result<(), String> {
-    let mut editor = rustyline::DefaultEditor::new().map_err(|why| why.to_string())?;
+    // Tab goes through what is offered, one after the other.
+    let set = rustyline::Config::builder().completion_type(rustyline::CompletionType::Circular).build();
+    let mut editor = rustyline::Editor::<Suggests, rustyline::history::DefaultHistory>::with_config(set).map_err(|why| why.to_string())?;
+    if session.screen.moves {
+        editor.set_helper(Some(Suggests { skills: session.skills(), colours: session.screen.colours, size, prompt: 6, under: Default::default(), turning: Default::default() }));
+    }
     if !first.trim().is_empty() {
         session.typed(&first);
     }
@@ -467,7 +481,12 @@ fn talk(session: &mut Session<Http, Terminal>, first: String, mut plans: bool) -
         // How the session is set, above each line that is typed.
         let set = session.about().iter().map(|(name, said)| format!("{name} {said}")).collect::<Vec<_>>().join("  \u{b7}  ");
         println!("{}", look::dim(&show::fit(&set, size().0), session.screen.colours));
-        match editor.readline(&prompt) {
+        let typed = editor.readline(&prompt);
+        if typed.is_err() && session.screen.moves {
+            // Left in the middle of a line: it goes, and the rows under it.
+            print!("\x1b[{}A\r\x1b[J", 1 + editor.helper().map_or(0, |one| one.under.get()));
+        }
+        match typed {
             Ok(line) => {
                 let _ = editor.add_history_entry(&line);
                 // The first task is planned when that was chosen; a command is still a command.
@@ -497,5 +516,23 @@ fn main() -> ExitCode {
             eprintln!("{}", why.trim_end());
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(words: &[&str]) -> Result<Asked, String> {
+        asked(words.iter().map(|word| word.to_string()))
+    }
+
+    #[test]
+    fn mn1_an_empty_start_is_one_word_and_no_other_says_it() {
+        let one = said(&["--dir=/tmp/new", "--empty", "--", "make", "--empty"]).expect("understood");
+        assert!(one.empty && one.folder.as_deref() == Some("/tmp/new"));
+        assert_eq!(one.task, ["make", "--empty"], "what follows -- is the task");
+        assert!(!said(&["--dir=/tmp/new", "--all"]).expect("understood").empty);
+        assert!(said(&["--emtpy"]).err().expect("refused").starts_with("unknown option --emtpy"));
     }
 }

@@ -19,7 +19,7 @@ pub fn refused(folder: &Path, home: &Path) -> Option<String> {
         return Some(format!("{} is not a folder", folder.display()));
     }
     if folder.parent().is_none() || home.starts_with(folder) {
-        return Some(format!("{} holds your whole home: choose a project's folder", folder.display()));
+        return Some(format!("{} holds your whole home: choose a project's folder, or start from nothing with --empty", folder.display()));
     }
     None
 }

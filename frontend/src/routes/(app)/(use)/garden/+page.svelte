@@ -22,12 +22,14 @@
 	$: things = thingsOf(view, $darkMode);
 
 	let width = 0;
+	let height = 0;
 	let room = 0;
 	let dots = 1;
-	$: scale = scaleIn(view, room || view.size[0] * view.scale, dots);
-	$: signScale = Math.max(1, Math.floor(scale / 2.5));
+	$: scale = scaleIn(view, room || view.size[0] * view.scale, dots, width >= 1040 ? height : 0);
+	$: signScale = Math.max(1, Math.floor(Math.min(scale, view.scale) / 2.5));
 	// The sky's own drawing is 571 across: whole screen pixels, wide enough for the page.
-	$: skyScale = Math.max(2, Math.ceil(width / 571));
+	// Where the page is one column, a larger one leaves its moon past the edge: it would sit on the choice of a view.
+	$: skyScale = Math.max(width > 640 && width < 1040 ? 3 : 2, Math.ceil(width / 571));
 
 	// The name shown: what the pointer or the keys are on, else what was chosen.
 	let over: Thing | null = null;
@@ -52,7 +54,7 @@
 
 <svelte:window bind:devicePixelRatio={dots} />
 
-<div class="oo-garden-scroll" bind:clientWidth={width}>
+<div class="oo-garden-scroll" bind:clientWidth={width} bind:clientHeight={height}>
 	<div class="oo-garden" data-view={view.id}>
 		{#if $darkMode && view.sky}
 			<img
@@ -270,11 +272,25 @@
 		color: var(--oo-fg-muted);
 		font-size: var(--oo-text-sm);
 	}
-	@media (max-width: 767.98px) {
-
-	}
-	/* Where there is room, the title and the views are laid on the drawing itself. */
+	/* Where there is room, the title and the views are laid on the drawing itself, which stands at the foot of the
+	   page: whatever height the page has more than it is above the drawing, never under the words. */
 	@container (min-width: 1040px) {
+		.oo-garden,
+		.oo-garden :global(.oo-tabs) {
+			display: flex;
+			flex-direction: column;
+		}
+		.oo-garden :global(.oo-tabs) {
+			position: static;
+			flex: 1;
+		}
+		/* Over the night's sky, as the drawing is. */
+		.oo-garden :global(.oo-tabpanel) {
+			position: relative;
+			display: grid;
+			flex: 1;
+			grid-template-rows: 1fr auto;
+		}
 		h1 {
 			position: absolute;
 			z-index: 1;
@@ -294,7 +310,15 @@
 		.oo-garden-view {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) 286px;
-			height: 750px;
+			min-height: 750px;
+		}
+		/* A window has a frame, which no word crosses: its title stands over it. */
+		.oo-garden[data-view='window'] h1 {
+			position: relative;
+			padding-bottom: var(--oo-space-4);
+		}
+		.oo-garden[data-view='window'] .oo-garden-view {
+			min-height: 600px;
 		}
 		.oo-garden-side {
 			align-self: center;

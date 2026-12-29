@@ -26,17 +26,17 @@
     "tag": {"kind": "lazy", "length": 256, "tau": 3},
     "trace": {"kind": "iter", "tau": 2}
   },
-  "founders": {"name": "v1", "sha256": "27b15a3f2a4c0b2becfb81891da0b945dd7da6d941a58d09f336fc4fc21f38da"},
+  "founders": {"name": "v1", "sha256": "57c95c2930e0ecd5cf9b3b156ecfee9d7dbef73f2760baf0f739eede2c65ea1b"},
   "genome": {
     "chromosomes": [
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
-      [256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278],
-      [512, 513, 514, 515, 516, 517, 518, 519, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
-      [768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785],
-      [1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038, 1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048, 1049, 1050, 1051],
-      [1280, 1281, 1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1291, 1292, 1293, 1294, 1295, 1296, 1297, 1298, 1299, 1300, 1301, 1302, 1303, 1304, 1305, 1306],
-      [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1544, 1545, 1546, 1547, 1548, 1549, 1550, 1551],
-      [1792, 1793, 1794, 1795, 1796, 1797, 1798, 1799, 1800, 1801, 1802, 1803, 1804, 1805, 1806, 1807, 1808, 1809, 1810, 1811]
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+      [256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282],
+      [512, 513, 514, 515, 516, 517, 518, 519, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540, 541, 542, 543],
+      [768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 787, 788, 789],
+      [1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031, 1032, 1033, 1036, 1037, 1038, 1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048, 1049, 1050, 1051, 1052, 1053, 1054],
+      [1280, 1281, 1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1291, 1292, 1293, 1294, 1295, 1296, 1297, 1298, 1299, 1300, 1301, 1302, 1303, 1304, 1305, 1306, 1307, 1308, 1309],
+      [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1544, 1545, 1546, 1547, 1548, 1549, 1550, 1551, 1552, 1553, 1554, 1555, 1556],
+      [1792, 1793, 1794, 1795, 1796, 1797, 1798, 1799, 1800, 1801, 1802, 1803, 1804, 1805, 1806, 1807, 1808, 1809, 1810, 1811, 1812, 1813, 1814]
     ],
     "kinds": [
       {
@@ -108,7 +108,7 @@
       {
         "code": 7,
         "fields": [
-          {"hi": 3, "lo": 0, "name": "class"},
+          {"hi": 4, "lo": 0, "name": "class"},
           {"hi": 1, "lo": 0, "name": "allele"}
         ],
         "name": "pig"
@@ -161,7 +161,7 @@
       {
         "code": 11,
         "fields": [
-          {"hi": 31, "lo": 0, "name": "trait"},
+          {"hi": 63, "lo": 0, "name": "trait"},
           {"hi": 65535, "lo": 0, "name": "value"},
           {"hi": 65535, "lo": 0, "name": "window"}
         ],
@@ -248,8 +248,8 @@
       {
         "box": [
           {"field": "out", "hi": 14, "lo": 14},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],
@@ -276,8 +276,8 @@
       {
         "box": [
           {"field": "out", "hi": 15, "lo": 15},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],
@@ -304,8 +304,8 @@
       {
         "box": [
           {"field": "out", "hi": 16, "lo": 16},
-          {"field": "prod", "hi": 58256, "lo": 18724},
-          {"field": "deg", "hi": 4681, "lo": 3641},
+          {"field": "prod", "hi": 26624, "lo": 24576},
+          {"field": "deg", "hi": 3712, "lo": 3328},
           {"field": "bias", "hi": -8192, "lo": -8192},
           {"field": "rate", "hi": 16384, "lo": 16384}
         ],
@@ -409,6 +409,50 @@
         "id": 13,
         "kind": "shape",
         "name": "shape_beard_mel_0",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 26, "lo": 26},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 14,
+        "kind": "shape",
+        "name": "shape_beard_roots",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 34, "lo": 34},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 15,
+        "kind": "shape",
+        "name": "shape_beard_waves",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 42, "lo": 42},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 16,
+        "kind": "shape",
+        "name": "shape_bulb_foot",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 50, "lo": 50},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 17,
+        "kind": "shape",
+        "name": "shape_leaves_reach",
         "stages": 2047
       },
       {
@@ -555,7 +599,7 @@
       },
       {
         "box": [
-          {"field": "mode", "hi": 0, "lo": 0}
+          {"field": "mode", "hi": 1, "lo": 1}
         ],
         "flags": 12,
         "id": 270,
@@ -565,7 +609,7 @@
       },
       {
         "box": [
-          {"field": "mode", "hi": 1, "lo": 1}
+          {"field": "mode", "hi": 0, "lo": 0}
         ],
         "flags": 12,
         "id": 271,
@@ -634,6 +678,50 @@
         "id": 278,
         "kind": "shape",
         "name": "shape_beard_cream",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 27, "lo": 27},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 279,
+        "kind": "shape",
+        "name": "shape_beard_long",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 35, "lo": 35},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 280,
+        "kind": "shape",
+        "name": "shape_beard_twist",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 43, "lo": 43},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 281,
+        "kind": "shape",
+        "name": "shape_bulb_tilt",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 51, "lo": 51},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 282,
+        "kind": "shape",
+        "name": "shape_leaves_arch",
         "stages": 2047
       },
       {
@@ -951,6 +1039,39 @@
       },
       {
         "box": [
+          {"field": "trait", "hi": 28, "lo": 28},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 541,
+        "kind": "shape",
+        "name": "shape_beard_sides",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 36, "lo": 36},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 542,
+        "kind": "shape",
+        "name": "shape_beard_even",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 44, "lo": 44},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 543,
+        "kind": "shape",
+        "name": "shape_hat_cover",
+        "stages": 2047
+      },
+      {
+        "box": [
           {"field": "s1", "hi": 0, "lo": 0},
           {"field": "s2", "hi": 5, "lo": 5},
           {"field": "p1", "hi": 2, "lo": 2},
@@ -1155,14 +1276,57 @@
       },
       {
         "box": [
+          {"field": "class", "hi": 4, "lo": 4}
+        ],
+        "flags": 0,
+        "id": 785,
+        "kind": "pig",
+        "name": "pig_l",
+        "stages": 2047
+      },
+      {
+        "box": [
           {"field": "trait", "hi": 13, "lo": 13},
           {"field": "value", "hi": 16383, "lo": 0},
           {"field": "window", "hi": 0, "lo": 0}
         ],
         "flags": 1,
-        "id": 785,
+        "id": 786,
         "kind": "shape",
         "name": "shape_beard_mel_1",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 29, "lo": 29},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 787,
+        "kind": "shape",
+        "name": "shape_beard_locks",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 37, "lo": 37},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 788,
+        "kind": "shape",
+        "name": "shape_beard_thick",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 45, "lo": 45},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 789,
+        "kind": "shape",
+        "name": "shape_hat_taper",
         "stages": 2047
       },
       {
@@ -1265,26 +1429,6 @@
         "name": "pig_c",
         "stages": 2047
       },
-      {
-        "box": [
-          {"field": "class", "hi": 2, "lo": 2}
-        ],
-        "flags": 0,
-        "id": 1034,
-        "kind": "pig",
-        "name": "pig_r",
-        "stages": 2047
-      },
-      {
-        "box": [
-          {"field": "class", "hi": 3, "lo": 3}
-        ],
-        "flags": 0,
-        "id": 1035,
-        "kind": "pig",
-        "name": "pig_g",
-        "stages": 2047
-      },
       {"box": [], "flags": 16, "id": 1036, "kind": "te", "name": "te_0", "stages": 2047},
       {"box": [], "flags": 16, "id": 1037, "kind": "te", "name": "te_1", "stages": 2047},
       {"box": [], "flags": 16, "id": 1038, "kind": "te", "name": "te_2", "stages": 2047},
@@ -1384,37 +1528,70 @@
       {
         "box": [
           {"field": "trait", "hi": 23, "lo": 23},
-          {"field": "value", "hi": 3, "lo": 0},
+          {"field": "value", "hi": 65535, "lo": 0},
           {"field": "window", "hi": 0, "lo": 0}
         ],
         "flags": 1,
         "id": 1049,
         "kind": "shape",
-        "name": "shape_moustache_form",
+        "name": "shape_moustache_curl",
         "stages": 2047
       },
       {
         "box": [
           {"field": "trait", "hi": 24, "lo": 24},
-          {"field": "value", "hi": 3, "lo": 1},
+          {"field": "value", "hi": 65535, "lo": 0},
           {"field": "window", "hi": 0, "lo": 0}
         ],
         "flags": 1,
         "id": 1050,
         "kind": "shape",
-        "name": "shape_moustache_size",
+        "name": "shape_moustache_reach",
         "stages": 2047
       },
       {
         "box": [
           {"field": "trait", "hi": 25, "lo": 25},
-          {"field": "value", "hi": 1, "lo": 0},
+          {"field": "value", "hi": 65535, "lo": 0},
           {"field": "window", "hi": 0, "lo": 0}
         ],
         "flags": 1,
         "id": 1051,
         "kind": "shape",
-        "name": "shape_moustache_thick",
+        "name": "shape_moustache_body",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 30, "lo": 30},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1052,
+        "kind": "shape",
+        "name": "shape_beard_gather",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 38, "lo": 38},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1053,
+        "kind": "shape",
+        "name": "shape_beard_supple",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 46, "lo": 46},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1054,
+        "kind": "shape",
+        "name": "shape_hat_side",
         "stages": 2047
       },
       {
@@ -1735,6 +1912,39 @@
       },
       {
         "box": [
+          {"field": "trait", "hi": 31, "lo": 31},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1307,
+        "kind": "shape",
+        "name": "shape_beard_spread",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 39, "lo": 39},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1308,
+        "kind": "shape",
+        "name": "shape_beard_lean",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 47, "lo": 47},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1309,
+        "kind": "shape",
+        "name": "shape_hat_wobble",
+        "stages": 2047
+      },
+      {
+        "box": [
           {"field": "class", "hi": 0, "lo": 0},
           {"field": "M_SEL", "hi": 0, "lo": 0},
           {"field": "M_SIGN", "hi": 0, "lo": 0}
@@ -1914,14 +2124,67 @@
       },
       {
         "box": [
+          {"field": "class", "hi": 2, "lo": 2}
+        ],
+        "flags": 0,
+        "id": 1551,
+        "kind": "pig",
+        "name": "pig_r",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "class", "hi": 3, "lo": 3}
+        ],
+        "flags": 0,
+        "id": 1552,
+        "kind": "pig",
+        "name": "pig_g",
+        "stages": 2047
+      },
+      {
+        "box": [
           {"field": "trait", "hi": 14, "lo": 14},
           {"field": "value", "hi": 16383, "lo": 0},
           {"field": "window", "hi": 0, "lo": 0}
         ],
         "flags": 1,
-        "id": 1551,
+        "id": 1553,
         "kind": "shape",
         "name": "shape_beard_mel_2",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 32, "lo": 32},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1554,
+        "kind": "shape",
+        "name": "shape_beard_stiff",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 40, "lo": 40},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1555,
+        "kind": "shape",
+        "name": "shape_bulb_belly",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 48, "lo": 48},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1556,
+        "kind": "shape",
+        "name": "shape_hat_folds",
         "stages": 2047
       },
       {
@@ -2167,9 +2430,42 @@
         "kind": "shape",
         "name": "shape_beard_mel_3",
         "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 33, "lo": 33},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1812,
+        "kind": "shape",
+        "name": "shape_beard_sway",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 41, "lo": 41},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1813,
+        "kind": "shape",
+        "name": "shape_bulb_shoulder",
+        "stages": 2047
+      },
+      {
+        "box": [
+          {"field": "trait", "hi": 49, "lo": 49},
+          {"field": "window", "hi": 0, "lo": 0}
+        ],
+        "flags": 1,
+        "id": 1814,
+        "kind": "shape",
+        "name": "shape_leaves_count",
+        "stages": 2047
       }
     ],
-    "max_bytes": 5640,
+    "max_bytes": 6504,
     "max_promoter": 8,
     "max_records": 64,
     "pairs": 8,

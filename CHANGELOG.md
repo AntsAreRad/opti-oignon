@@ -11,6 +11,18 @@ package costs.
 
 ### Added
 
+- The componion's shape grows. Thirty-four genes each set a rule of growth within
+  bounds, for its bulb, hat, leaves, beard and moustache, and its drawing comes of
+  them: no list of shapes, no two alike, a plait now and then. Home shows a new
+  specimen drawn so, its beard moving a little in the wind; it holds still where
+  less motion is asked for (contracts FL10-FL14, PO1-PO6; GN12 and GN14 give way).
+- `oo code` offers what the line could become as it is typed: the commands after a
+  `/` and what each does, the skills, the levels of thinking, an earlier task. The
+  right arrow takes the first, Tab goes through them (contracts SG1-SG7).
+- `oo code --empty`, and the oo code page with no folder given, start from nothing
+  in an empty workspace. `/open` shows what was made in the file explorer, after a
+  yes; `/apply` writes it to a new folder in `~/oo-code`, which goes with the session
+  when nothing was written there (contracts EM1-EM7, MN1, CO30).
 - Preferences, Appearance, Theme, offers a second night, Nord: the colours of the
   Nord theme on a matte ground, its yellow and its green kept for context bars,
   states and code. Match system wears the night picked last (contracts NN1-NN4).
@@ -5133,11 +5145,23 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- The garden's page takes the whole height of a tall window, its drawing larger where
+  it fits, and its title no longer crosses the window's frame, nor the moon (contracts
+  GM1-GM3).
 - Two reads at one time of a store that several threads share could be
   refused ("bad parameter or other API misuse"), or be given each other's
   row, where the store is not encrypted: both stepped the one prepared
   statement kept for their text. A shared connection keeps none now
   (SC1, SC2).
+- The componion's founders' law, rewritten before its body is drawn. Its
+  clock pressed every level against the ceiling, so every being had the same
+  swing; it has room now, and every genome of the law keeps a day of 20 to
+  28 hours. Cold and rest let the bulb flower, where they held it back. A
+  harmful allele left alone by a lost gene shows. Red takes a second gene, L,
+  and the colour genes sit apart on three pairs. Every trait is drawn at
+  random and none can be asked for at the sowing. The former law is named as
+  retired: a being sown under it is not read under this one (FL1-FL9; GN5,
+  GN9 and AE15 give way to FL9 and FL4).
 - [SECURITY] Git ignores every key and certificate the application writes in its
   data folders. A signing key showed as a new file to commit (contract LS7).
 - Opening the application no longer changes files of the repository: the

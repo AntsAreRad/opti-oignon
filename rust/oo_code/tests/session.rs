@@ -614,6 +614,20 @@ fn co26_the_tools_and_the_settings_are_listed() {
 }
 
 #[test]
+fn co30_the_copy_opens_in_the_explorer_after_a_yes_alone() {
+    let fake = Fake::default();
+    let mut session = fake.open(&place("co30")).unwrap();
+    fake.0.borrow_mut().answers.push(false);
+    session.typed("/open");
+    assert!(fake.sent("/explore").is_empty(), "nothing opens without a yes");
+    fake.0.borrow_mut().answers.push(true);
+    session.typed("/open");
+    assert_eq!(fake.sent("/explore").len(), 1);
+    let said = fake.0.borrow().said.concat();
+    assert!(said.contains("a file you open may run") && said.contains("Copy out what you want"), "{said}");
+}
+
+#[test]
 fn ix1_the_folder_is_indexed_when_asked_and_followed_when_it_is() {
     let folder = place("ix1");
     let fake = Fake::default();

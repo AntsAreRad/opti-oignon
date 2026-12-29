@@ -18,6 +18,7 @@ use crate::{contract, folder, live, show};
 pub const HELP: &str = "\
 /diff      show what changed since the folder was copied, or last written
 /apply     show it, then write it to your folder if you say yes
+/open      see the copy in your file explorer, to take from it what you want
 /plan TASK reads and proposes how to do it; nothing can be written or run
 /go        do the last plan
 /status    how this session is set
@@ -748,6 +749,14 @@ impl<A: Api, S: Screen> Session<A, S> {
         }
     }
 
+    /// The skills a task can be given, each with when it serves; none where the server does not say.
+    pub fn skills(&self) -> Vec<(String, String)> {
+        let said = self.api.get("/api/agent/coding-skills").unwrap_or(Value::Null);
+        // A name goes on the line that is typed: one that is no plain word is not offered.
+        let plain = |name: &str| !name.is_empty() && name.chars().all(|one| one.is_ascii_alphanumeric() || "-_.".contains(one));
+        rows(&said, "skills").iter().map(|one| (text(one, "name"), text(one, "when"))).filter(|(name, _)| plain(name)).collect()
+    }
+
     /// How this session is set, one thing after the other.
     pub fn about(&self) -> Vec<(&'static str, String)> {
         let or = |one: &str, none: &str| show::line(if one.is_empty() { none } else { one });
@@ -952,6 +961,13 @@ impl<A: Api, S: Screen> Session<A, S> {
             }
             "/apply" => {
                 self.apply()?;
+            }
+            "/open" => {
+                // A file someone's model wrote is not one of the person's own: what opening it does is theirs to weigh.
+                if self.screen.confirm("The agent made or changed what is in there: a file you open may run. Open the folder?") {
+                    self.api.post(&format!("/api/sandbox/{}/explore", self.id), json!({}))?;
+                    self.screen.say("It opens in your file explorer. Copy out what you want to keep: the folder goes with this session.");
+                }
             }
             "/undo" => self.undo()?,
             "/status" => self.status()?,

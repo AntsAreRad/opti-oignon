@@ -1,1 +1,5 @@
-{"retired": []}
+{
+  "retired": [
+    {"name": "v0_1", "sha256": "5d5589b3dab61835907c2d895c4fd59b7d44b529556efa33427943cedf87de15"}
+  ]
+}

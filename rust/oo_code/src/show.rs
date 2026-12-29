@@ -54,6 +54,11 @@ pub fn line(text: &str) -> String {
     plain(text).replace('\n', "\\n")
 }
 
+/// The columns `text` takes.
+pub fn wide(text: &str) -> usize {
+    text.chars().map(|one| one.width().unwrap_or(0)).sum()
+}
+
 /// As much of `text`, on one row, as so many columns of a terminal show: some letters take two.
 pub fn fit(text: &str, columns: usize) -> String {
     let mut left = columns;

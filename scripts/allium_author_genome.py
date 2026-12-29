@@ -8,7 +8,7 @@ Writes, under ``opti_oignon/allium/laws/``:
   the four colour loci, and the three enzymes of the reserve the full law
   also carries: respiration, fructan synthesis and hydrolysis);
 * ``v0_1.json`` -- the first provisional law of the full genome: eight
-  pairs, 175 loci;
+  pairs, 202 loci;
 * ``founders_fixture.json`` and ``founders_v1.json`` -- the founder allele
   pools each law pins by digest.
 
@@ -47,7 +47,7 @@ The v1 pool follows a rule rather than a list: a base allele ``a`` from the
 kind's defaults, and an allele ``b`` that moves one field by an eighth of
 its box, with named exceptions for the loci whose alleles mean something
 (clock period, photoperiod, colour, resistance, transposons, loads, beard,
-body shape levels).
+body shape levels, rules of growth).
 """
 
 import argparse
@@ -85,12 +85,12 @@ KIND_BOXES = {
     "morph": {"pred": (0, 15), "guard": (0, 63), "threshold": U16, "succ": (0, 15), "rate": U16,
               "angle": I8},
     "imm": {"class": (0, 1), "strength": U16, "cost": U16},
-    "pig": {"class": (0, 3), "allele": (0, 1)},
+    "pig": {"class": (0, 4), "allele": (0, 1)},
     "plast": {"class": (0, 6), "A": I8, "Aneg": I8, "B": I8, "C": I8, "D": I8, "LR": (0, 15),
               "TAU_X": (1, 15), "TAU_Y": (1, 15), "TAU_E": (1, 15), "M_SEL": (0, 7), "M_SIGN": (0, 1)},
     "temp": {"channel": U8, "weight": I16, "base": I16, "habituation": U8, "curiosity": U16},
     "lex": dict([("offset", (0, 54))] + [(f"d{i}", U8) for i in range(9)]),
-    "shape": {"trait": (0, 31), "value": U16, "window": U16},
+    "shape": {"trait": (0, 63), "value": U16, "window": U16},
     "vern": {"D_enter": (7, 21), "v_cold": (1, 2), "v_dorm": (1, 3), "VU_req": (45, 120),
              "stalk_days": (20, 40), "offsets": (2, 4), "rest_days": (30, 90), "a_min": (180, 420)},
     "prc": {"block": (0, 5), "shift0": I16, "shift1": I16, "shift2": I16, "shift3": I16},
@@ -121,7 +121,10 @@ DEFAULT_DEG = 4096
 ALL = 0x7FF
 MASKS = {"all": 0x7FF, "live": 0x7FE, "leaf": 0x41C, "sheath": 0x430}
 
-CLOCK_TF = {"prod": (18724, 58256), "deg": (3641, 4681), "bias": -8192, "rate": 16384}
+# Every genome of this box beats: over its corners, with n 3 or 4 and either end of the light gain, the free period
+# stays between 80 and 112 fast steps, light holds it to 96, and no level reaches the ceiling CMAX. A production
+# twice as high pressed every level against that ceiling, and the amplitude then said nothing of the genes.
+CLOCK_TF = {"prod": (24576, 26624), "deg": (3328, 3712), "bias": -8192, "rate": 16384}
 CLOCK_CIS = {"w": 4096, "K": 8192, "n": (3, 4), "mode": 1}
 SHIFT_BOX = (-2048, 2048)
 PRC_SHIFTS = {"shift0": SHIFT_BOX, "shift1": SHIFT_BOX, "shift2": SHIFT_BOX, "shift3": SHIFT_BOX}
@@ -144,20 +147,21 @@ SHAPE_VALUE_BOX = {2: (1, 3), 4: (0, 16), 8: (0, 2), 9: (0, 1)}
 # gene's promoter run and no other locus's founder stream moves. Trait 15
 # stays free. A dominant reading (cream, moustache) uses alleles 2 and 0, so
 # the additive mean shows a carrier as 1; mc1r reads the same way, 1 being
-# the carrier with red glints.
+# the carrier with red glints. What a moustache or a beard looks like is no
+# gene: each of theirs sets one rule of growth (opti_oignon/allium/growth.py).
 BEARD_LOCI = (
     (0x00D, "shape_beard_mel_0", 12, (0, 16383)),
     (0x116, "shape_beard_cream", 21, (0, 2)),
     (0x21C, "shape_beard_mc1r", 17, (0, 2)),
-    (0x311, "shape_beard_mel_1", 13, (0, 16383)),
+    (0x312, "shape_beard_mel_1", 13, (0, 16383)),
     (0x418, "shape_moustache", 22, (0, 2)),
-    (0x419, "shape_moustache_form", 23, (0, 3)),
-    (0x41A, "shape_moustache_size", 24, (1, 3)),
-    (0x41B, "shape_moustache_thick", 25, (0, 1)),
+    (0x419, "shape_moustache_curl", 23, U16),
+    (0x41A, "shape_moustache_reach", 24, U16),
+    (0x41B, "shape_moustache_body", 25, U16),
     (0x518, "shape_grey_onset", 18, (730, 4380)),
     (0x519, "shape_grey_span", 19, (730, 7300)),
     (0x51A, "shape_grey_ceiling", 20, (64, 256)),
-    (0x60F, "shape_beard_mel_2", 14, (0, 16383)),
+    (0x611, "shape_beard_mel_2", 14, (0, 16383)),
     (0x713, "shape_beard_mel_3", 16, (0, 16383)),
 )
 
@@ -167,13 +171,32 @@ BEARD_ALLELES = {
     "shape_beard_cream": (("cream", 3, 2, 0), ("plain", 7, 0, 0)),
     "shape_beard_mc1r": (("func", 4, 2, 0), ("lof", 1, 0, 0)),
     "shape_moustache": (("yes", 4, 2, 0), ("no", 21, 0, 0)),
-    "shape_moustache_form": (("brush", 5, 0, 0), ("straight", 7, 1, 0), ("droopy", 4, 2, 0), ("curled", 4, 3, 0)),
-    "shape_moustache_size": (("small", 1, 1, 0), ("medium", 1, 2, 0), ("large", 1, 3, 0)),
-    "shape_moustache_thick": (("thick", 2, 1, 0), ("thin", 3, 0, 0)),
     "shape_grey_onset": (("early", 1, 730, 30), ("mid", 2, 1095, 30), ("late", 1, 1825, 30)),
     "shape_grey_span": (("fast", 1, 1095, 60), ("mid", 2, 2190, 60), ("slow", 1, 3650, 60)),
     "shape_grey_ceiling": (("full", 4, 256, 0), ("retained", 1, 96, 0)),
 }
+
+# The rules of growth of the full law, dealt to the pairs one after the other so that a cross mixes them: (id, name,
+# trait). Three alleles each, low, middle and high, with a jitter wide enough that two beings never share a rule; the
+# mean of two covers the whole range. Bundles that turn around each other are rarer: a plait needs two high alleles.
+GROWTH = ("beard_roots", "beard_long", "beard_sides", "beard_locks", "beard_gather", "beard_spread", "beard_stiff",
+          "beard_sway", "beard_waves", "beard_twist", "beard_even", "beard_thick", "beard_supple", "beard_lean",
+          "bulb_belly", "bulb_shoulder", "bulb_foot", "bulb_tilt", "hat_cover", "hat_taper", "hat_side", "hat_wobble",
+          "hat_folds", "leaves_count", "leaves_reach", "leaves_arch")
+GROWTH_TRAIT = 26
+GROWTH_FIRST = (0x00E, 0x117, 0x21D, 0x313, 0x41C, 0x51B, 0x612, 0x714)
+GROWTH_LOCI = tuple((GROWTH_FIRST[at % 8] + at // 8, f"shape_{name}", GROWTH_TRAIT + at) for at, name in enumerate(GROWTH))
+GROWTH_JITTER = 9000
+GROWTH_VALUES = (("low", 9200), ("middle", 32768), ("high", 56300))
+
+
+def _growth_alleles(name):
+    odds = (25, 13, 12) if name == "shape_beard_twist" else (19, 12, 19)
+    return tuple((label, freq, value, GROWTH_JITTER) for (label, value), freq in zip(GROWTH_VALUES, odds))
+
+
+GROWN = tuple(name for _ident, name, _trait in GROWTH_LOCI) + (
+    "shape_moustache_curl", "shape_moustache_reach", "shape_moustache_body")
 
 # The eight continuous body shape loci: every allele sits on the lattice
 # value = 8192 * k, so a genotype compiles to 4096 * (ka + kb) and a lone
@@ -186,6 +209,7 @@ BODY_ALLELES = {
                           ("broad", 1, 40960, BODY_WINDOW)),
     "shape_bulb_height": (("squat", 3, 16384, BODY_WINDOW), ("mid", 4, 24576, BODY_WINDOW),
                           ("tall", 4, 32768, BODY_WINDOW), ("towering", 1, 40960, BODY_WINDOW)),
+    "shape_meridians": (("few", 1, 6, 0), ("mid", 1, 8, 0), ("many", 1, 11, 0)),
     "shape_neck": (("short", 3, 24576, BODY_WINDOW), ("mid", 4, 32768, BODY_WINDOW),
                    ("long", 3, 49152, BODY_WINDOW)),
     "shape_leaf_stiffness": (("limp", 1, 16384, BODY_WINDOW), ("soft", 1, 24576, BODY_WINDOW),
@@ -277,8 +301,10 @@ def _v0_1_loci():
         _master(0x10B, "flower_signal", "age_timer", 21, 0),
         _master(0x10C, "flower_signal", "cold_repressor", 20, 1),
         L(0x10D, "flower_signal", "tf", 0x0D, out=19),
-        _master(0x10E, "cold_repressor", "dormancy_keeper", 22, 0),
-        _master(0x10F, "cold_repressor", "temperature", 30, 1),
+        # Cold and rest let the bulb flower: the repressor falls while it sleeps, and warmth alone keeps it up.
+        # The ``temperature`` species rises with warmth.
+        _master(0x10E, "cold_repressor", "dormancy_keeper", 22, 1),
+        _master(0x10F, "cold_repressor", "temperature", 30, 0),
         L(0x110, "cold_repressor", "tf", 0x0D, out=20),
         _master(0x111, "senescence", "age_timer", 21, 0),
         _master(0x112, "senescence", "ethylene", 11, 0),
@@ -321,6 +347,7 @@ def _v0_1_loci():
         L(0x30E, "rec_phy_rfr", "rec", 0x01, channel=7, species=33, gain=(2048, 6144)),
         L(0x30F, "rec_blue", "rec", 0x01, channel=8, species=34, gain=(2048, 6144)),
         L(0x310, "rec_uv", "rec", 0x01, channel=9, species=35, gain=(2048, 6144)),
+        L(0x311, "pig_l", "pig", 0x00, **{"class": 4}),
     ]
     immunity = (("r0", "salicylate", 12, 0), ("r1", "salicylate", 12, 0),
                 ("r2", "jasmonate", 13, 1), ("r3", "jasmonate", 13, 1))
@@ -329,8 +356,10 @@ def _v0_1_loci():
         loci.append(L(ident, f"cis_imm_{name}_by_{source}", "cis", 0x08, founder={"src": src}, mode=0))
         loci.append(L(ident + 1, f"imm_{name}", "imm", 0x18, MASKS["live"], **{"class": cls}))
         ident += 2
-    for offset, name in enumerate(("i", "c", "r", "g")):
-        loci.append(L(0x408 + offset, f"pig_{name}", "pig", 0x00, **{"class": offset}))
+    # The skin's colour genes do not travel together: L (the last step to red) is on the fourth pair and R on the
+    # seventh, as in the onion, with G beside R.
+    for ident, name, cls in ((0x408, "i", 0), (0x409, "c", 1), (0x60F, "r", 2), (0x610, "g", 3)):
+        loci.append(L(ident, f"pig_{name}", "pig", 0x00, **{"class": cls}))
     for index in range(4):
         loci.append(L(0x40C + index, f"te_{index}", "te", 0x10))
     for index, target in enumerate((6, 7, 8, 9, 10, 11, 14, 17)):
@@ -373,6 +402,8 @@ def _v0_1_loci():
                       weight=0, curiosity=0))
     for ident, name, trait, box in BEARD_LOCI:
         loci.append(L(ident, name, "shape", 0x01, trait=trait, window=0, value=box))
+    for ident, name, trait in GROWTH_LOCI:
+        loci.append(L(ident, name, "shape", 0x01, trait=trait, window=0))
     return tuple(loci)
 
 
@@ -470,14 +501,15 @@ def _rep(value, count):
 
 # The fixture pool, literally: locus -> [(name, freq, body, window), ...].
 _CLOCK_TF_W = [0, 512, 64, 0, 0]
+_CLOCK_PROD = 25600
 _LEX_A = [160] * 9
 _LEX_B = [96] * 9
 
 
 def _clock_tf(out):
-    return [("early", 1, [out, 49152, 4681, -8192, 16384], _CLOCK_TF_W),
-            ("mid", 2, [out, 49152, 4096, -8192, 16384], _CLOCK_TF_W),
-            ("late", 1, [out, 49152, 3641, -8192, 16384], _CLOCK_TF_W)]
+    return [("early", 1, [out, _CLOCK_PROD, 3648, -8192, 16384], _CLOCK_TF_W),
+            ("mid", 2, [out, _CLOCK_PROD, 3520, -8192, 16384], _CLOCK_TF_W),
+            ("late", 1, [out, _CLOCK_PROD, 3392, -8192, 16384], _CLOCK_TF_W)]
 
 
 def _clock_cis(src):
@@ -636,7 +668,8 @@ def _v1_alleles(locus, entry):
         return {"pig_i": [("coloured", 3, [0, 0], [0, 0]), ("inhibitor", 1, [0, 1], [0, 0])],
                 "pig_c": [("c_on", 3, [1, 1], [0, 0]), ("c_off", 1, [1, 0], [0, 0])],
                 "pig_r": [("red", 1, [2, 1], [0, 0]), ("yellow", 1, [2, 0], [0, 0])],
-                "pig_g": [("golden", 1, [3, 1], [0, 0]), ("shallot", 1, [3, 0], [0, 0])]}[name]
+                "pig_g": [("golden", 1, [3, 1], [0, 0]), ("shallot", 1, [3, 0], [0, 0])],
+                "pig_l": [("l_on", 7, [4, 1], [0, 0]), ("l_off", 1, [4, 0], [0, 0])]}[name]
     if kind == "te":
         return FIXTURE_POOL[17]
     if kind == "load":
@@ -650,9 +683,10 @@ def _v1_alleles(locus, entry):
     if kind == "lex":
         return _lex_alleles(fields["offset"], 3, 1)
     table = BEARD_ALLELES if name in BEARD_ALLELES else BODY_ALLELES if name in BODY_ALLELES else None
-    if table is not None:
+    grown = _growth_alleles(name) if name in GROWN else None
+    if table is not None or grown is not None:
         trait = fields["trait"]
-        return [(label, freq, [trait, value, 0], [0, window, 0]) for label, freq, value, window in table[name]]
+        return [(label, freq, [trait, value, 0], [0, window, 0]) for label, freq, value, window in grown or table[name]]
     return _rule_alleles(locus, entry)
 
 

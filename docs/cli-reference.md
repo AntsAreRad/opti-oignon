@@ -178,7 +178,19 @@ browser or another `oo` command on that server loses it when it stops.
 oo code                                   # the current folder, from a menu
 oo code --plain                           # straight to the prompt
 oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
+oo code --empty                           # from nothing, in an empty workspace
 ```
+
+As you type, what the line could become stands under it: the commands after a
+`/`, the skills after `/skill`, the levels after `/think`, or the end of an
+earlier task. The right arrow takes the first, Tab goes through them.
+
+With `--empty` nothing of yours is copied. `/open` shows what the agent made in
+your file explorer, to take from it what you like, and `/apply` writes what stands
+in the agent's own folder there to a new one in `~/oo-code`, which is removed at the
+end if nothing was written in it. A file made beside that folder is named, not
+written: take it from `/open`. A check kept in the app is not run on an empty start.
+`/open` and the rows under the line come with the native program.
 
 | Option | Description |
 |--------|-------------|
@@ -191,11 +203,13 @@ oo code "Add a test for the parser" --dir ~/projects/tool --check "pytest -q"
 | `--verify` | Check each result with a second pass |
 | `--think LEVEL` | How long the model may think before each reply: `off`, `low`, `medium` (default) or `high` |
 | `--all` | Copy the files git ignores too; they are left out otherwise, and said to be |
+| `--empty` | Start from nothing, in an empty workspace |
 
 | Command | Description |
 |---------|-------------|
 | `/diff` | Show what changed since the folder was copied, or last written |
 | `/apply` | Show it, then write it to your folder if you say yes |
+| `/open` | Open the copy in your file explorer, after a yes: a file the agent made may run when it is opened |
 | `/plan TASK` | Read and propose how to do the task; nothing can be written or run |
 | `/go` | Do the last plan |
 | `/continue [MORE]` | Go on from where the last task stopped before its end, in a new conversation, with the same copy; `MORE` is added to the task |

@@ -8,9 +8,11 @@
 	import DrawnSquare from './DrawnSquare.svelte';
 	import PictureButton from '$lib/ds/PictureButton.svelte';
 	import Sprite from './Sprite.svelte';
+	import Strip from './Strip.svelte';
 	import type { HomeSheet, Plot } from '$lib/garden/homeSheet';
 	import { place } from '$lib/garden/place';
 	import { asleepAt } from '$lib/garden/specimens';
+	import { strip } from '$lib/garden/strips';
 	import { openPalette } from '$lib/stores/palette';
 	import { componionShown } from '$lib/stores/preferences';
 
@@ -45,7 +47,7 @@
 {#if sheet.stage && $componionShown}
 	<div class="oo-home-stage" data-grounded={plot ? 'true' : undefined} use:place={sheet.stage}>
 		<PictureButton label="Search" popup="dialog" on:click={() => openPalette()}>
-			<Sprite name={asleep ? 'pepin_asleep' : 'pepin'} />
+			<Strip played={strip('gnome', asleep ? 'sleep' : 'stand')} />
 		</PictureButton>
 	</div>
 {/if}
@@ -88,17 +90,17 @@
 		justify-content: center;
 		pointer-events: none;
 	}
-	/* The componion on its ground, at the drawing's own measures: 69 and 60 drawn pixels from the top and the right. */
+	/* The componion on its ground, at the drawing's own measures: 74 and 63 drawn pixels from the top and the right. */
 	.oo-home-stage[data-grounded] {
 		align-items: flex-start;
 		justify-content: flex-end;
-		padding: 138px 120px 0 0;
+		padding: 148px 126px 0 0;
 	}
 	@media (prefers-reduced-motion: no-preference) {
-		.oo-home-stage :global(button img) {
+		.oo-home-stage :global(button .oo-strip) {
 			transition: transform 160ms ease;
 		}
-		:global(html:not(.oo-reduce-motion)) .oo-home-stage :global(button:hover img) {
+		:global(html:not(.oo-reduce-motion)) .oo-home-stage :global(button:hover .oo-strip) {
 			transform: translateY(-4px);
 		}
 	}

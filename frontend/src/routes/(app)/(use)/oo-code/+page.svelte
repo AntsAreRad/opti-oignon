@@ -37,7 +37,7 @@
 	let kept: SandboxSavedInfo[] = [];
 
 	$: models = [{ value: '', label: "The app's choice" }, ...$availableModels.map((one) => ({ value: one.name, label: one.name }))];
-	$: command = `oo code${folder.trim() ? ` --dir ${/^[\w./~-]+$/.test(folder.trim()) ? folder.trim() : `'${folder.trim().replace(/'/g, "'\\''")}'`}` : ''}`;
+	$: command = `oo code${folder.trim() ? ` --dir ${/^[\w./~-]+$/.test(folder.trim()) ? folder.trim() : `'${folder.trim().replace(/'/g, "'\\''")}'`}` : ' --empty'}`;
 
 	async function load() {
 		try {
@@ -99,10 +99,11 @@
 		<div class="oo-term">
 			<div>
 				<form class="oo-term-open" on:submit|preventDefault={open}>
-					<Input label="The project's folder" placeholder="/home/you/project" bind:value={folder} />
-					{#if opens}<Button type="submit" variant="primary" loading={opening} disabled={!folder.trim()}>Open oo code</Button>{/if}
+					<Input label="The project's folder" hint="Leave it empty to start from nothing." placeholder="/home/you/project" bind:value={folder} />
+					{#if opens}<Button type="submit" variant="primary" loading={opening}>Open oo code</Button>{/if}
 				</form>
 				<p class="oo-term-note">{opens ? 'Or type' : 'On the PC, type'} <code>{command}</code></p>
+				{#if !folder.trim()}<p class="oo-term-note">It works in an empty workspace, closed on itself. There, <code>/open</code> shows what it made in your file explorer, to take what you like; <code>/apply</code> writes what is in the agent's folder to a new one in <code>~/oo-code</code>.</p>{/if}
 				{#if refused}<InlineError message={refused} />{/if}
 
 				<h2>How it starts</h2>

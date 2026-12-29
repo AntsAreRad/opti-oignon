@@ -49,6 +49,16 @@ export const SHEETS = {
 			cheer: [6, 8, 90]
 		}
 	},
+	/** The componion at Home's size (scripts/allium_author_specimen.py): its first frame is `pepin`, or `pepin_asleep`. */
+	gnome: {
+		w: 90,
+		h: 144,
+		cols: 12,
+		rows: {
+			stand: [0, 12, 230],
+			sleep: [1, 12, 420]
+		}
+	},
 	beetle: {
 		w: 32,
 		h: 19,

@@ -9,7 +9,8 @@
 //!    id: dose 1 keeps the allele as it is; dose 2 combines by the locus's
 //!    mode -- DOM_MAX keeps the allele with the larger (strength, body bytes)
 //!    key, ADD floors the mean of every field that is not structural,
-//!    LOAD_REC emits a load row only when both alleles carry the load;
+//!    LOAD_REC emits a load row only when no allele present is clean, so a
+//!    load left alone by a lost homolog shows;
 //! 4. edges: for each gene, the union of the CIS loci in its promoters on the
 //!    homologs where it is present, in ascending CIS locus id, each combined
 //!    by its own mode as in step 3;
@@ -224,8 +225,8 @@ pub fn compile_genome(data: &[u8], lawview: &View, law_digest: &str) -> Result<(
             continue;
         }
         let values = combine(locus.kind, locus.mode(), &alleles)?;
-        let both_loaded = alleles.len() == 2 && alleles.iter().all(|(fields, _)| fields.get(1).is_some_and(|effect| *effect > 0));
-        let loaded = if locus.kind == g::KIND_LOAD && both_loaded { Some(values.clone()) } else { None };
+        let unmasked = alleles.iter().all(|(fields, _)| fields.get(1).is_some_and(|effect| *effect > 0));
+        let loaded = if locus.kind == g::KIND_LOAD && unmasked { Some(values.clone()) } else { None };
         let mut edges: Vec<(i64, Vec<i64>)> = Vec::with_capacity(occurrences.len());
         for (cis_id, found) in &occurrences {
             let cis_locus = lawview.loci.get(cis_id).ok_or_else(compile_panic)?;
