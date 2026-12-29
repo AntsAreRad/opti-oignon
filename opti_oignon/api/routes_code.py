@@ -131,10 +131,10 @@ def execute_code(request: CodeExecuteRequest) -> dict:
 
 @router.post("/blocks", response_model=CodeBlocksResponse)
 def extract_code_blocks(request: CodeBlocksRequest) -> dict:
-    """Extract code blocks from text (LLM response). Returns {blocks: [...]}."""
+    """Extract the blocks of a text (LLM response) that a reader may run. Returns {blocks: [...]}."""
     _check_available()
 
-    blocks = code_executor.extract_code_blocks(request.text)
+    blocks = code_executor.extract_code_blocks(request.text, code_executor.SUPPORTED_LANGUAGES)
     return CodeBlocksResponse(
         blocks=[
             CodeBlockInfo(

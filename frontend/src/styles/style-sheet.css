@@ -1083,6 +1083,18 @@
 		line-height: 1.05;
 		white-space: nowrap;
 	}
+	/* A long title goes to a second line, and never under the drawing beside it. */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-space='workshop'] .oo-hub-title {
+		padding-top: var(--oo-space-5);
+		white-space: normal;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-space='workshop'] .oo-title-aside {
+		display: inline-block;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > :is(.oo-hub-said, .oo-parts, .oo-sec-grade, .oo-reach) {
+		max-width: none;
+		margin: 14px 16px;
+	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub > .oo-hub-head > .oo-hub-search {
 		flex: 0 1 285px;
 		min-width: 0;
@@ -1165,6 +1177,10 @@
 		justify-content: center;
 		gap: 4px;
 		padding: 16px;
+	}
+	/* A row much taller than a square is read from its top. */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] #oo-set-appearance-theme:has(.oo-own) > .oo-card > .oo-panel-header {
+		justify-content: flex-start;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub[data-listed] .oo-set-group > .oo-card > .oo-panel-header > .oo-panel-header-text {
 		flex: none;

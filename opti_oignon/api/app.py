@@ -66,6 +66,7 @@ from .routes_memory import memories_router
 from .routes_memory import router as memory_router
 from .routes_model_lifecycle import router as model_lifecycle_router
 from .routes_models import router as models_router
+from .routes_mycelium import router as mycelium_router
 from .routes_network import router as network_router
 from .routes_note_actions import note_actions_router
 from .routes_note_updates import note_updates_router
@@ -73,6 +74,7 @@ from .routes_notes import notes_router
 from .routes_notes_attachments import notes_attachments_router
 from .routes_notes_caption import notes_caption_router
 from .routes_notes_transcription import notes_transcription_router
+from .routes_oo_code import router as oo_code_router
 from .routes_pending_writes import pending_writes_router
 from .routes_performance import router as performance_router
 from .routes_pipelines import router as pipelines_router
@@ -98,6 +100,7 @@ from .routes_telemetry import router as telemetry_router
 from .routes_tuner import router as tuner_router
 from .routes_users import router as users_router
 from .routes_vision import router as vision_router
+from .routes_workspace_inside import router as workspace_inside_router
 from .routes_writing import router as writing_router
 
 logger = logging.getLogger(__name__)
@@ -481,6 +484,8 @@ app.include_router(exec_pipelines_router)
 app.include_router(smart_routing_router)
 app.include_router(feedback_router)
 app.include_router(projects_router)
+app.include_router(mycelium_router)
+app.include_router(oo_code_router)
 app.include_router(writing_router)
 app.include_router(running_router)
 app.include_router(prompt_router)
@@ -492,6 +497,7 @@ app.include_router(benchmark_dashboard_router)
 app.include_router(network_router)
 app.include_router(performance_router)
 app.include_router(sandbox_router)
+app.include_router(workspace_inside_router)
 app.include_router(coding_router)
 app.include_router(search_router)
 app.include_router(system_presets_router)

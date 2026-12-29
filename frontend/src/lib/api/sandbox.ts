@@ -127,7 +127,19 @@ export async function previewSandboxFile(
 	sessionId: string,
 	path: string
 ): Promise<SandboxPreviewResponse> {
-	return apiGet(`/api/sandbox/preview/${sessionId}/${path}`);
+	return apiGet(`/api/sandbox/preview/${encodeURIComponent(sessionId)}/${path.split('/').map(encodeURIComponent).join('/')}`);
+}
+
+/** A picture of the workspace, as an address an image can show; refused (415) for what is no picture. */
+export async function readPicture(sessionId: string, path: string): Promise<string> {
+	const inPath = path.split('/').map(encodeURIComponent).join('/');
+	const held = await apiGet<{ kind: string; data: string }>(`/api/sandbox/${encodeURIComponent(sessionId)}/picture/${inPath}`);
+	return `data:${held.kind};base64,${held.data}`;
+}
+
+/** Open the workspace's folder in this PC's own file explorer. */
+export async function exploreWorkspace(sessionId: string): Promise<{ opened: boolean }> {
+	return apiPost(`/api/sandbox/${encodeURIComponent(sessionId)}/explore`);
 }
 
 /** Download an approved file from the sandbox (binary). */

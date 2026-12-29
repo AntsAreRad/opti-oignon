@@ -98,6 +98,8 @@ _HASH_LIKE = frozenset({".sh", ".bash", ".yml", ".yaml", ".toml", ".cfg",
                         ".ini"})
 # Rust is none of the above: see ``rust_tokens``.
 _RUST_LIKE = frozenset({".rs"})
+# A picture is one by its first bytes, never by its name alone.
+_PNG = b"\x89PNG\r\n\x1a\n"
 
 # Decorator attributes that mark a function as a web route handler. Its
 # docstring is published in the generated API schema, so it is not free.
@@ -1326,13 +1328,34 @@ def _blob_at(base_ref, path):
         raise BaseUnreadable(f"git could not list it at {base_ref}")
     if not listed.stdout:
         return None
-    result = subprocess.run(
-        ["git", "show", f"{base_ref}:{path}"],
-        capture_output=True, text=not rust, check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "show", f"{base_ref}:{path}"],
+            capture_output=True, text=not rust, check=False,
+        )
+    except UnicodeDecodeError as exc:
+        raise BaseUnreadable(f"it is no text at {base_ref}") from exc
     if result.returncode != 0:
         raise BaseUnreadable(f"git could not read it at {base_ref}")
     return rust_text(result.stdout) if rust else result.stdout
+
+
+def _is_redrawn(base_ref, path):
+    """Whether ``path`` is a picture here and at ``base_ref``: it holds no
+    source to compare. Anything else, a text named as a picture included, is
+    read and judged as every file is."""
+    if Path(path).suffix != ".png":
+        return False
+    try:
+        if not Path(path).read_bytes().startswith(_PNG):
+            return False
+    except OSError:
+        return False
+    held = subprocess.run(
+        ["git", "show", f"{base_ref}:{path}"],
+        capture_output=True, check=False,
+    )
+    return held.returncode == 0 and held.stdout.startswith(_PNG)
 
 
 def _worktree_text(path):
@@ -1357,8 +1380,11 @@ def main(argv=None):
     unjudged = []
     renamed = []
     unread = []
-    examined = compared = new = 0
+    examined = compared = new = redrawn = 0
     for path in paths:
+        if _is_redrawn(base_ref, path):
+            redrawn += 1
+            continue
         try:
             before = _blob_at(base_ref, path)
         except BaseUnreadable as exc:
@@ -1413,6 +1439,7 @@ def main(argv=None):
         print(
             "comment-only guard: "
             f"{compared} changed file(s) compared, {new} new; "
+            f"{redrawn} picture(s) redrawn, not compared; "
             f"{examined - len(unjudged)} of {examined} file(s) shed "
             "nomenclature within an unchanged executable shape, a proven "
             "string purge, a proven rename or a proven line purge "

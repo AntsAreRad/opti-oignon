@@ -17,7 +17,8 @@
  *
  * The Sheet style has a day and a night palette of its own (sheet-day.css,
  * sheet-night.css): the same roles, read by the same derivation. High
- * contrast is one palette for both styles.
+ * contrast is one palette for both styles, and so is the other night
+ * (night-nord.css), worn when the root names it.
  *
  * Two tokens differ with the palette's scheme, the accent fill's hover and
  * the veil behind a dialog; each palette gives them in the rule after the
@@ -46,6 +47,8 @@
 @import './sheet-day.css';
 @import './sheet-night.css';
 @import './accents.css';
+@import './night-nord.css';
+@import './own-theme.css';
 @import './density.css';
 
 [data-oo-theme] {
@@ -79,6 +82,10 @@
 	--oo-bd-strong: var(--oo-role-rule);
 	--oo-edge: var(--oo-role-edge);
 	--oo-focus-ink: var(--oo-role-primary-ink);
+	/* What a theme of the reader's own colours besides its roles (own-theme.css). */
+	--oo-own-titles: var(--oo-role-text);
+	--oo-own-heads: var(--oo-role-text);
+	--oo-own-here: var(--oo-role-surface-2);
 
 	/* -- Accent: the fill, and the inks -- */
 	--oo-acc-fill: var(--oo-role-primary);
@@ -93,6 +100,24 @@
 	/* The tin tag of a failed step's plant, and the straw that plant is drawn in. */
 	--oo-machine: var(--oo-role-machine);
 	--oo-dried: var(--oo-role-dried);
+	/* What shares a context window: four hues told apart by every reader, always beside their names and figures. */
+	--oo-part-1: var(--oo-role-part-1);
+	--oo-part-2: var(--oo-role-part-2);
+	--oo-part-3: var(--oo-role-part-3);
+	--oo-part-4: var(--oo-role-part-4);
+	--oo-part-free: var(--oo-role-text-muted);
+	/* The mycelium: one earth, paler as the thread is finer. Its links and its way home wear the parts' hues. */
+	--oo-myc-deep: color-mix(in srgb, var(--oo-role-stop-ink) 20%, var(--oo-role-dried));
+	--oo-myc-cord: color-mix(in srgb, var(--oo-myc-deep) 86%, var(--oo-role-bg));
+	--oo-myc-thin: color-mix(in srgb, var(--oo-myc-deep) 66%, var(--oo-role-bg));
+	--oo-myc-fine: color-mix(in srgb, var(--oo-myc-deep) 50%, var(--oo-role-bg));
+	--oo-myc-hair: color-mix(in srgb, var(--oo-myc-deep) 28%, var(--oo-role-bg));
+	--oo-myc-faint: color-mix(in srgb, var(--oo-myc-deep) 18%, var(--oo-role-bg));
+	--oo-myc-names: var(--oo-part-3);
+	--oo-myc-named: var(--oo-part-2);
+	--oo-myc-route: var(--oo-part-1);
+	--oo-myc-tip: var(--oo-role-surface);
+	--oo-myc-ring: var(--oo-role-text);
 	--oo-acc-50: var(--oo-role-on-primary);
 	--oo-acc-100: var(--oo-role-tint-1);
 	--oo-acc-200: var(--oo-role-tint-1);

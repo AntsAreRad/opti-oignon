@@ -10,6 +10,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import PageParts from '$lib/components/settings/PageParts.svelte';
 	import BenchmarkPage from '$lib/components/panels/BenchmarkPage.svelte';
 	import BenchmarkRunDrawer from '$lib/components/panels/benchmark/BenchmarkRunDrawer.svelte';
 	import { benchmarkTab, tabAddress, type BenchmarkTab } from '$lib/benchmark/tab';
@@ -29,10 +30,11 @@
 </script>
 
 <svelte:head>
-	<title>Benchmarks</title>
+	<title>Speed test</title>
 </svelte:head>
 
 <div class="oo-bench-page">
+	<div class="oo-bench-parts"><PageParts section="models" current="speed" /></div>
 	<BenchmarkPage {tab} on:change={(event) => showTab(event.detail)} />
 </div>
 
@@ -42,5 +44,8 @@
 	.oo-bench-page {
 		height: 100%;
 		overflow-y: auto;
+	}
+	.oo-bench-parts {
+		padding: var(--oo-space-6) var(--oo-space-5) 0;
 	}
 </style>

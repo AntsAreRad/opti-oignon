@@ -1,7 +1,7 @@
 <!--
   ConversationDefaults.svelte
-  The system preset and configuration groups (Workshop > Models and
-  inference, Workshop > Backup), and the retired defaults group.
+  The system preset and configuration groups (Workshop > Models,
+  Workshop > Devices and copies), and the retired defaults group.
 
   This is where the legacy "Quick" tab content now lives (spec 5.5: the
   default model, temperature, code execution, memory injection and the

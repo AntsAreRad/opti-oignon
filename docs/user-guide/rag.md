@@ -33,7 +33,7 @@ The answer names the project's passages it was given.
 
 ## Creating a collection
 
-1. Open **Workshop > Knowledge > Knowledge base**
+1. Open **Memory > Add files and settings**
 2. Under **Create Collection**, name the collection
 3. Click **Create**
 

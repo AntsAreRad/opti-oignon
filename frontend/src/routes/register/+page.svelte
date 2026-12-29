@@ -3,7 +3,7 @@
   Shown when multi-user mode is active and registration is enabled: the
   first account of an install with none, or any where the configuration
   opens registration in Daily mode. Past it, the owner adds accounts in the
-  Workshop (Security > Authentication mode).
+  Workshop (Safety > Authentication mode).
   Redirects to /chat after a successful registration.
 
   Theme parity (spec 12.3): like login, this page renders outside AppShell
@@ -104,7 +104,7 @@
 				<EnrolSecondFactor {enrolment} on:done={() => goto('/')} on:restart={() => goto('/login')} />
 			{:else if registrationDisabled}
 				<div class="oo-auth-error" role="alert">
-					Registration is closed: the platform's owner adds accounts, in Workshop > Security > Authentication mode.
+					Registration is closed: the platform's owner adds accounts, in Workshop > Safety > Authentication mode.
 				</div>
 			{:else}
 				{#if errorMsg}

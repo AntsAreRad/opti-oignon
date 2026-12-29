@@ -3,7 +3,7 @@
  * quality), the models installed, how the last read went, and each role's
  * last failed save.
  *
- * Model assignment (Workshop > Models and inference) renders from this
+ * Model assignment (Workshop > Models) renders from this
  * store, so each of its states can be drawn: a read under way, a read that
  * failed and why, a read that found no role, and a save the server refused,
  * shown under its own role. A failed read is never shown as an empty list.

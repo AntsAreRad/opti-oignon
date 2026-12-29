@@ -1,7 +1,8 @@
 /**
  * The garden's drawings the app serves (static/garden): one pixel in the
- * file for one drawn pixel, the same size by day and by night. The night
- * files carry a light rim, so a dark drawing stands on a dark ground.
+ * file for one drawn pixel, the same size by day and by night. By night
+ * nothing is drawn around them: the black beasts and seeds are a little
+ * lighter themselves.
  */
 export const SPRITES = {
 	allium: [72, 130],

@@ -25,7 +25,7 @@
 
 	const foot = atFoot(GARDEN[seasonOf(new Date())].extras);
 	const TABS: { id: InspectorTab; label: string }[] = [
-		{ id: 'artifacts', label: 'Artifacts' },
+		{ id: 'artifacts', label: 'Made here' },
 		{ id: 'code', label: 'Code' },
 		{ id: 'memory', label: 'Memory' },
 		{ id: 'context', label: 'Context' },

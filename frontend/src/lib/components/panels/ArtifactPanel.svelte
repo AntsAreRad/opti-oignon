@@ -4,6 +4,7 @@
   Artifact list, content view, download, deletion.
 -->
 <script lang="ts">
+	import ArtifactView from './ArtifactView.svelte';
 	import Sprite from '$lib/components/sheet/Sprite.svelte';
 	import { drawings, style } from '$lib/stores/preferences';
 	import { onMount } from 'svelte';
@@ -162,7 +163,7 @@
 						<div class="w-5 h-5 border-2 border-surface-600 border-t-accent-400 rounded-full animate-spin" />
 					</div>
 				{:else}
-					<pre class="text-xs font-mono text-surface-300 bg-surface-900 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap break-words border border-surface-800"><code>{selectedArtifact.content}</code></pre>
+					<ArtifactView artifact={selectedArtifact} conversation={$activeConversationId ?? ''} />
 				{/if}
 			</div>
 		{:else if artifacts.length === 0}
@@ -170,8 +171,8 @@
 				{#if $style === 'sheet' && $drawings === 'all'}<Sprite name="feather" />{:else}<svg class="w-8 h-8 text-surface-600 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
 					<path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
 				</svg>{/if}
-				<p class="text-sm text-surface-500">No artifacts yet</p>
-				<p class="text-xs text-surface-600 mt-1">Artifacts appear when the LLM generates code or structured content.</p>
+				<p class="text-sm text-surface-500">Nothing made here yet</p>
+				<p class="text-xs text-surface-600 mt-1">The pages, drawings, tables and code the model writes in this chat appear here.</p>
 			</div>
 		{:else}
 			<!-- Artifact list -->

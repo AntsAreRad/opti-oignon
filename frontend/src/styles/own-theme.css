@@ -1,0 +1,21 @@
+/*
+ * own-theme.css -- what a theme of the reader's own paints besides its roles: the second half of a title, the heads of
+ * what follows, and where the reader is in the menu. Its colours are worked out by lib/theme/own.ts and set on the
+ * root by the theme path; none stands here.
+ */
+
+:root[data-oo-colours="own"][data-oo-theme][data-oo-style] :is(.oo-title-aside, .oo-home-date) {
+	color: var(--oo-own-titles);
+}
+:root[data-oo-colours="own"][data-oo-theme][data-oo-style] :is(h2, h3) {
+	color: var(--oo-own-heads);
+}
+:root[data-oo-colours="own"][data-oo-theme][data-oo-style] .oo-nav-link:is([aria-current="page"], [data-state="section"]),
+:root[data-oo-colours="own"][data-oo-theme][data-oo-style] .oo-sidebar .oo-space-switch .oo-btn[data-variant="ghost"][aria-pressed="true"] {
+	background-color: var(--oo-own-here);
+	color: var(--oo-fg-primary);
+}
+/* The paper has a colour of its own, which would hide the ground that was picked. */
+:root[data-oo-colours="own"][data-oo-theme][data-oo-style] .oo-shell {
+	background-image: none;
+}

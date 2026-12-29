@@ -696,6 +696,8 @@ class SandboxConfig:
         "/usr", "/bin", "/lib", "/lib64",
         "/etc/ld.so.cache", "/etc/alternatives",
         "/etc/python3", "/etc/localtime", "/etc/ssl/certs",
+        # What R reads at its start; its site files may hold a password, and stay out
+        "/etc/R/Renviron", "/etc/R/ldpaths",
     ])
     bwrap_never_bind: list[str] = field(default_factory=list)
     disable_web_search_in_sandbox: bool = False
@@ -4488,6 +4490,22 @@ class SandboxManager:
         return files
 
     # -- File preview, approval, and copy-out --
+
+    def read_bytes(self, session_id: str, path: str, most: int) -> bytes | None:
+        """The whole file, read as ``preview_file`` reads its own; None over ``most`` bytes. ``ValueError`` as there."""
+        workspace = self._get_active_workspace(session_id)
+        valid, resolved, err = validate_sandbox_path(workspace, path)
+        if not valid:
+            raise ValueError(f"Invalid path: {err}")
+        root = os.path.realpath(workspace)
+        try:
+            fd = _open_beneath(root, os.path.relpath(resolved, root))
+        except OSError as exc:
+            raise ValueError(f"{_why_not_read(exc)}: {path}") from None
+        # One byte past the cap is asked for: a file that grows under the read is refused too.
+        with open(fd, "rb") as held:
+            read = held.read(most + 1)
+        return None if len(read) > most else read
 
     def preview_file(
         self,

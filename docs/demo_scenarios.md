@@ -57,7 +57,7 @@ This scenario walks through evaluating your models and comparing their performan
 
 7. **Export** — A completed run's results export as JSON or CSV from the Run tab.
 
-8. **Configure model roles** — Roles are assigned in **Workshop > Models and inference > Model assignment**. Assign models to roles:
+8. **Configure model roles** — Roles are assigned in **Workshop > Models > Model assignment**. Assign models to roles:
    - **Primary** — Default model for general use
    - **Fast** — Quick model for simple queries
    - **Quality** — Best model for complex tasks
@@ -119,11 +119,11 @@ This scenario demonstrates using benchmarks to make an informed model selection 
 
 ### Steps
 
-1. **Run a baseline** — Go to **Workshop > Benchmarks**, Run tab. Select every installed model and an evaluation profile. Run it and wait for completion.
+1. **Run a baseline** — Go to **Workshop > Models > Speed test**, Run tab. Select every installed model and an evaluation profile. Run it and wait for completion.
 
 2. **Record the run** — The run is saved to history automatically; note its id on the History tab.
 
-3. **Change model parameters** — Open **Workshop > Models and inference** and adjust the temperature of one model's profile (e.g., lower temperature for code tasks). Alternatively, pull a new model variant: `ollama pull qwen3-coder:30b-q4_0`.
+3. **Change model parameters** — Open **Workshop > Models** and adjust the temperature of one model's profile (e.g., lower temperature for code tasks). Alternatively, pull a new model variant: `ollama pull qwen3-coder:30b-q4_0`.
 
 4. **Run it again** — Run the same profile with the updated configuration.
 
@@ -131,7 +131,7 @@ This scenario demonstrates using benchmarks to make an informed model selection 
 
 6. **Check model trends** — The Trends tab shows a model's composite score over its runs.
 
-7. **Update model roles** — Based on the comparison, go to **Workshop > Models and inference > Model assignment** and update:
+7. **Update model roles** — Based on the comparison, go to **Workshop > Models > Model assignment** and update:
    - Assign the highest-scoring model to the "Quality" role
    - Assign the fastest model to the "Fast" role
    - Choose the best all-rounder for "Primary"
@@ -252,7 +252,7 @@ This scenario walks through the first-run experience with system presets.
 
 ### Steps
 
-1. **Fresh start** — If you have used the app before, go to Workshop > Backup > Configuration and click "Reset onboarding" to simulate a first run. Reload the page.
+1. **Fresh start** — If you have used the app before, go to Workshop > Devices and copies > Configuration and click "Reset onboarding" to simulate a first run. Reload the page.
 
 2. **Onboarding dialog** — The "Welcome to Opti-Oignon" dialog appears with:
    - The Opti-Oignon logo, on a flat tone, and Stop all in the dialog's head
@@ -267,16 +267,16 @@ This scenario walks through the first-run experience with system presets.
    - "Get started" button: it closes the dialog, and the application takes the preset without a reload (the chat's models and default model, the feature list and the chat's switches are read again); closing the dialog by Escape or its close button does the same
 
 4. **Verify configuration** — After applying:
-   - Go to Workshop > Models and inference > System preset: the active preset reads "Applied"
+   - Go to Workshop > Models > System preset: the active preset reads "Applied"
    - Feature toggles match the preset (e.g., Power enables cascading and speculative)
    - Default model is set to the largest/smallest model per strategy
 
-5. **Try different presets** — In Workshop > Models and inference > System preset, click "Apply" on another preset. Configs update live. Use the smoke test to verify: `bash scripts/smoke_test.sh`
+5. **Try different presets** — In Workshop > Models > System preset, click "Apply" on another preset. Configs update live. Use the smoke test to verify: `bash scripts/smoke_test.sh`
 
 ### What to verify
 
 - Onboarding overlay appears on first run
 - Model detection correctly identifies installed models
 - Preset apply updates all relevant YAML config files
-- Workshop > Models and inference reflects the applied preset
+- Workshop > Models reflects the applied preset
 - Skip button works (closes overlay without applying)

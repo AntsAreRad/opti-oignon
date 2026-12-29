@@ -21,17 +21,13 @@
 	import OnboardingOverlay from '$lib/components/ui/OnboardingOverlay.svelte';
 	import Toast from '$lib/ds/Toast.svelte';
 	import { initReducedMotion } from '$lib/stores/ui';
-	import { initPreferences } from '$lib/stores/preferences';
+	import { componionShown, initPreferences } from '$lib/stores/preferences';
 	import { initAuth, authLoading, currentUser, isSingleUserMode } from '$lib/stores/auth';
 	import { DESTINATIONS, spaceHome, visibleDestinations } from '$lib/nav/destinations';
 	import { destinationFor } from '$lib/nav/active';
 
 	/** Auth public routes that don't require login. */
 	const PUBLIC_ROUTES = ['/login', '/register'];
-
-	// The componion's own switch arrives with its page; until then its entry
-	// is not ready, and the visible list never names it.
-	const visibility = { componion: true };
 
 	// The appearance choices were applied before the first paint; this
 	// applies them again with the stores and follows the system from now on.
@@ -50,7 +46,7 @@
 	// belongs to, or the page's path when it belongs to none.
 	let announcement = '';
 	$: {
-		const destination = destinationFor(pathname, visibleDestinations(DESTINATIONS, visibility));
+		const destination = destinationFor(pathname, visibleDestinations(DESTINATIONS, { componion: $componionShown }));
 		announcement = `Navigated to ${destination ? destination.label : pathname}`;
 	}
 

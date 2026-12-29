@@ -16,18 +16,18 @@ import type { SpriteName } from './sprites';
  * A place of the app, or one of the three that are not a page of their own:
  * what is remembered, a new chat, and the last chat's pipelines.
  */
-type Leads = 'chats' | 'projects' | 'preferences' | 'status' | 'knowledge' | 'verify' | 'network' | 'security' | 'backup' | 'memory' | 'ask' | 'pipelines';
+type Leads = 'chats' | 'projects' | 'preferences' | 'status' | 'memory' | 'verify' | 'devices' | 'security' | 'remembered' | 'ask' | 'pipelines';
 
 export const DOORS: Partial<Record<SpriteName, Leads>> = {
-	worm: 'knowledge',
+	worm: 'memory',
 	ladybird: 'verify',
-	bumblebee: 'network',
-	mushroom: 'memory',
+	bumblebee: 'devices',
+	mushroom: 'remembered',
 	hedgehog: 'security',
 	robin: 'status',
 	s_ring: 'projects',
-	apple: 'backup',
-	s_apple: 'backup',
+	apple: 'devices',
+	s_apple: 'devices',
 	daisy: 'preferences',
 	s_daisy: 'preferences',
 	seeds: 'ask',
@@ -51,7 +51,7 @@ export interface Door {
 export function doorOf(sprite: SpriteName): Door | null {
 	const to = DOORS[sprite];
 	if (!to) return null;
-	if (to === 'memory') return { name: 'Memory', href: '/preferences?s=memory', then: null };
+	if (to === 'remembered') return { name: 'About you', href: '/preferences?s=memory', then: null };
 	if (to === 'ask') return { name: 'New chat', href: '/', then: 'ask' };
 	if (to === 'pipelines') return { name: 'Pipelines', href: '/chat', then: 'pipelines' };
 	const place = DESTINATIONS.find((one) => one.id === to);

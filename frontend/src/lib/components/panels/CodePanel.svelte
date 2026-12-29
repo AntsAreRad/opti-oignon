@@ -9,12 +9,10 @@
 	import { executeCode, extractCodeBlocks, whatRuns } from '$lib/api/code';
 	import { parseApiError } from '$lib/api/errorHandler';
 	import { updateSetting } from '$lib/api/settings';
-	import { runsAs, took } from '$lib/chat/runnable';
+	import { DETECT, runsAs, SAID, took, writtenIn } from '$lib/chat/runnable';
 	import { activeConversationId, messages } from '$lib/stores/conversations';
 	import { bringBack, codeBefore, codeDraft, takeCode } from '$lib/stores/codeDraft';
 	import type { CodeBlockInfo, CodeExecuteResponse } from '$lib/types';
-
-	const NAMES: Record<string, string> = { python: 'Python', r: 'R', bash: 'Bash' };
 
 	let languages: string[] = ['python'];
 	/** Whether the reader lets code run; off until they say so. */
@@ -26,9 +24,18 @@
 	let note = '';
 	let blocks: CodeBlockInfo[] = [];
 
-	$: options = languages.map((value) => ({ value, label: NAMES[value] ?? value }));
-	$: missing = !languages.includes($codeDraft.language);
-	$: canRun = enabled && !running && !missing && $codeDraft.code.trim().length > 0;
+	const named = (language: string) => SAID[language] ?? language;
+
+	/** The language the code runs as: the one chosen, or the one it is written in, null when that is not plain. */
+	$: detects = $codeDraft.language === DETECT;
+	$: language = detects ? writtenIn($codeDraft.code) : $codeDraft.language;
+	$: written = $codeDraft.code.trim().length > 0;
+	$: options = [
+		{ value: DETECT, label: detects && language ? `Detected: ${named(language)}` : 'Detect' },
+		...Object.keys(SAID).filter((value) => languages.includes(value)).map((value) => ({ value, label: named(value) }))
+	];
+	$: missing = language !== null && !languages.includes(language);
+	$: canRun = enabled && !running && !missing && language !== null && written;
 	/** The files a run made that are not shown as pictures. */
 	$: others = (result?.output_files ?? [])
 		.map((path) => path.split('/').pop() ?? path)
@@ -56,13 +63,13 @@
 	}
 
 	async function run() {
-		if (!canRun) return;
+		if (!canRun || language === null) return;
 		running = true;
 		result = null;
 		failure = '';
 		try {
 			// The run's pictures are kept by the conversation the panel is open on, and go with it.
-			result = await executeCode({ ...$codeDraft, conv_id: $activeConversationId ?? undefined });
+			result = await executeCode({ code: $codeDraft.code, language, conv_id: $activeConversationId ?? undefined });
 		} catch (error) {
 			failure = parseApiError(error, 'running the code').message;
 		} finally {
@@ -86,7 +93,7 @@
 	}
 
 	function take(block: CodeBlockInfo) {
-		takeCode({ code: block.code, language: runsAs(block.language) ?? 'python' });
+		takeCode({ code: block.code, language: runsAs(block.language) ?? DETECT });
 		blocks = [];
 	}
 
@@ -121,7 +128,7 @@
 			{#each blocks as block, index}
 				<li>
 					<button type="button" on:click={() => take(block)}>
-						<span>{index + 1}. {NAMES[runsAs(block.language) ?? ''] ?? block.language}</span>
+						<span>{index + 1}. {named(runsAs(block.language) ?? block.language)}</span>
 						<code>{block.code.trim().split('\n')[0]}</code>
 					</button>
 				</li>
@@ -143,7 +150,11 @@
 		<Button variant="ghost" size="sm" disabled={running} on:click={clear}>Clear</Button>
 		<span class="oo-code-note">Ctrl+Enter runs it, in the sandbox</span>
 	</div>
-	{#if missing}<p class="oo-code-note">{NAMES[$codeDraft.language] ?? $codeDraft.language} is not installed on this machine.</p>{/if}
+	{#if language === null && written}
+		<p class="oo-code-note">The language is not plain from the code. Choose it above.</p>
+	{:else if missing && language}
+		<p class="oo-code-note">The sandbox finds no {named(language)} on this machine.</p>
+	{/if}
 
 	<InlineError message={failure} />
 	{#if result}

@@ -1,6 +1,6 @@
 <!--
   NetworkReachability.svelte
-  The server's reachability, at the head of the Workshop's network page:
+  The server's reachability, on the Workshop's Safety page, beside what may go out:
   whether the inference server answers, how long it took, what waits in the
   offline queue, and the last error the server met. The status card in the
   sidebar says whether the backend is up; the detail lives here.

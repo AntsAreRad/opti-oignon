@@ -56,8 +56,8 @@ Check your available models:
 ollama list
 ```
 
-Once the app runs, the same is done from its interface: **Workshop > Models
-and inference > Installed models** downloads a model by its name, shows how
+Once the app runs, the same is done from its interface: **Workshop > Models >
+Installed models** downloads a model by its name, shows how
 far it is, updates it and deletes it.
 
 
@@ -104,7 +104,7 @@ A `.gguf` file runs in Opti-Oignon's own engine, built once with
 server, `llama-server`. Both use the ggml libraries that Ollama installs.
 Nothing is to be started by hand.
 
-1. In **Workshop**, **Models and inference**, **Installed models**, paste the
+1. In **Workshop**, **Models**, **Installed models**, paste the
    link to a `.gguf` file, such as one of Hugging Face's, and press
    **Download**. Or put a file you have in `~/models/gguf`.
 2. The file is in the list with the other models, marked "GGUF file". Press

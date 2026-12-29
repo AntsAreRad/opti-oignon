@@ -76,7 +76,7 @@ security checklist that verifies:
 
 Results are available at `GET /api/security/status` and displayed as
 the security grade in the sidebar's status card, which leads to
-**Workshop > Security**. That page opens on the grade: its letter, its
+**Workshop > Safety**. That page opens on the grade: its letter, its
 score and how many checks passed, and, behind a disclosure, every check
 with its points and its detail, whether sessions use httpOnly cookies,
 and the ten most recent security events, gathered by

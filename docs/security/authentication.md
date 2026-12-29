@@ -85,7 +85,7 @@ Registration makes the first account of an install that has none, in
 any mode: that account is the owner. Past it, registration is closed as
 shipped (`users.allow_registration: false` in `config/auth.yaml`; a key
 missing or not true or false reads closed), and the owner adds the
-other accounts under **Workshop > Security > Authentication mode**
+other accounts under **Workshop > Safety > Authentication mode**
 (`POST /api/auth/users`), which asks the owner's own password as the
 ceremonies do: a session alone makes no account. The owner also lists
 and removes accounts (`GET` and `DELETE /api/auth/users`) and reads the

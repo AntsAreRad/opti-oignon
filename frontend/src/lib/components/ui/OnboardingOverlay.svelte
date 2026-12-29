@@ -242,7 +242,7 @@
 						</ul>
 					{:else}
 						<p class="ob-note">
-							No models found. Pick Minimal, then add one in Workshop, under Models and inference.
+							No models found. Pick Minimal, then add one in Workshop, under Models.
 						</p>
 					{/if}
 				</div>

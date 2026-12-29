@@ -1,13 +1,15 @@
 /** The code in the Code panel: kept while the panel is closed, set by a reply's block that opens there. */
 import { get, writable } from 'svelte/store';
+import { DETECT } from '$lib/chat/runnable';
 import { beforeSignOut } from '$lib/stores/signOut';
 
 export interface CodeDraft {
 	code: string;
+	/** A language, or DETECT: read from the code itself. */
 	language: string;
 }
 
-const EMPTY: CodeDraft = { code: '', language: 'python' };
+const EMPTY: CodeDraft = { code: '', language: DETECT };
 
 export const codeDraft = writable<CodeDraft>({ ...EMPTY });
 

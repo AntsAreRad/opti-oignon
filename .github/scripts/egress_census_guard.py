@@ -312,6 +312,14 @@ EXEMPT = {
         "`oo code` asks 127.0.0.1 whether the platform's server answers, and becomes the project's own launcher, "
         "which starts it, when none does"
     ),
+    "opti_oignon/api/routes_oo_code.py": (
+        "the page of `oo code` opens this PC's own terminal on a folder the person named, running that client: a fixed "
+        "command, for the person at the PC alone, and no connection of its own"
+    ),
+    "opti_oignon/api/routes_workspace_inside.py": (
+        "a workspace's folder is opened in this PC's file explorer: a fixed command on a folder the sandbox manager "
+        "holds, for the person at the PC alone, and no connection of its own"
+    ),
     "opti_oignon/mycelium/pages.py": (
         "a document's reader is handed the file's bytes by a pipe and gives text back by another: the system's "
         "pdftotext in a namespace with no network, or page_reader.py, which opens no connection"

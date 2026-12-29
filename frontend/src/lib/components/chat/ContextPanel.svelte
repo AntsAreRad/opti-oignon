@@ -193,19 +193,19 @@
 					<div class="text-xs text-surface-500 font-medium">Budget Allocation</div>
 
 					<!-- Segmented bar -->
-					<div class="w-full h-3 rounded-full bg-surface-800 overflow-hidden flex">
+					<div class="w-full h-3 rounded-full overflow-hidden flex gap-0.5">
 						<div
-							class="h-full bg-[var(--oo-info)] transition-all"
+							class="h-full bg-[var(--oo-part-1)] transition-all"
 							style="width: {budget.system_ratio * 100}%"
 							title="System: {formatTokens(budget.system_prompt)}"
 						/>
 						<div
-							class="h-full bg-[var(--oo-success)] transition-all"
+							class="h-full bg-[var(--oo-part-2)] transition-all"
 							style="width: {budget.history_ratio * 100}%"
 							title="History: {formatTokens(budget.history)}"
 						/>
 						<div
-							class="h-full bg-[var(--oo-cat-purple)] transition-all"
+							class="h-full bg-[var(--oo-part-free)] transition-all"
 							style="width: {budget.generation_ratio * 100}%"
 							title="Response: {formatTokens(budget.reserved_for_response)}"
 						/>
@@ -215,21 +215,21 @@
 					<div class="space-y-1 text-xs">
 						<div class="flex items-center justify-between">
 							<span class="flex items-center gap-1.5">
-								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-info)]" />
+								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-part-1)]" />
 								<span class="text-surface-400">System</span>
 							</span>
 							<span class="text-surface-300 tabular-nums">{formatTokens(budget.system_prompt)} ({(budget.system_ratio * 100).toFixed(0)}%)</span>
 						</div>
 						<div class="flex items-center justify-between">
 							<span class="flex items-center gap-1.5">
-								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-success)]" />
+								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-part-2)]" />
 								<span class="text-surface-400">History</span>
 							</span>
 							<span class="text-surface-300 tabular-nums">{formatTokens(budget.history)} ({(budget.history_ratio * 100).toFixed(0)}%)</span>
 						</div>
 						<div class="flex items-center justify-between">
 							<span class="flex items-center gap-1.5">
-								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-cat-purple)]" />
+								<span class="inline-block w-2 h-2 rounded-sm bg-[var(--oo-part-free)]" />
 								<span class="text-surface-400">Response</span>
 							</span>
 							<span class="text-surface-300 tabular-nums">{formatTokens(budget.reserved_for_response)} ({(budget.generation_ratio * 100).toFixed(0)}%)</span>

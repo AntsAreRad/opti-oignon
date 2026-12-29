@@ -1,7 +1,8 @@
 <!--
   ThemeSwitcher.svelte
   Palette quick-switcher, in Preferences > Appearance. One click to move
-  between the palette choices ("Match system", day, night, high contrast),
+  between the palette choices ("Match system", day, night, Nord, the reader's
+  own theme, high contrast),
   plus the three density modes. Wired to the preferences store,
   which stores the choice and has the theme path apply it.
 
@@ -21,20 +22,26 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import Icon from '$lib/ds/Icon.svelte';
+	import { placed } from '$lib/placed';
+	import { own, variablesOf } from '$lib/theme/own';
 	import {
-		palette,
+		look,
 		density,
-		setPalette,
+		setLook,
 		setDensity,
-		CHOICES,
-		CHOICE_LABELS,
+		LOOKS,
+		lookLabels,
+		ownTheme,
 		DENSITIES,
 		DENSITY_LABELS,
-		type Choice,
+		type Look,
 		type Density
 	} from '$lib/stores/preferences';
 
 	let open = false;
+	$: made = $ownTheme ? own($ownTheme.picked) : null;
+	$: ownDark = made?.dark ?? true;
+	$: ownLook = variablesOf(made);
 	let triggerEl: HTMLButtonElement;
 	let menuEl: HTMLDivElement;
 	let itemEls: HTMLButtonElement[] = [];
@@ -42,12 +49,12 @@
 
 	// Flat list of focusable items in DOM order: palettes then densities.
 	$: items = [
-		...CHOICES.map((value) => ({ kind: 'palette' as const, value })),
+		...LOOKS.map((value) => ({ kind: 'palette' as const, value })),
 		...DENSITIES.map((value) => ({ kind: 'density' as const, value }))
 	];
 
 	function selectedIndex(): number {
-		const i = CHOICES.indexOf($palette);
+		const i = LOOKS.indexOf($look);
 		return i >= 0 ? i : 0;
 	}
 
@@ -75,7 +82,7 @@
 	function choose(index: number) {
 		const item = items[index];
 		if (!item) return;
-		if (item.kind === 'palette') setPalette(item.value as Choice);
+		if (item.kind === 'palette') setLook(item.value as Look);
 		else setDensity(item.value as Density);
 		closeMenu();
 	}
@@ -145,7 +152,7 @@
 		class="oo-ts-trigger"
 		aria-haspopup="true"
 		aria-expanded={open}
-		aria-label="Theme: {CHOICE_LABELS[$palette]}, density: {DENSITY_LABELS[$density]}"
+		aria-label="Theme: {$lookLabels[$look]}, density: {DENSITY_LABELS[$density]}"
 		title="Theme and density"
 		on:click={toggle}
 		on:keydown={onTriggerKeydown}
@@ -163,13 +170,13 @@
 			on:keydown={onMenuKeydown}
 		>
 			<p class="oo-ts-group-label" id="oo-ts-palette-label">Palette</p>
-			{#each CHOICES as p, i (p)}
+			{#each LOOKS as p, i (p)}
 				<button
 					bind:this={itemEls[i]}
 					type="button"
 					class="oo-ts-item"
 					role="menuitemradio"
-					aria-checked={$palette === p}
+					aria-checked={$look === p}
 					tabindex={activeIndex === i ? 0 : -1}
 					on:click={() => choose(i)}
 				>
@@ -177,12 +184,14 @@
 						{#if p === 'system'}
 							<span class="oo-ts-swatch-half" data-oo-theme="day"><span class="oo-ts-swatch-dot"></span></span>
 							<span class="oo-ts-swatch-half" data-oo-theme="night"><span class="oo-ts-swatch-dot"></span></span>
+						{:else if p === 'own'}
+							<span class="oo-ts-swatch-half" data-oo-theme={$ownTheme && !ownDark ? 'day' : 'night'} use:placed={ownLook}><span class="oo-ts-swatch-dot"></span></span>
 						{:else}
-							<span class="oo-ts-swatch-half" data-oo-theme={p}><span class="oo-ts-swatch-dot"></span></span>
+							<span class="oo-ts-swatch-half" data-oo-theme={p === 'nord' ? 'night' : p} data-oo-night={p === 'nord' ? 'nord' : 'charcoal'}><span class="oo-ts-swatch-dot"></span></span>
 						{/if}
 					</span>
-					<span class="oo-ts-item-label">{CHOICE_LABELS[p]}</span>
-					{#if $palette === p}
+					<span class="oo-ts-item-label">{$lookLabels[p]}</span>
+					{#if $look === p}
 						<span class="oo-ts-check"><Icon name="check" size="sm" /></span>
 					{/if}
 				</button>
@@ -193,13 +202,13 @@
 			<p class="oo-ts-group-label" id="oo-ts-density-label">Density</p>
 			{#each DENSITIES as d, j (d)}
 				<button
-					bind:this={itemEls[CHOICES.length + j]}
+					bind:this={itemEls[LOOKS.length + j]}
 					type="button"
 					class="oo-ts-item"
 					role="menuitemradio"
 					aria-checked={$density === d}
-					tabindex={activeIndex === CHOICES.length + j ? 0 : -1}
-					on:click={() => choose(CHOICES.length + j)}
+					tabindex={activeIndex === LOOKS.length + j ? 0 : -1}
+					on:click={() => choose(LOOKS.length + j)}
 				>
 					<span class="oo-ts-density-glyph oo-ts-density-{d}" aria-hidden="true"></span>
 					<span class="oo-ts-item-label">{DENSITY_LABELS[d]}</span>

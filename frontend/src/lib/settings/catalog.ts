@@ -168,10 +168,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 		label: 'Network & Privacy',
 		description: 'Proxy, web search, remote access and the search kill switch.',
 		groups: [
-			{ id: 'proxy', title: 'Proxy & web search', description: 'Outbound proxy, Tor mode and web search defaults.', synonyms: ['proxy', 'tor', 'web search', 'network'], panel: 'ProxySettingsPanel', space: 'workshop', section: 'network' },
-			{ id: 'remote-access', title: 'Remote access', description: 'Remote access exposure and binding.', synonyms: ['remote', 'expose', 'bind', 'network'], panel: 'RemoteAccessPanel', space: 'workshop', section: 'network' },
-			{ id: 'search-kill-switch', title: 'Search kill switch', description: 'Hard switch to disable all outbound search.', synonyms: ['kill switch', 'disable search', 'privacy'], panel: 'SearchKillSwitchPanel', space: 'workshop', section: 'network' },
-			{ id: 'device-sync', title: 'Device sync', description: 'Pair your own devices over Veilid, manage peers and watch sync status.', synonyms: ['veilid', 'sync', 'pairing', 'peers', 'p2p'], panel: 'SyncPanel', space: 'workshop', section: 'network' }
+			{ id: 'proxy', title: 'Proxy & web search', description: 'Outbound proxy, Tor mode and web search defaults.', synonyms: ['proxy', 'tor', 'web search', 'network'], panel: 'ProxySettingsPanel', space: 'workshop', section: 'security' },
+			{ id: 'remote-access', title: 'Remote access', description: 'Remote access exposure and binding.', synonyms: ['remote', 'expose', 'bind', 'network'], panel: 'RemoteAccessPanel', space: 'workshop', section: 'security' },
+			{ id: 'search-kill-switch', title: 'Search kill switch', description: 'Hard switch to disable all outbound search.', synonyms: ['kill switch', 'disable search', 'privacy'], panel: 'SearchKillSwitchPanel', space: 'workshop', section: 'security' },
+			{ id: 'device-sync', title: 'Device sync', description: 'Pair your own devices over Veilid, manage peers and watch sync status.', synonyms: ['veilid', 'sync', 'pairing', 'peers', 'p2p'], panel: 'SyncPanel', space: 'workshop', section: 'devices' }
 		]
 	},
 	{
@@ -179,12 +179,70 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 		label: 'Backup & Data',
 		description: 'Backup and restore, fine-tune export and data management.',
 		groups: [
-			{ id: 'backup-restore', title: 'Backup & restore', description: 'Export and import configuration and data.', synonyms: ['backup', 'restore', 'export', 'import'], panel: 'BackupRestorePanel', space: 'workshop', section: 'backup' },
-			{ id: 'fine-tune', title: 'Fine-tune export', description: 'Export training data, track variants and A/B compare.', synonyms: ['fine-tune', 'export data', 'variants', 'a/b'], panel: 'FineTunePanel', space: 'workshop', section: 'backup' },
-			{ id: 'your-data', title: 'Your data', description: 'Export everything, see what a wipe removes and leaves, and erase your data.', synonyms: ['erase', 'delete my data', 'wipe', 'gdpr', 'export my data', 'delete notes'], panel: 'YourDataPanel', space: 'workshop', section: 'backup' }
+			{ id: 'backup-restore', title: 'Backup & restore', description: 'Export and import configuration and data.', synonyms: ['backup', 'restore', 'export', 'import'], panel: 'BackupRestorePanel', space: 'workshop', section: 'devices' },
+			{ id: 'fine-tune', title: 'Fine-tune export', description: 'Export training data, track variants and A/B compare.', synonyms: ['fine-tune', 'export data', 'variants', 'a/b'], panel: 'FineTunePanel', space: 'workshop', section: 'devices' },
+			{ id: 'your-data', title: 'Your data', description: 'Export everything, see what a wipe removes and leaves, and erase your data.', synonyms: ['erase', 'delete my data', 'wipe', 'gdpr', 'export my data', 'delete notes'], panel: 'YourDataPanel', space: 'workshop', section: 'devices' }
 		]
 	}
 ];
+
+/** What a Workshop page says under its name, beside it, and the drawing it wears. */
+export const WORKSHOP_INTROS: Record<string, { aside: string; said: string; drawing: 'beetle' | 'ants' | 'hedgehog' | 'apple' | 'worm' | 'mycelium' }> = {
+	models: { aside: 'who answers', said: 'The models on this PC, which one takes which task, and how fast they go.', drawing: 'beetle' },
+	extensions: { aside: 'what it can do more', said: 'Skills, plugins and connections. Each says what it may touch.', drawing: 'ants' },
+	security: { aside: 'what is closed', said: 'What is encrypted, what may go out, and what happened.', drawing: 'hedgehog' },
+	devices: { aside: 'a second copy', said: 'Keep a copy, and find your chats and notes on your other devices.', drawing: 'apple' },
+	observability: { aside: 'what was asked', said: 'What was asked of the models, how long it took, and what went wrong.', drawing: 'worm' },
+	knowledge: { aside: 'what it can read', said: 'The files put in by hand, and how they are read.', drawing: 'mycelium' }
+};
+
+/** A part of a Workshop page: a tab, with the groups it shows in this order, or the page it leads to. */
+export interface PagePart {
+	id: string;
+	label: string;
+	groups?: readonly string[];
+	/** The id of a destination reached from this page. */
+	page?: string;
+}
+
+/**
+ * The parts of each Workshop page that has more than a few groups, in the order of its tabs: what is used first, what
+ * is good as it is last. Every group placed on such a page is in one part of it.
+ */
+export const WORKSHOP_PARTS: Readonly<Record<string, readonly PagePart[]>> = {
+	models: [
+		{ id: 'here', label: 'On this PC', groups: ['installed-models', 'model-health'] },
+		{ id: 'who', label: 'Who does what', groups: ['model-assignment', 'vision', 'model-profiles', 'conversation-system-preset'] },
+		{ id: 'speed', label: 'Speed test', page: 'benchmarks' },
+		{
+			id: 'fine',
+			label: 'Fine settings',
+			groups: ['server-switches', 'prompt-config', 'context-optimizer', 'compression', 'output-humanizer', 'routing', 'cascading', 'speculative', 'resource-governor', 'performance-tuner']
+		}
+	],
+	extensions: [
+		{ id: 'yours', label: 'Yours', groups: ['skills', 'installed-plugins'] },
+		{ id: 'more', label: 'Find more', groups: ['plugin-marketplace'] },
+		{ id: 'fine', label: 'Fine settings', groups: ['plugin-allowlist'] }
+	],
+	security: [
+		{ id: 'state', label: 'State', groups: ['security-mode'] },
+		{ id: 'out', label: 'What may go out', groups: ['search-kill-switch', 'proxy', 'remote-access'] },
+		{ id: 'journal', label: 'Journal', groups: ['audit-chain'] },
+		{ id: 'fine', label: 'Fine settings', groups: ['hardening', 'key-ceremony', 'account-auth-mode'] }
+	],
+	devices: [
+		{ id: 'copies', label: 'Copies', groups: ['backup-restore'] },
+		{ id: 'devices', label: 'Devices', groups: ['device-sync'] },
+		{ id: 'out', label: 'Take it all out', groups: ['your-data', 'fine-tune'] },
+		{ id: 'fine', label: 'Fine settings', groups: ['conversation-config-maintenance'] }
+	]
+};
+
+/** The part of a page that holds group `id`; null when the page has no parts, or none holds it. */
+export function partHolding(section: string, id: string): string | null {
+	return WORKSHOP_PARTS[section]?.find((part) => part.groups?.includes(id))?.id ?? null;
+}
 
 /** The groups embedded in the group `hostId`, whose panel renders them, in catalog order. */
 export function embeddedGroups(hostId: string): SettingsGroupEntry[] {
@@ -205,18 +263,19 @@ export const PREFERENCES_SECTIONS: { id: string; label: string }[] = [
 // renders, so a deep link scrolls to them.
 export const INLINE_GROUPS: InlineGroup[] = [
 	{ sectionId: 'appearance', id: 'appearance-style', title: 'Style', description: 'Sheet or Linen: the look of the whole interface.', synonyms: ['look', 'sheet', 'linen style', 'paper', 'skin'], space: 'use', section: 'appearance' },
-	{ sectionId: 'appearance', id: 'appearance-theme', title: 'Theme', description: 'Match system, day, night or high contrast.', synonyms: ['dark mode', 'light mode', 'palette', 'colors', 'day', 'night', 'high contrast', 'match system'], space: 'use', section: 'appearance' },
-	{ sectionId: 'appearance', id: 'appearance-accent', title: 'Accent', description: 'Sage, moss, cornflower, heather or bark, over day and night.', synonyms: ['accent', 'colour', 'color', 'sage', 'green', 'blue', 'highlight'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-theme', title: 'Theme', description: 'Match system, day, night, Nord, a theme of your own colours, or high contrast.', synonyms: ['custom theme', 'my own', 'colour wheel', 'color picker', 'dark mode', 'light mode', 'palette', 'colors', 'day', 'night', 'high contrast', 'match system', 'nord', 'terminal'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-accent', title: 'Accent', description: 'Bark, the colour of the style, sage, moss, cornflower or heather, over day and night.', synonyms: ['accent', 'colour', 'color', 'sage', 'green', 'blue', 'highlight'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-garden', title: 'Garden drawings', description: 'Where the plants and the animals show.', synonyms: ['garden', 'drawings', 'pixel art', 'specimen'], space: 'use', section: 'appearance' },
-	{ sectionId: 'appearance', id: 'appearance-componion', title: 'Componion', description: 'The little onion on Home and on the message field.', synonyms: ['companion', 'componion', 'onion', 'mascot'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-componion', title: 'Componion', description: 'The little onion on Home and on the message field, and its garden.', synonyms: ['companion', 'componion', 'onion', 'mascot'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-density', title: 'Density', description: 'Compact, comfortable or spacious spacing.', synonyms: ['spacing', 'compact', 'comfortable', 'spacious'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-typography', title: 'Text size', description: 'Scales every text size across the app. Composes with density.', synonyms: ['font size', 'text size', 'typography', 'zoom', 'scale'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-motion', title: 'Motion', description: 'How much the interface animates.', synonyms: ['animation', 'reduce motion', 'reduced motion', 'transitions'], space: 'use', section: 'appearance' },
+	{ sectionId: 'appearance', id: 'appearance-file', title: 'Keep this appearance', description: 'Every choice of this page and your own theme, in one file.', synonyms: ['export', 'import', 'backup', 'save theme', 'restore theme'], space: 'use', section: 'appearance' },
 	{ sectionId: 'appearance', id: 'appearance-advanced', title: 'Keyboard shortcuts', description: 'See and change the keyboard shortcuts.', synonyms: ['keyboard shortcuts', 'shortcuts', 'advanced'], space: 'use', section: 'keyboard' },
 	{ sectionId: 'appearance', id: 'appearance-ended', title: 'When a long job ends', description: 'A notification of this computer when a long job ends and the app is not in front of you.', synonyms: ['notification', 'notify', 'alert', 'desktop', 'finished', 'long job', 'running'], space: 'use', section: 'chats' },
 	{ sectionId: 'conversation', id: 'conversation-system-preset', title: 'System preset', description: 'One-click hardware-tier infrastructure preset.', synonyms: ['quick', 'hardware', 'tier', 'minimal', 'balanced', 'power'], space: 'workshop', section: 'models' },
 	{ sectionId: 'conversation', id: 'conversation-defaults', title: 'Defaults for new conversations', description: 'Default model, temperature, code execution, memory injection.', synonyms: ['quick', 'default model', 'temperature', 'code execution', 'memory injection'], retired: 'Nothing in the application reads these defaults' },
-	{ sectionId: 'conversation', id: 'conversation-config-maintenance', title: 'Configuration', description: 'Reload configuration from disk or re-run the first-time setup.', synonyms: ['reload', 'config', 'setup', 'first run', 'onboarding'], space: 'workshop', section: 'backup' },
+	{ sectionId: 'conversation', id: 'conversation-config-maintenance', title: 'Configuration', description: 'Reload configuration from disk or re-run the first-time setup.', synonyms: ['reload', 'config', 'setup', 'first run', 'onboarding'], space: 'workshop', section: 'devices' },
 	{ sectionId: 'account', id: 'account-auth-mode', title: 'Authentication mode', description: 'Single-user or multi-user authentication.', synonyms: ['login', 'single user', 'multi user', 'auth'], space: 'workshop', section: 'security' }
 ];
 

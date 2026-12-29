@@ -1,8 +1,9 @@
 /*
  * accents.css -- the accents the reader can choose, over the day and the
  * night palettes of both styles: the five roles that carry the accent, and
- * no other. Without a choice (data-oo-accent="own") each palette keeps the
- * accent it declares; high contrast keeps its own in every case.
+ * no other. Bark by day and moss by night are worn when none was chosen; with
+ * "own" each palette keeps the accent it declares; high contrast keeps its
+ * own in every case.
  *
  * Each rule covers an element that names both, the root or a swatch, and
  * under a root that chose the accent any subtree that names a palette and no

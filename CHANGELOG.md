@@ -11,6 +11,48 @@ package costs.
 
 ### Added
 
+- Preferences, Appearance, Theme, offers a second night, Nord: the colours of the
+  Nord theme on a matte ground, its yellow and its green kept for context bars,
+  states and code. Match system wears the night picked last (contracts NN1-NN4).
+- A theme of your own, beside the others: a ground, an accent, the titles and
+  the sections, picked on a colour wheel, under the name you give it. Every other
+  colour is worked out from those four, and one that could not be read is moved
+  until it can, which is said (contracts OT1-OT6).
+- Preferences, Appearance, keeps every choice of the page and your own theme in
+  one file, and puts them back from it, here or on another device (contract OT5).
+- The Code tab of the Inspector runs JavaScript, C, C++, Java, Rust, PHP, Ruby
+  and Perl beside Python, R and Bash, those this machine holds, in the same
+  sandbox; it reads which language the code is in, and asks when that is not
+  plain. The check of an answer's code keeps to its three (contracts ML1-ML5).
+- What the model made in a chat is shown as what it is: a page, a drawing, a
+  text or a table, beside its source. A page is shown in a closed frame, with no
+  network and nothing of the app, and its scripts run only when you let them
+  (contracts AS1-AS5).
+- Memory has its page, in the menu under Projects: the onion of the open chat
+  cut in its length, and under it the index drawn as a mycelium, moved by hand.
+  Each file is a knot, each folder a cord, each link of the index a thread; a
+  file added while the page is open grows, one taken out draws back. A knot says
+  what its file is, which files it names and which name it (contracts GR1-GR7).
+- A file chosen on the mycelium says which ones are the closest to it in meaning,
+  by the index's own vectors (contract GR8).
+- A workspace of the sandbox can be seen from inside: its files as a tree with
+  what is new or changed, a file read or written, its pictures, the commands that
+  ran, and a command line of one's own, held as the agent's are. Its folder opens
+  in this PC's file explorer once confirmed (contracts IN1-IN5).
+- The Workshop is six pages instead of ten: an overview with what is worth a
+  look, Models, Extensions, Safety, Devices and copies, Activity. Each shows what
+  is used first and keeps the rest under Fine settings; the speed test is a part
+  of Models, checking a text a part of Memory. The old addresses land where their
+  content went (contracts WK1-WK5).
+- `oo code` has its page in the menu: the model it opens with, how long it
+  thinks, the command that must pass after a change, a second look and its
+  colours are chosen there and read by the command, which still does what its own
+  line says. On the PC itself a button opens it in a terminal, on the folder
+  named (contracts OC1-OC5).
+- The parts of the context, on its bar and in its settings, have four colours that
+  are told apart, by day and by night (contracts CP1-CP3).
+- A built-in pipeline can be edited: it opens as one of your own, made when you
+  save it, and stays as it was (contract CP4).
 - In `oo code`, a call of the agent that waits for your answer takes `y`, `n` or
   `a`: `a` allows it and every later one of the session. Each is still printed,
   `/status` says so and `/ask` takes it back; what is written to or deleted from
@@ -24,6 +66,10 @@ package costs.
   tree with a robin, knapweed gone to seed and a leaf pile, with their names.
   It is a drawing only; the componion still opens the search, and a narrow
   sheet or drawings turned off keep it as it was (contracts HP1-HP3).
+- The garden has its page, in the menu under Projects: the plot, the window,
+  below ground and the low branch, by day and by night, each name shown where
+  it is drawn. It is a drawing for now, and says so: the garden does not live
+  yet. Putting the componion away puts its garden away (contracts GP1-GP5).
 - A chat can be pinned, from its actions in Chats: it is then kept before the
   others, whatever its date. The others are grouped by day or, with "By
   project", by the project they are in (contracts PN1-PN4).
@@ -45,8 +91,9 @@ package costs.
 - The left column says what works now: a long document and its section, files
   being read, a project's files being indexed, an agent's run, the reply of
   another chat. Each has its own stop and leads to its page. Indexing a project
-  can be stopped between two files; those not read keep the index they had
-  (contracts RL1-RL7).
+  can be stopped between two files; those not read keep the index they had. A
+  reply or a run that waits for your approval says that instead (contracts
+  RL1-RL11).
 - On a wide page, the sentences of the project's files that a reply quotes stand
   beside the statements they bear out, which are underlined, and what the two
   say differently is told there. The place of a statement is counted by the
@@ -3332,6 +3379,14 @@ package costs.
 
 ### Changed
 
+- By night the garden's drawings have no light rim around them any more; the black
+  beasts and seeds are a little lighter themselves (contract GP6).
+- Bark by day and moss by night are the accents worn when none was chosen; the
+  style's own stays among the choices, and a choice already made is kept
+  (contract NN5).
+- The mark beside the app's name is the same cut onion in lines alone, with no
+  fill and no ground, in the ink of the page: dark by day, light by night
+  (contract WK7).
 - A run of the agent that only searches the web is held to an answer. A small
   model found the page that answers at its first search, searched on, and ended
   on what it was about to do. It is now told when a search brings back pages it
@@ -5078,6 +5133,11 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- Two reads at one time of a store that several threads share could be
+  refused ("bad parameter or other API misuse"), or be given each other's
+  row, where the store is not encrypted: both stepped the one prepared
+  statement kept for their text. A shared connection keeps none now
+  (SC1, SC2).
 - [SECURITY] Git ignores every key and certificate the application writes in its
   data folders. A signing key showed as a new file to commit (contract LS7).
 - Opening the application no longer changes files of the repository: the

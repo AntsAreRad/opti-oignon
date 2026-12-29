@@ -7,9 +7,12 @@ et exporter les artifacts detectes dans les reponses LLM.
 """
 
 import logging
+import re
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse, Response
+
+from opti_oignon.middleware.closed_frame import headers, lets_scripts
 
 from .deps import ARTIFACT_AVAILABLE, artifact_manager
 from .schemas import ArtifactContent, ArtifactExport, ArtifactInfo
@@ -87,12 +90,42 @@ def get_artifact_content(artifact_id: str, conv_id: str = "") -> PlainTextRespon
     if artifact is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
 
-    return PlainTextResponse(
-        content=artifact.content,
-        media_type=artifact.file_extension.lstrip(".") == "html"
-        and "text/html"
-        or "text/plain",
-    )
+    # Always as text: on the app's own origin nothing a model wrote is a page
+    return PlainTextResponse(content=artifact.content)
+
+
+# What the closed frame draws, by its type; the page draws the others itself.
+_SHOWN_AS = {"html": "text/html", "svg": "image/svg+xml"}
+_SVG_ROOT = re.compile(r"<svg[\s>]")
+_NAMESPACE = re.compile(r"\sxmlns\s*=")
+
+
+def _named(drawing: str) -> str:
+    """The drawing with its namespace: without it no picture is drawn, and models often leave it out."""
+    root = _SVG_ROOT.search(drawing)
+    if root is None:
+        return drawing
+    end = drawing.find(">", root.start())
+    if _NAMESPACE.search(drawing, root.start(), end if end >= 0 else len(drawing)):
+        return drawing
+    after = root.start() + len("<svg")
+    return f'{drawing[:after]} xmlns="http://www.w3.org/2000/svg"{drawing[after:]}'
+
+
+@router.get("/artifacts/{artifact_id}/show")
+def show_artifact(artifact_id: str, request: Request, conv_id: str = "") -> Response:
+    """An HTML or SVG artifact as a page of its own, in the closed frame; its scripts only with ``scripts=1``."""
+    _check_available()
+
+    artifact = _find_artifact(artifact_id, conv_id)
+    kind = _SHOWN_AS.get(artifact.artifact_type) if artifact is not None else None
+    if kind is None:
+        raise HTTPException(status_code=404, detail="Nothing to show as a page")
+    content = artifact.content
+    if kind == "image/svg+xml":
+        content = _named(content)
+    return Response(content=content, media_type=kind,
+                    headers=headers(kind == "text/html" and lets_scripts(request.query_params)))
 
 
 @router.get("/artifacts/{artifact_id}/download")

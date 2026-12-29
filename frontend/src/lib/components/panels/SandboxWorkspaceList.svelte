@@ -52,6 +52,7 @@
 				{#if session.running}<strong>A command is running</strong>, {/if}{workspaceLine(session, activeConversationId, titles, Date.now() / 1000)}
 			</p>
 			<div class="oo-workspace-actions">
+				<a href="/oo-code/{encodeURIComponent(session.session_id)}" aria-label="Look inside {name}">Look inside</a>
 				{#if madeByChat(session)}
 					<!-- It goes with its chat: there is nothing to attach or detach. -->
 				{:else if activeConversationId !== null && session.bound_conversation_id === activeConversationId}
@@ -110,6 +111,12 @@
 	}
 	.oo-workspace-line {
 		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
+	}
+	.oo-workspace-actions a {
+		align-self: center;
+		padding-inline: var(--oo-space-3);
+		color: var(--oo-acc-ink);
 		font-size: var(--oo-text-sm);
 	}
 	.oo-workspace-actions {

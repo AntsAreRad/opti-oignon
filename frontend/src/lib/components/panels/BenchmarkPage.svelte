@@ -10,7 +10,7 @@
   sections' shared styles are loaded once, here, from
   ./benchmark/benchmark.css.
 
-  Model roles are assigned at Workshop > Models and inference > Model
+  Model roles are assigned at Workshop > Models > Model
   assignment; the page runs one engine, the evaluation's.
 -->
 <script lang="ts">
@@ -49,7 +49,7 @@
 
 <div class="oo-shop-page oo-bench">
 	<header class="oo-shop-head oo-bench-head">
-		<h1 class="oo-bench-title">Benchmarks</h1>
+		<h1 class="oo-bench-title">Speed test</h1>
 		<p class="oo-bench-desc">
 			The quality evaluation: run a profile over your models, then rank, compare and follow them.
 		</p>

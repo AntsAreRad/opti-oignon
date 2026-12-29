@@ -24,6 +24,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from opti_oignon.middleware.closed_frame import closes, headers, lets_scripts
+
 logger = logging.getLogger(__name__)
 
 # Secure defaults (used when security.yaml is missing or incomplete)
@@ -156,6 +158,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         # Apply hardened headers for remote (non-localhost) requests
         self._apply_remote_headers(request, response)
+
+        # What a model wrote, shown as a page: closed, whatever the headers above say of the app's own
+        if closes(request.url.path):
+            page = response.headers.get("content-type", "").startswith("text/html")
+            for name, value in headers(page and lets_scripts(request.query_params)).items():
+                response.headers[name] = value
 
         return response
 

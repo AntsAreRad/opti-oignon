@@ -13,6 +13,8 @@
     over one project are listed once and end together.
   * RL9 -- FILES LEFT BY A CRASH are no work: what is listed is what a worker of this process does.
   * RL10 -- WHAT CANNOT BE READ HAS NOT ENDED: its kind is said, and what was known of it stays.
+  * RL11 -- WHAT WAITS FOR AN APPROVAL SAYS SO, a reply's or an agent's, until its stop is asked; a queue that cannot be
+    read hides nothing.
   * RL7 -- ONE READER, that asks nothing while the page is hidden (but for TE3's end), and the list stands under the recent chats.
 
 Local-only. Needs Node >= 22.6. No engine, no network.
@@ -45,6 +47,8 @@ BUDGET_S = {
     "test_rl7_one_reader": 3.0,
     "test_rl8_a_stop_never_reaches_the_next_run": 6.0,
     "test_rl9_files_left_by_a_crash": 6.0,
+    "test_rl11_what_waits_for_an_approval_says_so": 3.0,
+    "test_rl11_the_queue_itself": 6.0,
     "test_rl10_what_cannot_be_read_has_not_ended": 6.0,
 }
 _LIB = "frontend/src/lib"
@@ -355,6 +359,7 @@ const job = (kind, done = 0, total = 0, more = {}) => ({ kind, id: 'x', title: '
 same([job('reply'), job('document', 4, 9), job('plan'), job('files', 3, 12), job('files'), job('index', 2, 8), job('index', 8, 8), job('agent', 3), job('agent'), job('coding')].map(W.lineOf),
   ['Reply being written', 'Section 4 of 9', 'Plan being made', '3 of 12 files read', 'Waits to be read', '2 of 8 files indexed', 'Index being finished', 'Agent at work, round 3', 'Agent at work', 'Steps being carried out'], 'lines');
 same(W.lineOf(job('document', 4, 9, { stopping: true })), 'Stopping', 'a stop asked');
+same([W.lineOf(job('reply', 0, 0, { waiting: true })), W.lineOf(job('agent', 3, 0, { waiting: true, stopping: true }))], ['Waits for your approval', 'Stopping'], 'an answer is awaited');
 same([W.nameOf(job('reply', 0, 0, { title: 'Bats' })), W.nameOf(job('reply')), W.nameOf(job('files'))], ['Bats', 'A reply', 'Files'], 'names');
 const list = [job('reply', 0, 0, { href: '/chat/a' }), job('agent', 0, 0, { href: '/chat/a' }), job('reply', 0, 0, { href: '/chat/b' })];
 same(W.elsewhere(list, '/chat/a').map((one) => [one.kind, one.href]), [['agent', '/chat/a'], ['reply', '/chat/b']], 'the reply on screen');
@@ -366,6 +371,32 @@ same(W.stillKnown(known, { jobs: [], unread: [] }), [], 'read and gone');
 same([W.unreadOf({ unread: ['files', 3, 'toString'] }), W.unreadOf(null), W.unreadOf({})], [['files'], [], []], 'the closed shape of what is unread');
 console.log('PASS words');
 """
+
+
+def test_rl11_what_waits_for_an_approval_says_so(world):
+    def broken():
+        raise RuntimeError("no queue now")
+
+    held = {**ALL[0], "waiting": True}, {**ALL[2], "waiting": True}
+    for pending, first, agent in (([{"conversation_id": "c1"}, {"conversation_id": "c2"}], *held),
+                                  ([{"conversation_id": "c9"}, {"conversation_id": ""}], ALL[0], ALL[2])):
+        world.put("tool_call_approval", tool_call_approval=SimpleNamespace(pending=lambda pending=pending: pending))
+        assert running.jobs() == [first, ALL[1], agent, *ALL[3:]], "one whose stop was asked is stopping"
+    world.put("tool_call_approval", tool_call_approval=SimpleNamespace(pending=broken))
+    unread = []
+    assert running.jobs(unread) == ALL and unread == [], "the work is said without it"
+
+
+def test_rl11_the_queue_itself():
+    from opti_oignon import tool_call_approval
+
+    queue = tool_call_approval.tool_call_approval
+    asked, _event = queue.submit(conversation_id="rl11", tool_name="web_search", arguments={})
+    try:
+        assert "rl11" in running._asking()
+    finally:
+        queue.withdraw(asked, "turn_stopped")
+    assert "rl11" not in running._asking()
 
 
 def test_rl6_in_words():

@@ -30,7 +30,8 @@ class StopAsked(BaseModel):
 
 @router.get("")
 def list_running() -> dict[str, Any]:
-    """What works now: ``{kind, id, title, done, total, href, stopping}`` each; and the kinds that could not be read, ``unread``."""
+    """What works now: ``{kind, id, title, done, total, href, stopping}`` each, and ``waiting`` on
+    one that goes no further until an approval is given or refused; and the kinds that could not be read, ``unread``."""
     from opti_oignon import running
 
     unread: list[str] = []

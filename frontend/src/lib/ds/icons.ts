@@ -84,6 +84,7 @@ export const ICONS: Readonly<Record<string, readonly IconShape[]>> = Object.free
 	],
 	box: ['M20.5 8 12 3.5 3.5 8v8l8.5 4.5 8.5-4.5Z', 'm3.5 8 8.5 4.5L20.5 8', 'M12 12.5v8'],
 	code: ['m15.5 17.5 5.5-5.5-5.5-5.5', 'M8.5 6.5 3 12l5.5 5.5'],
+	terminal: ['M4 6l6 6-6 6', 'M12 18h8'],
 	copy: [
 		'M11.5 8.5h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Z',
 		'M15.5 8.5v-2a3 3 0 0 0-3-3h-6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2',

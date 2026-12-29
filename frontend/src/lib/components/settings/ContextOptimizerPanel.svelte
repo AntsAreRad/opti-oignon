@@ -50,11 +50,11 @@
 
 	// Zone display labels and colors (CSS variable names)
 	const zoneConfig: Record<string, { label: string; color: string }> = {
-		system: { label: 'System', color: 'var(--oo-acc-ink)' },
-		project: { label: 'RAG / Project', color: 'var(--oo-success)' },
-		history: { label: 'History', color: 'var(--oo-warning)' },
-		user: { label: 'User', color: 'var(--oo-info)' },
-		reserve: { label: 'Reserve', color: 'var(--oo-fg-muted)' },
+		system: { label: 'System', color: 'var(--oo-part-1)' },
+		project: { label: 'RAG / Project', color: 'var(--oo-part-4)' },
+		history: { label: 'History', color: 'var(--oo-part-2)' },
+		user: { label: 'User', color: 'var(--oo-part-3)' },
+		reserve: { label: 'Reserve', color: 'var(--oo-part-free)' },
 	};
 
 	// Where the last turn's project passages came from, by the strategy its
@@ -315,7 +315,7 @@
 				</div>
 
 				<!-- Live preview bar -->
-				<div class="flex h-3 rounded-full overflow-hidden mb-3"
+				<div class="flex gap-0.5 h-3 rounded-full overflow-hidden mb-3"
 					style="background-color: var(--oo-bg-overlay);">
 					<div style="width: {systemWeight}%; background-color: {zoneConfig.system.color};" title="System: {systemWeight}%"></div>
 					<div style="width: {projectWeight}%; background-color: {zoneConfig.project.color};" title="RAG: {projectWeight}%"></div>
@@ -406,7 +406,7 @@
 								<p class="text-xs mb-1.5 font-medium" style="color: var(--oo-fg-secondary);">
 									Budget allocation ({formatTokens(lastReport.total_window)} window)
 								</p>
-								<div class="flex h-5 rounded overflow-hidden"
+								<div class="flex gap-0.5 h-5 rounded overflow-hidden"
 									style="background-color: var(--oo-bg-overlay);">
 									{#each lastReport.zones as zone}
 										{@const cfg = zoneConfig[zone.zone]}
@@ -420,7 +420,7 @@
 									{/each}
 								</div>
 								<!-- Actual usage overlay -->
-								<div class="flex h-2 rounded overflow-hidden mt-1"
+								<div class="flex gap-0.5 h-2 rounded overflow-hidden mt-1"
 									style="background-color: var(--oo-bg-overlay);">
 									{#each lastReport.zones as zone}
 										{@const cfg = zoneConfig[zone.zone]}

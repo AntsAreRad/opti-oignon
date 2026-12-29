@@ -39,6 +39,7 @@
 	import { watchEnds } from '$lib/stores/running';
 	import { refreshSecurityMode } from '$lib/stores/securityMode';
 	import { lastRoutes } from '$lib/stores/lastRoutes';
+	import { componionShown } from '$lib/stores/preferences';
 	import { isPhone, PHONE_QUERY, sidebarOpen, toggleSidebar } from '$lib/stores/ui';
 
 	const DRAWER = 'oo-drawer';
@@ -46,7 +47,7 @@
 	$: pathname = $page.url?.pathname ?? '/';
 	$: route = pathname + ($page.url?.search ?? '');
 	$: lastRoutes.update((last) => rememberRoute(last, route));
-	$: shown = visibleDestinations(DESTINATIONS, { componion: true });
+	$: shown = visibleDestinations(DESTINATIONS, { componion: $componionShown });
 	$: title = destinationFor(pathname, shown)?.label ?? 'Opti-Oignon';
 
 	$: frame = phoneFrame(pathname, spaceOf(pathname) ?? 'use', shown);

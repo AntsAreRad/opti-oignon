@@ -18,9 +18,12 @@
   leaves the page), and after every navigation they are read back from it,
   so another page's results never stay on screen.
 
-  The network page also shows the server's reachability, and the security
-  page opens on the grade: its checks, the session mode and the recent
-  security events.
+  A Workshop page with more than a few groups shows them in parts, each a tab
+  (WORKSHOP_PARTS): `?t=` names the part, and a group's address shows the part
+  that holds it. The parts not shown stay where they are, hidden, so a draft
+  outlives a change of tab. Safety opens on the grade (its checks, the session
+  mode and the recent security events), and shows the server's reachability
+  beside what may go out.
 
   On a Workshop page the groups fold (lib/settings/disclosure.ts decides):
   one group is open at a time, and only the open group loads its panel,
@@ -54,6 +57,8 @@
 	import ThemeSwitcher from '$lib/components/ui/ThemeSwitcher.svelte';
 	import UserMenu from '$lib/components/ui/UserMenu.svelte';
 	import NotificationCenter from '$lib/components/ui/NotificationCenter.svelte';
+	import PageParts from '$lib/components/settings/PageParts.svelte';
+	import Sprite from '$lib/components/sheet/Sprite.svelte';
 	import SettingsGroup from '$lib/components/settings/SettingsGroup.svelte';
 	import AppearanceSection from '$lib/components/settings/sections/AppearanceSection.svelte';
 	import ConversationDefaults from '$lib/components/settings/sections/ConversationDefaults.svelte';
@@ -62,7 +67,7 @@
 	import SecurityGrade from '$lib/components/settings/SecurityGrade.svelte';
 	import { getFeatureMap } from '$lib/api/featureCheck';
 	import { scrollBehavior } from '$lib/motion';
-	import { style } from '$lib/stores/preferences';
+	import { drawings, style } from '$lib/stores/preferences';
 	import { isPhone } from '$lib/stores/ui';
 	import { DESTINATIONS } from '$lib/nav/destinations';
 	import { searchSettings, settingsIndex } from '$lib/settings/search';
@@ -78,6 +83,9 @@
 		SETTINGS_SECTIONS,
 		INLINE_GROUPS,
 		PREFERENCES_SECTIONS,
+		WORKSHOP_INTROS,
+		WORKSHOP_PARTS,
+		partHolding,
 		type GroupPlacement,
 		type SectionIntro
 	} from '$lib/settings/catalog';
@@ -175,12 +183,11 @@
 		GROUPS.filter((g) => g.embeddedIn).map((g) => [g.id, g.embeddedIn as string])
 	);
 
-	/** What a page is opened for most stands before its other panels. */
-	const LEAD = 'installed-models';
-
 	function groupsOf(inSpace: 'use' | 'workshop', inSection: string | null): Group[] {
 		const here = GROUPS.filter((g) => !g.retired && !g.embeddedIn && g.space === inSpace && g.section === inSection);
-		return [...here.filter((g) => g.id === LEAD), ...here.filter((g) => g.id !== LEAD)];
+		// A page in parts shows its groups in the order its parts list them.
+		const order = (inSpace === 'workshop' && WORKSHOP_PARTS[inSection ?? ''] ? WORKSHOP_PARTS[inSection ?? ''] : []).flatMap((p) => p.groups ?? []);
+		return order.length > 0 ? here.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : here;
 	}
 
 	/** The introductions a section renders, each with the groups it renders there. */
@@ -207,10 +214,16 @@
 				];
 	$: title = space === 'use' ? 'Preferences' : pageSections[0].label;
 	// On the sheet Preferences shows one section at a time, chosen from a list beside it.
+	$: intro = space === 'workshop' && section ? WORKSHOP_INTROS[section] : undefined;
 	$: sheet = $style === 'sheet' && !$isPhone;
 	$: listed = sheet && space === 'use';
 	let chosen = PREFERENCES_SECTIONS[0].id;
 	$: chosenLabel = pageSections.find((s) => s.id === chosen)?.label.toLowerCase() ?? '';
+	$: parts = space === 'workshop' ? (WORKSHOP_PARTS[section ?? ''] ?? null) : null;
+	let part = '';
+	$: shownPart = parts ? (parts.some((p) => p.groups && p.id === part) ? part : parts[0].id) : null;
+	/** Whether a group is in a part that is not shown. */
+	$: away = (id: string) => shownPart !== null && partHolding(section ?? '', id) !== shownPart;
 	$: pageGroupIds = pageSections.flatMap((s) => s.groups.map((g) => g.id));
 
 	// -- The groups' context: their level, whether they fold, which is open. --
@@ -356,7 +369,10 @@
 
 	/** A page reached: the group the address names opens, and comes into view. */
 	function arrive(url: URL | null) {
-		const target = openOnArrival(url?.searchParams.get('g') ?? null, pageGroupIds, HOST_OF);
+		const named = url?.searchParams.get('g') ?? null;
+		part = (named && partHolding(section ?? '', HOST_OF[named] ?? named)) || url?.searchParams.get('t') || '';
+		const first = parts?.find((p) => p.groups && p.id === part) ?? parts?.[0];
+		const target = openOnArrival(named, !named && first?.groups ? first.groups : pageGroupIds, HOST_OF);
 		if (space === 'workshop') open.set(target);
 		const wanted = url?.searchParams.get('s');
 		const held = pageSections.find((s) => (target ? s.groups.some((g) => g.id === target) : s.id === wanted));
@@ -399,7 +415,10 @@
 
 <div class="oo-hub" data-space={space} data-listed={listed ? 'true' : undefined} data-searching={query ? 'true' : undefined} bind:this={hubEl}>
 	<header class="oo-hub-head">
-		<h1 class="oo-hub-title" id={TITLE_ID}>{title}{#if listed}, <span class="oo-title-aside">{chosenLabel}</span>{/if}</h1>
+		<h1 class="oo-hub-title" id={TITLE_ID}>{title}{#if listed}, <span class="oo-title-aside">{chosenLabel}</span>{:else if intro && sheet}, <span class="oo-title-aside">{intro.aside}</span>{/if}</h1>
+		{#if intro && sheet && $drawings === 'all'}
+			<span class="oo-hub-art" aria-hidden="true"><Sprite name={intro.drawing} scale={1} /></span>
+		{/if}
 		<div class="oo-hub-search">
 			<Input
 				label="Search every setting"
@@ -417,11 +436,13 @@
 			<NotificationCenter />
 		{/if}
 	</header>
+	{#if intro && !query}<p class="oo-hub-said">{intro.said}</p>{/if}
 
-	{#if space === 'workshop' && section === 'network'}
-		<NetworkReachability />
-	{:else if space === 'workshop' && section === 'security'}
-		<SecurityGrade />
+	{#if parts && section && !query}
+		<PageParts {section} current={shownPart} />
+	{/if}
+	{#if space === 'workshop' && section === 'security'}
+		{#if shownPart === 'state'}<SecurityGrade />{:else if shownPart === 'out'}<NetworkReachability />{/if}
 	{/if}
 
 	{#if query}
@@ -486,6 +507,7 @@
 					</div>
 				{/if}
 				{#each introsOf(s.groups) as block (block.intro)}
+					<div hidden={block.ids.every(away)}>
 					{#if block.intro === 'appearance'}
 						<AppearanceSection groups={block.ids} />
 					{:else if block.intro === 'conversation'}
@@ -493,9 +515,11 @@
 					{:else if block.intro === 'account'}
 						<AccountAuthMode />
 					{/if}
+					</div>
 				{/each}
 				<div class="oo-hub-groups">
 					{#each s.groups.filter((g) => g.panel) as group (group.id)}
+						<div hidden={away(group.id)}>
 						<SettingsGroup id={group.id} title={group.title} description={group.description}>
 							{#if !featureOk(group)}
 								<FeatureUnavailable featureName={group.title} />
@@ -509,6 +533,7 @@
 								{/await}
 							{/if}
 						</SettingsGroup>
+						</div>
 					{/each}
 				</div>
 			</section>
@@ -537,6 +562,13 @@
 		align-items: center;
 		gap: var(--oo-space-3) var(--oo-space-4);
 		margin-bottom: var(--oo-space-6);
+	}
+
+	.oo-hub-said {
+		max-width: 880px;
+		margin: calc(-1 * var(--oo-space-4)) auto var(--oo-space-5);
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
 	}
 
 	.oo-hub-title {

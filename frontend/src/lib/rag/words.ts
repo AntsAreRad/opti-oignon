@@ -21,9 +21,9 @@ const WHY: Record<string, string> = {
 	background_capacity_unknown:
 		'The graphics card cannot be read, so the memory left for this is unknown. Once it answers again (a restart often does it), add the file again. On a machine whose card is never readable, set total_vram_gb in resource_governor.yaml.',
 	background_cost_unknown:
-		'The size of the embedding model is unknown. Check that it is installed under Models and inference, then add the file again.',
+		'The size of the embedding model is unknown. Check that it is installed under Models, then add the file again.',
 	background_ctx_unknown:
-		'The embedding model does not say how much text it reads at once. Check it under Models and inference, then add the file again.',
+		'The embedding model does not say how much text it reads at once. Check it under Models, then add the file again.',
 	emergency_stopped: 'Everything was stopped with Stop all. Resume, then add the file again.'
 };
 

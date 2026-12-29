@@ -19,12 +19,12 @@ appears automatically. It performs three steps:
    at once (routing, pipelines, security, plugins)
 
 **Skip**, Escape and the close button set the dialog aside for good: it comes
-back only after "Reset onboarding" (Workshop > Backup > Configuration). Without
+back only after "Reset onboarding" (Workshop > Devices and copies > Configuration). Without
 a preset, the chat works at once: "Automatic" takes the models your settings
 name, and when none of them is installed, the first installed model that can
 write an answer.
 
-You can change your preset later in **Workshop > Models and inference >
+You can change your preset later in **Workshop > Models >
 System preset**.
 
 
@@ -63,13 +63,13 @@ No authentication is required for local-only access.
 
 To enable full security (recommended for any networked use):
 
-1. Go to **Workshop > Security > Authentication mode** and turn on
+1. Go to **Workshop > Safety > Authentication mode** and turn on
    multi-user mode
 2. Create your account first, with a strong password: the first account
    registered is the platform's owner -- the one whose password the
    security ceremonies ask for -- as long as no account is an admin's.
    Registration then closes: the owner adds the other accounts under
-   **Workshop > Security > Authentication mode**, with their own password
+   **Workshop > Safety > Authentication mode**, with their own password
 3. Optionally enable 2FA for your account (TOTP or WebAuthn/FIDO2), in
    **Preferences > Account**: the login asks it once authentication is on
 4. Consider enabling **Bulbe mode** for maximum security

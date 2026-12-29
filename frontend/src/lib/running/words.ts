@@ -14,6 +14,8 @@ export interface Job {
 	href: string;
 	/** Its stop was asked, and it has not ended yet. */
 	stopping: boolean;
+	/** One of its calls waits for the reader's yes or no. */
+	waiting?: boolean;
 }
 
 /** What stands for a job with no name of its own. */
@@ -32,6 +34,7 @@ export const nameOf = (job: Job): string => job.title || NAMES[job.kind];
 /** Where it is, as the server counted it: never a time, which nobody knows. */
 export function lineOf(job: Job): string {
 	if (job.stopping) return 'Stopping';
+	if (job.waiting) return 'Waits for your approval';
 	switch (job.kind) {
 		case 'reply':
 			return 'Reply being written';

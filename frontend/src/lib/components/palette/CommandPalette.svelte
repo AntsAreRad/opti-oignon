@@ -86,16 +86,13 @@
 		type Move
 	} from '$lib/palette/listing';
 	import { contextAt, runCommand } from '$lib/palette/run';
+	import { componionShown } from '$lib/stores/preferences';
 	import type { ConversationSummary } from '$lib/types';
-
-	// The componion's own switch arrives with its page; until then its entry
-	// is not ready, and the visible list never names it.
-	const visibility = { componion: true };
 
 	const uid = `oo-palette-${Math.random().toString(36).slice(2, 9)}`;
 	const listId = `${uid}-list`;
 
-	const DESTINATION_OPTIONS = destinationOptions(visibleDestinations(DESTINATIONS, visibility));
+	$: destinationRows = destinationOptions(visibleDestinations(DESTINATIONS, { componion: $componionShown }));
 	const GROUPS = [...SETTINGS_SECTIONS.flatMap((s) => s.groups), ...INLINE_GROUPS];
 	const SETTING_OPTIONS = settingOptions(
 		settingsIndex(GROUPS, DESTINATIONS, PREFERENCES_SECTIONS, SETTINGS_SECTIONS),
@@ -165,7 +162,7 @@
 			: chatOptions(found.hits, chatsHref, answered);
 	$: more = answered ? moreChatsOption(query, chatsHref, found.hits.length, GROUP_LIMIT) : null;
 	$: listing = rankPalette(
-		[...DESTINATION_OPTIONS, stop, ...commands, ...SETTING_OPTIONS, ...chats, ...(more ? [more] : [])],
+		[...destinationRows, stop, ...commands, ...SETTING_OPTIONS, ...chats, ...(more ? [more] : [])],
 		query
 	);
 	$: rows = numbered(listing);

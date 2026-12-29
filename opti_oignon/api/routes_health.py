@@ -7,6 +7,8 @@ memory) and performance benchmark endpoints.
 """
 
 import logging
+import shutil
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
@@ -114,6 +116,12 @@ def health_dashboard() -> dict:
         except Exception as e:
             logger.debug(f"Could not get context health: {e}")
     dashboard.context_health = context_health_info
+
+    try:
+        room = shutil.disk_usage(Path(__file__).resolve().parents[1])
+        dashboard.disk_free_bytes, dashboard.disk_total_bytes = room.free, room.total
+    except OSError as e:
+        logger.debug(f"Could not read the disk's room: {e}")
 
     return dashboard
 

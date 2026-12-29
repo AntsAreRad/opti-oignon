@@ -9,7 +9,8 @@
  * state the root must carry. applyTo(root, resolved) writes that state on
  * the root, and only there: the palette attribute, the dark class, one
  * density class, the root font size, the motion classes, and the componion,
- * style, accent and drawings attributes. Neither function writes storage; a choice is stored by the
+ * style, accent, colours and drawings attributes, with the colours of a theme of
+ * the reader's own. Neither function writes storage; a choice is stored by the
  * preferences store, and only when the user makes it.
  *
  * retireLegacyTheme(stored, env), run once at startup, removes the older
@@ -50,6 +51,17 @@ export type Drawings = 'all' | 'home' | 'none';
 
 /** The accent: the palette's own, or one of the garden's, over day and night. */
 export type Accent = 'own' | 'sage' | 'moss' | 'cornflower' | 'heather' | 'bark';
+
+/** The colours of the night: matte charcoal, or those of the Nord theme. */
+export type Night = 'charcoal' | 'nord';
+
+/** A theme of the reader's own, as it was worked out (own.ts) when they made it. */
+export interface OwnColours {
+	/** Whether it is a night. */
+	dark: boolean;
+	/** The colours, by the name of the variable each fills, without its `--oo-`. */
+	colours: Record<string, string>;
+}
 
 /** The part of Storage the theme path reads. */
 export interface StorageReader {
@@ -104,6 +116,11 @@ export interface Resolved {
 	componion: boolean;
 	style: Style;
 	accent: Accent;
+	/** Whether the reader chose it; it is then worn by day and by night. */
+	accentChosen: boolean;
+	night: Night;
+	/** The reader's own theme, where it is what shows. */
+	own: OwnColours | null;
 	drawings: Drawings;
 }
 
@@ -117,6 +134,18 @@ export const COMPONION_KEY = 'oo-componion';
 export const STYLE_KEY = 'oo-style';
 export const DRAWINGS_KEY = 'oo-drawings';
 export const ACCENT_KEY = 'oo-accent';
+export const NIGHT_KEY = 'oo-night';
+/** The reader's own theme, and whether it was picked: 'on' or 'off'. */
+export const OWN_KEY = 'oo-own';
+export const OWN_WORN_KEY = 'oo-own-worn';
+
+/** The variables a theme of the reader's own fills, all of them. */
+export const OWN_NAMES: string[] = (
+	'role-bg role-surface role-surface-2 role-sunken role-tint-1 role-tint-2 role-tint-3 role-text ' +
+	'role-text-muted role-primary role-on-primary role-primary-ink role-secondary-ink role-rule role-rule-soft role-code-bg ' +
+	'role-syn-keyword role-syn-name role-stop-ink role-status-ok role-warn-ink role-warn-tone role-success-ink role-machine ' +
+	'role-dried role-part-1 role-part-2 role-part-3 role-part-4 own-titles own-heads own-here'
+).split(' ');
 
 /** The choices, in display order. */
 export const CHOICES: Choice[] = ['system', 'day', 'night', 'high-contrast'];
@@ -133,8 +162,9 @@ export const STYLES: Style[] = ['sheet', 'classic'];
 
 export const STYLE_LABELS: Record<Style, string> = { sheet: 'Sheet', classic: 'Linen' };
 
-/** The accents (styles/accents.css), in display order; the first is the default. */
+/** The accents (styles/accents.css), in display order, and the ones worn by day and by night when none was chosen. */
 export const ACCENTS: Accent[] = ['own', 'sage', 'moss', 'cornflower', 'heather', 'bark'];
+export const DEFAULT_ACCENTS: { day: Accent; night: Accent } = { day: 'bark', night: 'moss' };
 
 export const ACCENT_LABELS: Record<Accent, string> = {
 	own: 'As the style',
@@ -219,6 +249,23 @@ function choiceOf(stored: StorageReader | null | undefined, systemLight: boolean
 	return 'system';
 }
 
+/** The reader's own theme as stored, or null unless every colour it must hold is one. */
+export function storedOwn(stored: StorageReader | null | undefined): OwnColours | null {
+	try {
+		const held = JSON.parse(read(stored, OWN_KEY) ?? 'null');
+		if (!held || typeof held.dark !== 'boolean') return null;
+		const colours: Record<string, string> = {};
+		for (const name of OWN_NAMES) {
+			const colour = held.colours[name];
+			if (typeof colour !== 'string' || !/^#[0-9A-F]{6}$/.test(colour)) return null;
+			colours[name] = colour;
+		}
+		return { dark: held.dark, colours };
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Retires the older binary theme once it decides nothing: under a stored
  * palette choice, or when it equals what the system shows. Returns the
@@ -264,6 +311,8 @@ export function resolve(
 	const drawings = read(stored, DRAWINGS_KEY);
 	const accent = read(stored, ACCENT_KEY);
 	const textSize: TextSize = has(TEXT_SIZES, size) ? size : 'default';
+	// A theme of the reader's own is a day or a night: it stands for that one, and high contrast is never replaced.
+	const made = read(stored, OWN_WORN_KEY) === 'on' ? storedOwn(stored) : null;
 	return {
 		choice,
 		theme,
@@ -274,7 +323,10 @@ export function resolve(
 		motion: has(MOTIONS, motion) ? motion : 'system',
 		componion: read(stored, COMPONION_KEY) !== 'off',
 		style: has(STYLES, style) ? style : 'sheet',
-		accent: has(ACCENTS, accent) ? accent : 'own',
+		accent: has(ACCENTS, accent) ? accent : DEFAULT_ACCENTS[theme === 'day' ? 'day' : 'night'],
+		accentChosen: has(ACCENTS, accent),
+		night: read(stored, NIGHT_KEY) === 'nord' ? 'nord' : 'charcoal',
+		own: made && theme === (made.dark ? 'night' : 'day') ? made : null,
 		drawings: has(DRAWINGS, drawings) ? drawings : 'all'
 	};
 }
@@ -285,6 +337,9 @@ export function applyTo(root: RootElement, resolved: Resolved): void {
 	root.setAttribute('data-oo-style', resolved.style);
 	root.setAttribute('data-oo-theme', resolved.theme);
 	root.setAttribute('data-oo-accent', resolved.accent);
+	root.setAttribute('data-oo-night', resolved.night);
+	root.setAttribute('data-oo-colours', resolved.own ? 'own' : 'palette');
+	for (const name of OWN_NAMES) root.style.setProperty(`--oo-${name}`, resolved.own ? resolved.own.colours[name] : '');
 	root.classList.toggle('dark', resolved.dark);
 	for (const density of DENSITIES) root.classList.remove(`oo-density-${density}`);
 	root.classList.add(`oo-density-${resolved.density}`);

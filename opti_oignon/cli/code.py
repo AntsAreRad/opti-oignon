@@ -127,6 +127,16 @@ def run_native(program: Path, folder: Path, task: str | None, *, model: str, che
         signal.signal(signal.SIGINT, before)
 
 
+def asked_in_app(client: Any) -> dict:
+    """How ``oo code`` starts as chosen in the app (``oo_code_choices``); as when nothing was chosen, where the server
+    does not say."""
+    from ..oo_code_choices import read
+    try:
+        return read(client.get("/api/oo-code"))
+    except (CLIClientError, OSError, ValueError):
+        return read(None)
+
+
 def share_terminal(program: Path, folder: Path, *, window: bool) -> int:
     """Open the shared terminal on ``folder``, here or in an Alacritty window of its own; its exit code."""
     words = [str(program), "--terminal", f"--dir={folder}"]

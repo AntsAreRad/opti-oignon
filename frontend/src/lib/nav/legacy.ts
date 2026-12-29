@@ -46,6 +46,12 @@ const MOVED: Readonly<Record<string, { to: string; set?: Readonly<Record<string,
 	'/verify-citations': { to: `${WORKSHOP}/verify`, set: { mode: 'cited' } }
 };
 
+/** The Workshop's pages that became one: where each went. */
+const MERGED: Readonly<Record<string, string>> = {
+	'/workshop/network': `${WORKSHOP}/devices`,
+	'/workshop/backup': `${WORKSHOP}/devices`
+};
+
 /** The old settings sections, each to the page that took its content. */
 const OLD_SECTIONS: Readonly<Record<string, Landing>> = {
 	appearance: { page: PREFERENCES },
@@ -55,8 +61,8 @@ const OLD_SECTIONS: Readonly<Record<string, Landing>> = {
 	knowledge: { page: `${WORKSHOP}/knowledge` },
 	plugins: { page: `${WORKSHOP}/extensions` },
 	performance: { page: `${WORKSHOP}/observability` },
-	network: { page: `${WORKSHOP}/network` },
-	data: { page: `${WORKSHOP}/backup` }
+	network: { page: `${WORKSHOP}/security` },
+	data: { page: `${WORKSHOP}/devices` }
 };
 
 /** The old tabs whose content is now one group rather than a whole page. */
@@ -145,6 +151,13 @@ function settingsTarget(search: URLSearchParams, catalog: LegacyCatalog): string
 export function legacyTarget(url: URL, catalog: LegacyCatalog): string | null {
 	const path = url.pathname.replace(/\/+$/, '') || '/';
 	if (path === '/settings') return settingsTarget(url.searchParams, catalog);
+	const merged = own(MERGED, path);
+	if (merged) {
+		// Each group goes with its own place; with none named, where most of the page went.
+		const params = new URLSearchParams(url.searchParams);
+		const held = params.has('g') ? pageOfGroup(params.get('g') ?? '', catalog) : null;
+		return withQuery(held?.page ?? merged, params);
+	}
 	const moved = own(MOVED, path);
 	if (!moved) return null;
 	const params = new URLSearchParams(url.searchParams);

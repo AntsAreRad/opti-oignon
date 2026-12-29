@@ -293,7 +293,7 @@ def _get_2fa_manager():
 
 _NO_FACTOR_SET_UP = "A second factor cannot be set up here: login refused."
 
-_REGISTRATION_CLOSED = ("Registration is closed: the platform's owner adds accounts (Workshop > Security > "
+_REGISTRATION_CLOSED = ("Registration is closed: the platform's owner adds accounts (Workshop > Safety > "
                         "Authentication mode).")
 _REGISTRATION_UNREAD = ("Registration is closed while the auth configuration does not load; fix auth.yaml and restart "
                         "the server.")

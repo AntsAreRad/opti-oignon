@@ -1,53 +1,54 @@
 <!--
-  System Status page, the Workshop's home (/workshop; the old /health
-  redirects here).
-  Composes the system status content (overview, module groups, warmup,
-  benchmarks, alerts) with the cache management section, on the ds primitives
-  and --oo-* tokens.
+  Overview, the Workshop's home (/workshop; the old /health redirects here):
+  the pages at a glance, the machine now and what is worth a look. Under a
+  fold, the system's own state (module groups, warmup, benchmarks, alerts)
+  and the cache.
 -->
 <script lang="ts">
+	import { browser } from '$app/environment';
+	import { page } from '$app/stores';
+	import Overview from '$lib/components/workshop/Overview.svelte';
 	import HealthDashboard from '$lib/components/health/HealthDashboard.svelte';
 	import CacheManager from '$lib/components/health/CacheManager.svelte';
+
+	let details = false;
+	/** "See the details" leads to the fold, and opens it. */
+	$: if (browser && $page.url.hash === '#details') details = true;
 </script>
 
 <svelte:head>
-	<title>System status</title>
+	<title>Overview</title>
 </svelte:head>
 
 <div class="oo-shop-page oo-status">
-	<header class="oo-shop-head">
-		<h1>System status</h1>
-		<p>What runs on this machine, and what it keeps ready.</p>
-	</header>
-	<section><HealthDashboard /></section>
-	<section>
-		<h2>Cache</h2>
-		<CacheManager />
-	</section>
+	<Overview />
+	<details id="details" bind:open={details}>
+		<summary>Details</summary>
+		{#if details}
+			<section><HealthDashboard /></section>
+			<section>
+				<h2>Cache</h2>
+				<CacheManager />
+			</section>
+		{/if}
+	</details>
 </div>
 
 <style>
 	.oo-status {
 		box-sizing: border-box;
-		max-width: 800px;
+		max-width: 1100px;
 		margin: 0 auto;
 		padding: var(--oo-space-6) var(--oo-space-5) var(--oo-space-9);
 	}
-	header {
-		margin-bottom: var(--oo-space-6);
+	details {
+		margin-top: var(--oo-space-6);
 	}
-	h1 {
-		margin: 0;
-		color: var(--oo-fg-primary);
-		font-family: var(--oo-font-serif);
-		font-size: var(--oo-text-3xl);
-		font-weight: 400;
-		line-height: var(--oo-leading-tight);
-	}
-	p {
-		margin: 0;
-		color: var(--oo-fg-muted);
+	summary {
+		padding: var(--oo-space-2) 0 var(--oo-space-4);
+		color: var(--oo-fg-secondary);
 		font-size: var(--oo-text-sm);
+		cursor: pointer;
 	}
 	section + section {
 		margin-top: var(--oo-space-7);

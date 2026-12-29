@@ -1526,7 +1526,7 @@ UR8_LEDGER = {
     'frontend/src/lib/api/context.ts': 1,
     'frontend/src/lib/api/export.ts': 1,
     'frontend/src/lib/api/files.ts': 3,
-    'frontend/src/lib/api/memory.ts': 2,
+    'frontend/src/lib/api/memory.ts': 1,
     'frontend/src/lib/api/presets.ts': 2,
     'frontend/src/lib/api/settings.ts': 2,
     'frontend/src/lib/components/chat/CorrectionIndicator.svelte': 1,

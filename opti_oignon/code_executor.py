@@ -2,7 +2,8 @@
 """
 CODE EXECUTOR -- OPTI-OIGNON 1.4.0 (F3)
 
-Sandboxed code execution for Python, R, and Bash.
+Sandboxed code execution: Python, R and Bash, and the other languages of
+``_MORE_LANGUAGES`` this machine holds.
 
 Every run is a client of the server's sandbox manager, the runner the agent's
 tools use: the script is written into a sandbox workspace by the shared file
@@ -81,7 +82,8 @@ _CODE_BLOCK_RE = re.compile(
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf"}
 
 # Script files to exclude from output detection
-_SCRIPT_FILES = {"script.py", "script.R", "script.sh"}
+_SCRIPT_FILES = {"script.py", "script.R", "script.sh", "script.js", "script.pl", "script.rb", "script.php", "script.c",
+                 "script.cpp", "script.java", "script.rs", "program"}
 
 # Stable output directory for images from ephemeral executions. A run of a
 # conversation copies them into the conversation's own folder (_outputs_of),
@@ -316,7 +318,54 @@ _LANGUAGE_ALIASES = {
     "sh": "bash",
     "shell": "bash",
     "zsh": "bash",
+    "javascript": "javascript",
+    "js": "javascript",
+    "mjs": "javascript",
+    "node": "javascript",
+    "perl": "perl",
+    "pl": "perl",
+    "ruby": "ruby",
+    "rb": "ruby",
+    "php": "php",
+    "c": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cc": "cpp",
+    "cxx": "cpp",
+    "java": "java",
+    "rust": "rust",
+    "rs": "rust",
 }
+
+# The languages run beside Python, R and Bash: the program each needs, its script, the command. Run when a reader asks
+# for it, never by the check of an answer's code (``CHECKED_LANGUAGES``): a page's script fails under Node, and a part
+# of a C program does not compile, with nothing wrong in either.
+_MORE_LANGUAGES = {
+    "javascript": ("node", "script.js", "node script.js"),
+    "perl": ("perl", "script.pl", "perl script.pl"),
+    "ruby": ("ruby", "script.rb", "ruby script.rb"),
+    "php": ("php", "script.php", "php script.php"),
+    "c": ("gcc", "script.c", "gcc -O1 -o program script.c -lm && ./program"),
+    "cpp": ("g++", "script.cpp", "g++ -O1 -std=c++20 -o program script.cpp && ./program"),
+    # Java keeps by default more room than a command may have, and warns when two of it run at once.
+    "java": ("java", "script.java", "java -Xmx512m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m "
+                                    "-XX:-UsePerfData script.java"),
+    "rust": ("rustc", "script.rs", "rustc -O -o program script.rs && ./program"),
+}
+# Where the sandbox looks for a program, and the only tree of this machine it sees them in.
+_SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
+_SANDBOX_TREE = "/usr/"
+
+
+def _in_the_sandbox(program: str) -> bool:
+    """Whether the sandbox can run ``program``: found on its own path, held by the tree it sees, and itself rather than
+    rustup's stand-in, whose compiler stays in the user's own folder."""
+    found = shutil.which(program, path=_SANDBOX_PATH)
+    if found is None:
+        return False
+    real = os.path.realpath(found)
+    return real.startswith(_SANDBOX_TREE) and os.path.basename(real) != "rustup"
+
 
 # Heuristics for language detection when no language tag is given. Each is
 # only searched for (multiline): a line-start blank run is read on its own
@@ -366,9 +415,11 @@ _BASH_INDICATORS = [
 
 
 class CodeExecutor:
-    """Execute Python, R, and Bash code inside the server's sandbox."""
+    """Execute code inside the server's sandbox."""
 
-    SUPPORTED_LANGUAGES = {"python", "r", "bash"}
+    # What the check of an answer's code runs, and what a reader may run.
+    CHECKED_LANGUAGES = frozenset({"python", "r", "bash"})
+    SUPPORTED_LANGUAGES = CHECKED_LANGUAGES | _MORE_LANGUAGES.keys()
 
     # Safety limits (output, memory and file size are the sandbox's own)
     DEFAULT_TIMEOUT = 30       # seconds
@@ -399,6 +450,9 @@ class CodeExecutor:
                 break
         if "bash" not in self._available and shutil.which("bash"):
             self._available["bash"] = shutil.which("bash")
+        for language, (program, _script, _command) in _MORE_LANGUAGES.items():
+            if _in_the_sandbox(program):
+                self._available[language] = program
         logger.info(f"Code executor: available languages = {list(self._available.keys())}")
 
     @property
@@ -821,6 +875,8 @@ class CodeExecutor:
             return "script.R", "Rscript --vanilla script.R"
         elif language == "bash":
             return "script.sh", "bash script.sh"
+        elif language in _MORE_LANGUAGES:
+            return _MORE_LANGUAGES[language][1:]
         else:
             raise ValueError(f"No command builder for language: {language}")
 
@@ -859,8 +915,8 @@ class CodeExecutor:
             return "python"  # default fallback
         return best
 
-    def extract_code_blocks(self, response: str) -> list[CodeBlock]:
-        """Extract fenced code blocks from an LLM response.
+    def extract_code_blocks(self, response: str, languages=CHECKED_LANGUAGES) -> list[CodeBlock]:
+        """Extract the fenced code blocks of an LLM response written in one of ``languages``.
 
         Matches patterns like:
             ```python
@@ -889,7 +945,7 @@ class CodeExecutor:
                 continue
 
             # Skip blocks tagged with non-executable languages
-            if language not in self.SUPPORTED_LANGUAGES:
+            if language not in languages:
                 continue
 
             blocks.append(CodeBlock(

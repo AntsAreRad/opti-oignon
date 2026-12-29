@@ -28,6 +28,9 @@
 	import Sprite from '$lib/components/sheet/Sprite.svelte';
 	import type { SpriteName } from '$lib/garden/sprites';
 	import { isPhone } from '$lib/stores/ui';
+	import AppearanceFile from '$lib/components/settings/sections/AppearanceFile.svelte';
+	import OwnSwatch from '$lib/components/settings/sections/OwnSwatch.svelte';
+	import OwnTheme from '$lib/components/settings/sections/OwnTheme.svelte';
 	import ShortcutSettings from '$lib/components/settings/ShortcutSettings.svelte';
 
 	/** The groups to render, by id; every group when not given. The settings
@@ -36,9 +39,13 @@
 	$: shows = (id: string) => !groups || groups.includes(id);
 	import {
 		palette,
-		CHOICES,
-		CHOICE_LABELS,
-		setPalette,
+		LOOKS,
+		lookLabels,
+		ownTheme,
+		resetLook,
+		look,
+		night,
+		setLook,
 		density,
 		DENSITIES,
 		DENSITY_LABELS,
@@ -54,6 +61,8 @@
 		style,
 		accent,
 		ACCENTS,
+		accentChosen,
+		resetAccent,
 		ACCENT_LABELS,
 		setAccent,
 		shownPalette,
@@ -66,7 +75,7 @@
 		setDrawings,
 		componionShown,
 		setComponionShown,
-		type Choice,
+		type Look,
 		type Density,
 		type Drawings,
 		type Style,
@@ -75,10 +84,10 @@
 	} from '$lib/stores/preferences';
 	import { toastSuccess } from '$lib/stores/notifications';
 
-	function choosePalette(p: Choice) {
-		if ($palette === p) return;
-		setPalette(p);
-		toastSuccess(`Theme set to ${CHOICE_LABELS[p]}`);
+	function choosePalette(p: Look) {
+		if ($look === p) return;
+		setLook(p);
+		toastSuccess(`Theme set to ${$lookLabels[p]}`);
 	}
 
 	function chooseDensity(value: string) {
@@ -111,7 +120,7 @@
 
 	function chooseAccent(value: string) {
 		const a = ACCENTS.find((one) => one === value);
-		if (!a || $accent === a) return;
+		if (!a || ($accentChosen && $accent === a)) return;
 		setAccent(a);
 		toastSuccess(`Accent set to ${ACCENT_LABELS[a]}`);
 	}
@@ -127,8 +136,8 @@
 		setStyle('sheet');
 		toastSuccess('Style reset to default');
 	}
-	function resetAccent() {
-		setAccent('own');
+	function forgetAccent() {
+		resetAccent();
 		toastSuccess('Accent reset to default');
 	}
 	function resetGarden() {
@@ -140,7 +149,7 @@
 		toastSuccess('Componion reset to default');
 	}
 	function resetTheme() {
-		setPalette('system');
+		resetLook();
 		toastSuccess('Theme reset to default');
 	}
 	function resetDensity() {
@@ -173,10 +182,12 @@
 		none: 'Numbered squares only'
 	};
 
-	const PALETTE_HINT: Record<Choice, string> = {
+	const PALETTE_HINT: Record<Look, string> = {
 		system: 'Night, or day when your system is light; high contrast when it asks for more contrast',
 		day: 'Light',
 		night: 'Dark',
+		nord: 'Dark, blue slate',
+		own: 'Four colours you pick',
 		'high-contrast': 'Dark, strongest contrast'
 	};
 
@@ -189,11 +200,11 @@
 	/** On the sheet each choice is a square, and Reset shows only where a choice was made. */
 	$: sheet = $style === 'sheet' && !$isPhone;
 	/** What stands for each choice there: a flower open by day, an animal out at night. */
-	const LIGHT: Partial<Record<Choice, SpriteName>> = { day: 's_daisy', night: 'hedgehog', system: 's_ring' };
-	const lightOf = (value: string) => LIGHT[value as Choice];
+	const LIGHT: Partial<Record<Look, SpriteName>> = { day: 's_daisy', night: 'hedgehog', nord: 's_cornflower', system: 's_ring' };
+	const lightOf = (value: string) => LIGHT[value as Look];
 	const PLACES: Partial<Record<Drawings, SpriteName>> = { all: 's_cornflower', home: 'sprout' };
 	const placeOf = (value: string) => PLACES[value as Drawings];
-	const LIGHTS: Choice[] = ['day', 'night', 'system', 'high-contrast'];
+	const LIGHTS: Look[] = ['day', 'night', 'nord', 'own', 'system', 'high-contrast'];
 
 	let showShortcuts = false;
 </script>
@@ -222,47 +233,50 @@
 		<SettingsGroup
 			id="appearance-theme"
 			title="Theme"
-			description="The palette applies instantly across the whole interface. Match system follows your system's light or dark setting, and its contrast setting."
-			onReset={sheet && $palette === 'system' ? undefined : resetTheme}
+			description="The palette applies instantly across the whole interface. Match system follows your system's light or dark setting, with the night picked last, and its contrast setting."
+			onReset={sheet && $palette === 'system' && $night === 'charcoal' ? undefined : resetTheme}
 		>
 			{#if sheet}
 				<OptionCards
 					label="Theme palette"
-					options={LIGHTS.map((value) => ({ value, label: value === 'system' ? 'System' : CHOICE_LABELS[value] }))}
-					value={$palette}
+					options={LIGHTS.map((value) => ({ value, label: value === 'system' ? 'System' : $lookLabels[value] }))}
+					value={$look}
 					on:choose={(event) => choosePalette(LIGHTS.find((one) => one === event.detail) ?? 'system')}
 					let:value
 				>
 					{@const drawing = lightOf(value)}
-					{#if drawing}<Sprite name={drawing} scale={drawing === 'hedgehog' ? 1 : 2} />{:else}<span class="oo-option-contrast"></span>{/if}
+					{#if value === 'own'}<OwnSwatch />{:else if drawing}<Sprite name={drawing} scale={drawing === 'hedgehog' ? 1 : 2} />{:else}<span class="oo-option-contrast"></span>{/if}
 				</OptionCards>
 			{:else}
 				<div class="oo-swatch-grid" role="radiogroup" aria-label="Theme palette">
-					{#each CHOICES as p (p)}
+					{#each LOOKS as p (p)}
 						<button
 							type="button"
 							class="oo-swatch"
-							class:oo-swatch-active={$palette === p}
+							class:oo-swatch-active={$look === p}
 							role="radio"
-							aria-checked={$palette === p}
+							aria-checked={$look === p}
 							on:click={() => choosePalette(p)}
 						>
 							<span class="oo-swatch-preview" aria-hidden="true">
 								{#if p === 'system'}
 									<span class="oo-swatch-half" data-oo-theme="day"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
 									<span class="oo-swatch-half" data-oo-theme="night"><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
+								{:else if p === 'own'}
+									<OwnSwatch />
 								{:else}
-									<span class="oo-swatch-half" data-oo-theme={p}><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
+									<span class="oo-swatch-half" data-oo-theme={p === 'nord' ? 'night' : p} data-oo-night={p === 'nord' ? 'nord' : 'charcoal'}><span class="oo-swatch-surface"></span><span class="oo-swatch-fg"></span></span>
 								{/if}
 							</span>
 							<span class="oo-swatch-meta">
-								<span class="oo-swatch-name">{CHOICE_LABELS[p]}</span>
+								<span class="oo-swatch-name">{$lookLabels[p]}</span>
 								<span class="oo-swatch-mode">{PALETTE_HINT[p]}</span>
 							</span>
 						</button>
 					{/each}
 				</div>
 			{/if}
+			{#if $look === 'own' && $ownTheme}<OwnTheme theme={$ownTheme} />{/if}
 		</SettingsGroup>
 	{/if}
 
@@ -270,8 +284,8 @@
 		<SettingsGroup
 			id="appearance-accent"
 			title="Accent"
-			description="The colour of buttons, links and what is selected, by day and by night. High contrast keeps its own."
-			onReset={sheet && $accent === 'own' ? undefined : resetAccent}
+			description="The colour of buttons, links and what is selected. Until you pick one: bark by day, moss by night. Nord, a theme of yours and high contrast keep their own."
+			onReset={sheet && !$accentChosen ? undefined : forgetAccent}
 		>
 			<OptionCards
 				label="Accent"
@@ -314,7 +328,7 @@
 		<SettingsGroup
 			id="appearance-componion"
 			title="Componion"
-			description="The little onion on Home and on the message field."
+			description="The little onion on Home and on the message field, and its garden."
 			onReset={sheet && $componionShown ? undefined : resetComponion}
 		>
 			<OptionCards
@@ -392,6 +406,16 @@
 				value={$motionPref}
 				on:choose={(event) => chooseMotion(event.detail)}
 			/>
+		</SettingsGroup>
+	{/if}
+
+	{#if shows('appearance-file')}
+		<SettingsGroup
+			id="appearance-file"
+			title="Keep this appearance"
+			description="Every choice of this page and your own theme, in one file: to put back here, or on another device."
+		>
+			<AppearanceFile />
 		</SettingsGroup>
 	{/if}
 

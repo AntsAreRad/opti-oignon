@@ -37,11 +37,28 @@ def _chat(conversation_id):
     return (found[0] if found else ""), f"/chat/{conversation_id}"
 
 
+def _asking():
+    """The conversations a call of which waits for the person's yes or no. A queue that cannot be read asks nothing here:
+    the work is listed all the same."""
+    queue = _loaded("tool_call_approval", "tool_call_approval")
+    try:
+        return {one["conversation_id"] for one in queue.pending()} - {""} if queue is not None else set()
+    except Exception as exc:  # noqa: BLE001 - the list says less, and never fails on it
+        logger.warning("what waits for an approval could not be read (%s)", type(exc).__name__)
+        return set()
+
+
+def _held(job, conversation_id, asking):
+    """The entry, with ``waiting`` when nothing goes on until the person answers."""
+    return {**job, "waiting": True} if conversation_id in asking and not job["stopping"] else job
+
+
 def _replies():
     turns = _loaded("api.routes_chat", "live_chat_turns")
+    asking = _asking()
     for conversation_id, stopping in turns.running() if turns is not None else ():
         title, href = _chat(conversation_id)
-        yield _job("reply", conversation_id, title, href=href, stopping=stopping)
+        yield _held(_job("reply", conversation_id, title, href=href, stopping=stopping), conversation_id, asking)
 
 
 def _documents():
@@ -80,7 +97,7 @@ def _agent():
     now = manager.at_work() if manager is not None else None
     if now is not None:
         title, href = _chat(now["conversation"])
-        yield _job("agent", now["run"], title, now["rounds"], 0, href, now["stopping"])
+        yield _held(_job("agent", now["run"], title, now["rounds"], 0, href, now["stopping"]), now["conversation"], _asking())
 
 
 def _coding():

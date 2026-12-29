@@ -26,9 +26,11 @@ export interface Destination {
 	ready: boolean;
 	/** True for a page that renders groups of the settings catalog. */
 	settings?: boolean;
+	/** The page it is reached from, by its id: found by a search, and no entry of the menu. */
+	within?: string;
 }
 
-/** What the reader chose to see: the componion's switch. */
+/** What the reader chose to see: the componion's switch, which its garden follows. */
 export interface Visibility {
 	componion: boolean;
 }
@@ -40,18 +42,19 @@ export const DESTINATIONS: readonly Destination[] = [
 	{ id: 'chats', label: 'Chats', href: '/chat', space: 'use', icon: 'chat', ready: true },
 	{ id: 'notes', label: 'Notes', href: '/notes', space: 'use', icon: 'note', ready: true },
 	{ id: 'projects', label: 'Projects', href: '/projects', space: 'use', icon: 'folder', ready: true },
-	{ id: 'componion', label: 'Componion', href: '/garden', space: 'use', icon: 'sprout', ready: false },
+	{ id: 'memory', label: 'Memory', href: '/memory', space: 'use', icon: 'bulb', ready: true },
+	{ id: 'oo-code', label: 'oo code', href: '/oo-code', space: 'use', icon: 'terminal', ready: true },
+	{ id: 'componion', label: 'Garden', href: '/garden', space: 'use', icon: 'sprout', ready: true },
 	{ id: 'preferences', label: 'Preferences', href: '/preferences', space: 'use', icon: 'sliders', ready: true, settings: true },
-	{ id: 'status', label: 'System status', href: '/workshop', space: 'workshop', icon: 'info', ready: true },
-	{ id: 'models', label: 'Models and inference', href: '/workshop/models', space: 'workshop', icon: 'chip', ready: true, settings: true },
-	{ id: 'knowledge', label: 'Knowledge', href: '/workshop/knowledge', space: 'workshop', icon: 'bulb', ready: true, settings: true },
+	{ id: 'status', label: 'Overview', href: '/workshop', space: 'workshop', icon: 'info', ready: true },
+	{ id: 'models', label: 'Models', href: '/workshop/models', space: 'workshop', icon: 'chip', ready: true, settings: true },
 	{ id: 'extensions', label: 'Extensions', href: '/workshop/extensions', space: 'workshop', icon: 'box', ready: true, settings: true },
-	{ id: 'verify', label: 'Verify', href: '/workshop/verify', space: 'workshop', icon: 'check', ready: true },
-	{ id: 'benchmarks', label: 'Benchmarks', href: '/workshop/benchmarks', space: 'workshop', icon: 'bar-chart-3', ready: true },
-	{ id: 'observability', label: 'Observability', href: '/workshop/observability', space: 'workshop', icon: 'activity', ready: true, settings: true },
-	{ id: 'network', label: 'Network and sync', href: '/workshop/network', space: 'workshop', icon: 'globe', ready: true, settings: true },
-	{ id: 'security', label: 'Security', href: '/workshop/security', space: 'workshop', icon: 'shield-check', ready: true, settings: true },
-	{ id: 'backup', label: 'Backup', href: '/workshop/backup', space: 'workshop', icon: 'download', ready: true, settings: true }
+	{ id: 'security', label: 'Safety', href: '/workshop/security', space: 'workshop', icon: 'shield-check', ready: true, settings: true },
+	{ id: 'devices', label: 'Devices and copies', href: '/workshop/devices', space: 'workshop', icon: 'download', ready: true, settings: true },
+	{ id: 'observability', label: 'Activity', href: '/workshop/observability', space: 'workshop', icon: 'activity', ready: true, settings: true },
+	{ id: 'benchmarks', label: 'Speed test', href: '/workshop/benchmarks', space: 'workshop', icon: 'bar-chart-3', ready: true, within: 'models' },
+	{ id: 'knowledge', label: 'Files and collections', href: '/workshop/knowledge', space: 'workshop', icon: 'bulb', ready: true, settings: true, within: 'memory' },
+	{ id: 'verify', label: 'Check a text', href: '/workshop/verify', space: 'workshop', icon: 'check', ready: true, within: 'memory' }
 ];
 
 /**
@@ -63,6 +66,11 @@ export function visibleDestinations(
 	visibility: Visibility
 ): Destination[] {
 	return list.filter((d) => d.ready && (d.id !== 'componion' || visibility.componion));
+}
+
+/** The entries of a menu: the pages shown, but those reached from another. */
+export function menuOf(shown: readonly Destination[]): Destination[] {
+	return shown.filter((d) => !d.within);
 }
 
 /** A space's home: its first ready destination. */

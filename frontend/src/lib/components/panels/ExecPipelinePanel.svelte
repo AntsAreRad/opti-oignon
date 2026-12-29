@@ -29,8 +29,8 @@
 	let error = '';
 	/** The pipeline shown, by id; null is the list. */
 	let shownId: string | null = null;
-	/** The form: a new pipeline, or the shown one being edited. */
-	let form: { id: string | null; name: string; description: string; steps: ExecStepInfo[] } | null = null;
+	/** The form: a new pipeline, or the shown one being edited; `kept` names the built-in one it starts from. */
+	let form: { id: string | null; name: string; description: string; steps: ExecStepInfo[]; kept?: string } | null = null;
 	let saving = false;
 	let problem = '';
 	let leaving: ExecPipelineInfo | null = null;
@@ -61,8 +61,13 @@
 		else shownId = null;
 	}
 
+	/** Opens the form. A built-in pipeline is never changed: it opens as one of the reader's own, made when they save. */
 	function write(from: ExecPipelineInfo | null) {
 		problem = '';
+		if (from?.is_builtin) {
+			form = { id: null, name: `${from.name}, mine`, description: from.description, steps: from.steps.map((step) => ({ ...step })), kept: from.name };
+			return;
+		}
 		form = from
 			? { id: from.id, name: from.name, description: from.description, steps: from.steps.map((step) => ({ ...step })) }
 			: {
@@ -140,8 +145,9 @@
 	}
 
 	const menuOf = (one: ExecPipelineInfo) => [
-		{ id: 'copy', label: 'Copy to change it' },
-		...(one.is_builtin ? [] : [{ id: 'edit', label: 'Edit' }, { id: 'delete', label: 'Delete', danger: true }])
+		{ id: 'edit', label: 'Edit' },
+		{ id: 'copy', label: 'Copy' },
+		...(one.is_builtin ? [] : [{ id: 'delete', label: 'Delete', danger: true }])
 	];
 </script>
 
@@ -151,6 +157,7 @@
 			<IconButton slot="actions" icon="x" label="Leave without saving" on:click={back} />
 		</PanelHeader>
 		<form class="oo-pipes-form" on:submit|preventDefault={save}>
+			{#if form.kept}<p class="oo-pipes-from">{form.kept} stays as it is. What you change here is saved as your own.</p>{/if}
 			<Input label="Name" bind:value={form.name} placeholder="Careful letter" />
 			<Input label="What it is for" bind:value={form.description} placeholder="Drafts a letter, then rereads it" />
 			<div>
@@ -172,11 +179,7 @@
 				<Button variant={used === shown.id ? 'secondary' : 'primary'} pressed={used === shown.id} on:click={() => shown && use(shown)}
 					>{used === shown.id ? 'In use' : 'Use for the next messages'}</Button
 				>
-				{#if shown.is_builtin}
-					<Button on:click={() => shown && copy(shown)}>Copy to change it</Button>
-				{:else}
-					<Button on:click={() => write(shown)}>Edit</Button>
-				{/if}
+				<Button on:click={() => write(shown)}>Edit</Button>
 			</div>
 			<PipelineEditor steps={shown.steps} readOnly />
 		</div>
@@ -235,6 +238,11 @@
 		flex-direction: column;
 		gap: var(--oo-space-4);
 		padding: var(--oo-space-4) var(--oo-space-5) var(--oo-space-6);
+	}
+	.oo-pipes-from {
+		margin: 0;
+		color: var(--oo-fg-secondary);
+		font-size: var(--oo-text-sm);
 	}
 	.oo-pipes-label {
 		margin: 0 0 var(--oo-space-2);

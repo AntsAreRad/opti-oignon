@@ -280,7 +280,7 @@ through a symbolic link at its place.
 
 ### From the UI
 
-1. Go to **Workshop > Security > Security mode**
+1. Go to **Workshop > Safety > Security mode**
 2. Click **Escalate to Bulbe**
 3. The backend restarts with all security layers enforced
 

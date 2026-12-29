@@ -473,6 +473,7 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
     from .beside import replace_with, start_again
     from .code import (
         CodeSession,
+        asked_in_app,
         chosen_project,
         converse,
         ignored_in,
@@ -508,11 +509,18 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
         click.echo("Opti-Oignon is not started: its server starts for this session, and stops with it.")
         replace_with(again)
     root = picked
+    # What the command line says wins over the app's choices.
+    in_app = asked_in_app(_get_client(ctx))
+    model = model or cfg.default_model or in_app["model"]
+    check, think, verify = check.strip() or in_app["check"].strip(), think or in_app["think"], verify or in_app["verify"]
+    if in_app["colours"] == "terminal":
+        # Its own are the ones it takes by itself, but on a light ground, where they could not be read.
+        os.environ.setdefault("OO_CODE_COLOURS", "terminal")
     program = native_program()
     if program is not None:
-        ctx.exit(run_native(program, root, task, model=model or cfg.default_model or "", check=check.strip(),
+        ctx.exit(run_native(program, root, task, model=model, check=check,
                             verify=verify, whole=whole, tries=tries, api_url=cfg.api_url, color=cfg.color, keep=keep,
-                            contract=contract, think=think or "", plain=plain))
+                            contract=contract, think=think, plain=plain))
     left_out = [] if whole else ignored_in(root)
     held = secrets_in(root, left_out)
     if held:
@@ -521,9 +529,9 @@ def code(ctx: click.Context, task: str | None, folder: str, model: str | None, v
             click.echo(f"  {name!r}")
         if not click.confirm("Copy the folder anyway?", default=False):
             ctx.exit(1)
-    session = CodeSession(_get_client(ctx), root, model=model or cfg.default_model or "", verify=verify,
-                          color=cfg.color, check=check.strip(), left_out=left_out, tries=tries, keep=keep,
-                          contract=contract, think=think or "")
+    session = CodeSession(_get_client(ctx), root, model=model, verify=verify,
+                          color=cfg.color, check=check, left_out=left_out, tries=tries, keep=keep,
+                          contract=contract, think=think)
     try:
         copied = session.open()
     except CLIClientError as exc:

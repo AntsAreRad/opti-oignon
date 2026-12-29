@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any
 
+from .closed_frame import closes
+
 logger = logging.getLogger(__name__)
 
 checkpoint_before_apply = True
@@ -323,6 +325,10 @@ class CSPMiddleware(BaseHTTPMiddleware):
         request.state.csp_nonce = nonce
 
         response = await call_next(request)
+
+        # What a model wrote, shown as a page, has a policy of its own (``closed_frame.py``)
+        if closes(request.url.path):
+            return response
 
         # Build CSP header
         csp_value = build_csp_header(

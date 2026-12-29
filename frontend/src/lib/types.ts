@@ -457,6 +457,9 @@ export interface HealthDashboard {
 	memory_fact_count: number;
 	cache_stats: CacheStatsSchema | null;
 	warmup_status: Record<string, unknown> | null;
+	/** The disk that holds the app's data; 0 when it cannot be read. */
+	disk_free_bytes: number;
+	disk_total_bytes: number;
 }
 
 export interface BenchmarkResultSchema {

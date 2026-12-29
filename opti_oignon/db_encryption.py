@@ -358,6 +358,9 @@ def get_encrypted_connection(
     key = _get_db_encryption_key()
 
     options = {"check_same_thread": check_same_thread, "timeout": timeout}
+    if not check_same_thread:
+        # Threads share it: no prepared statement is handed from one to another (db_utils.kept_statements).
+        options["cached_statements"] = 0
     target = db_path
     if read_only:
         target = _read_only_uri(db_path)

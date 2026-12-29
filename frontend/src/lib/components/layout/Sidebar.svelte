@@ -35,7 +35,7 @@
 	import StopAllButton from './StopAllButton.svelte';
 	import ApprovalsPill from './ApprovalsPill.svelte';
 	import SpecimenMark from '$lib/components/sheet/SpecimenMark.svelte';
-	import { DESTINATIONS, spaceHome, visibleDestinations } from '$lib/nav/destinations';
+	import { DESTINATIONS, spaceHome, menuOf, visibleDestinations } from '$lib/nav/destinations';
 	import { activeState } from '$lib/nav/active';
 	import { newChat } from '$lib/nav/newChat';
 	import { spaceOf } from '$lib/nav/space';
@@ -43,6 +43,7 @@
 	import { openRenameDialog } from '$lib/stores/renameDialog';
 	import { sidebarOpen } from '$lib/stores/ui';
 	import { openPalette } from '$lib/stores/palette';
+	import { componionShown } from '$lib/stores/preferences';
 	import { shortcutKeys } from '$lib/stores/shortcutKeys';
 	import { bindingLabel } from '$lib/palette/commands';
 
@@ -52,13 +53,10 @@
 	export let phone = false;
 
 	const RECENT = 6;
-	// The componion's own switch arrives with its page; until then its entry
-	// is not ready, and the visible list never shows it.
-	const visibility = { componion: true };
 
 	$: pathname = $page.url?.pathname ?? '/';
 	$: space = spaceOf(pathname) ?? 'use';
-	$: shown = visibleDestinations(DESTINATIONS, visibility);
+	$: shown = menuOf(visibleDestinations(DESTINATIONS, { componion: $componionShown }));
 	$: hrefs = shown.map((d) => d.href);
 	$: preferences = shown.find((d) => d.id === 'preferences');
 	$: entries = shown.filter((d) => d.space === space && d.id !== 'preferences');

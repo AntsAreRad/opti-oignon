@@ -142,7 +142,7 @@ auto-escalates to stronger models on repeated failures.
 
 Conversations are stored locally in SQLite (encrypted with SQLCipher
 when available). You can export and import conversations via the
-backup system (Workshop > Backup > Backup & restore, or the `oo backup`
+backup system (Workshop > Devices and copies > Backup & restore, or the `oo backup`
 CLI).
 
 Deleting a conversation from the app stops its live replies -- even when

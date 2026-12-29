@@ -63,7 +63,19 @@ export async function emptyTrash(): Promise<{ erased: number }> {
 	return apiDelete<{ erased: number }>('/api/memory/trash');
 }
 
-/** Extrait les faits d'une conversation et les stocke. */
+/** The onion of a conversation, by its ids alone. */
+export interface OnionState {
+	conversation_id: string;
+	core: { id: string }[];
+	receipts: { key: string }[];
+}
+
+/** What a conversation keeps word for word, and what it put away. */
+export async function readOnion(conversationId: string): Promise<OnionState> {
+	return apiGet<OnionState>(`/api/memory/onion/${encodeURIComponent(conversationId)}`);
+}
+
+/** Extracts a conversation's facts and keeps them. */
 export async function extractFacts(conversationId: string): Promise<MemoryExtractResponse> {
 	return apiPost<MemoryExtractResponse>(`/api/memory/extract/${conversationId}`);
 }

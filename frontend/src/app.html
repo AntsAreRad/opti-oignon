@@ -3,6 +3,8 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<!-- A frame shows a page of this server and nothing else: what a model wrote cannot lead its own frame outside. -->
+		<meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
 		<meta name="theme-color" content="#302F2D" />
 		<title>Opti-Oignon</title>
 		<link rel="icon" type="image/x-icon" href="/favicon.ico" />
@@ -18,9 +20,10 @@
 			(function () {
 				try {
 					// Each palette's ground, for the browser's theme-color: the
-					// Sheet style has a day and a night of its own.
+					// Sheet style has a day and a night of its own, and Nord is the other night.
 					var colours = { day: '#EDE3D4', night: '#302F2D', 'high-contrast': '#0B0A09' };
 					var sheet = { day: '#F7F5EE', night: '#302F2D' };
+					var nord = { night: '#2E3440' };
 					var choices = ['system', 'day', 'night', 'high-contrast'];
 					var retired = { anthracite: 'night', slate: 'night', parchment: 'day', linen: 'day' };
 					var densities = ['compact', 'comfortable', 'spacious'];
@@ -64,9 +67,28 @@
 					var size = read('oo-type-scale');
 					var motion = read('oo-motion');
 					var style = read('oo-style') === 'classic' ? 'classic' : 'sheet';
-					var accents = ['sage', 'moss', 'cornflower', 'heather', 'bark'];
+					var accents = ['own', 'sage', 'moss', 'cornflower', 'heather', 'bark'];
 					var accent = read('oo-accent');
-					if (accents.indexOf(accent) < 0) accent = 'own';
+					if (accents.indexOf(accent) < 0) accent = shown === 'day' ? 'bark' : 'moss';
+					var night = read('oo-night') === 'nord' ? 'nord' : 'charcoal';
+					// A theme of the reader's own stands for the day or the night it is, when it is whole.
+					var names = (
+						'role-bg role-surface role-surface-2 role-sunken role-tint-1 role-tint-2 role-tint-3 role-text ' +
+						'role-text-muted role-primary role-on-primary role-primary-ink role-secondary-ink role-rule role-rule-soft role-code-bg ' +
+						'role-syn-keyword role-syn-name role-stop-ink role-status-ok role-warn-ink role-warn-tone role-success-ink role-machine ' +
+						'role-dried role-part-1 role-part-2 role-part-3 role-part-4 own-titles own-heads own-here'
+					).split(' ');
+					var made = null;
+					try {
+						made = read('oo-own-worn') === 'on' ? JSON.parse(read('oo-own')) : null;
+						if (made && (typeof made.dark !== 'boolean' || shown !== (made.dark ? 'night' : 'day'))) made = null;
+						for (var n = 0; made && n < names.length; n++) {
+							var colour = made.colours[names[n]];
+							if (typeof colour !== 'string' || !/^#[0-9A-F]{6}$/.test(colour)) made = null;
+						}
+					} catch (e) {
+						made = null;
+					}
 					var drawings = read('oo-drawings');
 					if (drawings !== 'home' && drawings !== 'none') drawings = 'all';
 
@@ -74,6 +96,9 @@
 					root.setAttribute('data-oo-style', style);
 					root.setAttribute('data-oo-theme', shown);
 					root.setAttribute('data-oo-accent', accent);
+					root.setAttribute('data-oo-night', night);
+					root.setAttribute('data-oo-colours', made ? 'own' : 'palette');
+					for (var m = 0; made && m < names.length; m++) root.style.setProperty('--oo-' + names[m], made.colours[names[m]]);
 					root.classList.toggle('dark', shown !== 'day');
 					for (var i = 0; i < densities.length; i++) root.classList.remove('oo-density-' + densities[i]);
 					root.classList.add('oo-density-' + density);
@@ -83,7 +108,7 @@
 					root.setAttribute('data-oo-componion', read('oo-componion') === 'off' ? 'off' : 'on');
 					root.setAttribute('data-oo-drawings', drawings);
 					var meta = document.querySelector('meta[name="theme-color"]');
-					if (meta) meta.setAttribute('content', (style === 'sheet' && sheet[shown]) || colours[shown]);
+					if (meta) meta.setAttribute('content', (made && made.colours['role-bg']) || (night === 'nord' && nord[shown]) || (style === 'sheet' && sheet[shown]) || colours[shown]);
 				} catch (e) {
 					// The static night palette stands.
 				}

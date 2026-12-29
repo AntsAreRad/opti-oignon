@@ -704,6 +704,9 @@ class HealthDashboard(BaseModel):
     cache_stats: CacheStatsSchema | None = None
     warmup_status: dict[str, Any] | None = None
     context_health: dict[str, Any] | None = None
+    # The disk that holds the app's data; 0 when it cannot be read.
+    disk_free_bytes: int = 0
+    disk_total_bytes: int = 0
 
 class BenchmarkResultSchema(BaseModel):
     """Result of a benchmark."""

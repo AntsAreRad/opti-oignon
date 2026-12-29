@@ -42,6 +42,18 @@ except Exception as _exc:  # noqa: BLE001 - every failure but the module's absen
         _ENCRYPTION_BROKEN = f"{type(_exc).__name__}: {_exc}"
 
 
+def kept_statements(check_same_thread: bool) -> dict[str, int]:
+    """What a connection is opened with so that threads may share it.
+
+    sqlite3 keeps the statements it prepared and hands the same one to every
+    cursor that asks the same text. Two threads that read by one text at one
+    time then step one statement: a read is refused ("bad parameter or other
+    API misuse") or gives the other thread's row. A shared connection keeps
+    none: each read prepares its own, for a few microseconds.
+    """
+    return {} if check_same_thread else {"cached_statements": 0}
+
+
 def safe_connect(
     db_path: str | Path,
     *,
@@ -123,11 +135,14 @@ def safe_connect(
         uri = Path(db_path).absolute().as_uri() + "?mode=ro"
         if Path(str(db_path) + "-shm").exists():
             uri += "&readonly_shm=1"
-        return sqlite3.connect(uri, check_same_thread=check_same_thread, timeout=timeout, uri=True)
+        return sqlite3.connect(
+            uri, check_same_thread=check_same_thread, timeout=timeout, uri=True, **kept_statements(check_same_thread)
+        )
     return sqlite3.connect(
         str(db_path),
         check_same_thread=check_same_thread,
         timeout=timeout,
+        **kept_statements(check_same_thread),
     )
 
 
