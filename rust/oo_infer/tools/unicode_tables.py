@@ -14,6 +14,21 @@ def kind(point: int) -> int:
     return 0 if category == "Cn" else KINDS.get(category) or KINDS[category[0]]
 
 
+def case(point: int) -> int:
+    """1 for a small letter, 2 for a capital or what begins as one, 0 for any other character."""
+    return {"Ll": 1, "Lu": 2, "Lt": 2}.get(unicodedata.category(chr(point)), 0)
+
+
+def runs(of) -> list[str]:
+    starts, before = [], None
+    for point in range(0x110000):
+        now = of(point)
+        if now != before:
+            starts.append(f"{point << 3 | now:#x}")
+            before = now
+    return starts
+
+
 def rows(values: list[str]) -> str:
     lines, line = [], "   "
     for value in values:
@@ -27,12 +42,7 @@ def rows(values: list[str]) -> str:
 def main() -> None:
     if unicodedata.unidata_version != WANTED:
         sys.exit(f"Unicode {unicodedata.unidata_version}, not {WANTED}")
-    starts, before = [], None
-    for point in range(0x110000):
-        now = kind(point)
-        if now != before:
-            starts.append(f"{point << 3 | now:#x}")
-            before = now
+    starts, cases = runs(kind), runs(case)
     first = []
     for point in range(0x110000):
         # The syllables of Hangul are computed.
@@ -44,6 +54,8 @@ def main() -> None:
     print(f"//! Unicode {WANTED}, written by tools/unicode_tables.py.\n")
     print("/// Where each run of characters of one kind starts, times eight, plus its kind.")
     print(f"pub const KINDS: [u32; {len(starts)}] = [\n{rows(starts)}\n];\n")
+    print("/// Where each run of letters of one case starts, times eight, plus its case: small, capital, neither.")
+    print(f"pub const CASES: [u32; {len(cases)}] = [\n{rows(cases)}\n];\n")
     print("/// The first character of what each one decomposes to.")
     print(f"pub const FIRST: [(u32, u32); {len(first)}] = [\n{rows(first)}\n];")
 

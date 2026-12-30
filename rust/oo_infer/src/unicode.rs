@@ -1,5 +1,5 @@
 //! What a character is, in the version of Unicode the tokenizers were made with.
-use crate::unicode_tables::{FIRST, KINDS};
+use crate::unicode_tables::{CASES, FIRST, KINDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -28,6 +28,23 @@ pub fn kind(given: char) -> Kind {
         6 => Kind::Other,
         7 => Kind::WideMark,
         _ => Kind::Unassigned,
+    }
+}
+
+/// Whether `given` is a small letter, a capital, or neither: a letter of no case, a mark, anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    Small,
+    Capital,
+    Neither,
+}
+
+pub fn case(given: char) -> Case {
+    let at = CASES.partition_point(|run| run >> 3 <= u32::from(given));
+    match CASES[at - 1] & 7 {
+        1 => Case::Small,
+        2 => Case::Capital,
+        _ => Case::Neither,
     }
 }
 

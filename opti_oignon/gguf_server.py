@@ -81,6 +81,8 @@ _TIED = (
     'exec 3<&-; wait "$served"'
 )
 # A model comes in several files, the first of which names the others; a projector serves another file.
+# The efforts a template may know, the least first; one that names a middle one knows a low one.
+_EFFORTS = (("none", "none"), ("no_think", "no_think"), ("minimal", "minimal"), ("low", "low"), ("medium", "low"))
 _LATER_PART = re.compile(r"-(?!00001)\d{5}-of-\d{5}\.gguf$", re.IGNORECASE)
 _PROJECTOR = re.compile(r"(^|[-_.])mmproj([-_.]|$)", re.IGNORECASE)
 
@@ -223,6 +225,12 @@ def _asks_for_pins() -> bool:
 def _no_room(line: str) -> bool:
     """Whether a line of the server says it has no room for guessing ahead, or failed at it."""
     return bool(_NO_ROOM.search(line)) or all(word.search(line) for word in _FAILED)
+
+
+def _least_effort(template: str) -> str | None:
+    """The least a model can be told to think, by the words of its template where it speaks of effort; None if it says none."""
+    said = {word for line in template.splitlines() if "effort" in line for word in re.findall(r"""['"](\w+)['"]""", line)}
+    return next((least for word, least in _EFFORTS if word in said), None)
 
 
 class _EndedError(RuntimeError):
@@ -455,7 +463,7 @@ class GgufServerBackend(LlamaServerBackend):
         known = ["completion"]
         if "tools" in template:
             known.append("tools")
-        if "enable_thinking" in template or "<think>" in template:
+        if any(says in template for says in ("enable_thinking", "<think>", "reasoning_effort")):
             known.append("thinking")
         return tuple(known)
 
@@ -808,8 +816,11 @@ class GgufServerBackend(LlamaServerBackend):
         if "max_tokens" not in given and isinstance(room, int) and not isinstance(room, bool) and room > 0:
             more["max_tokens"] = room
         path = self._file(model)
-        if think is not None and path is not None and "enable_thinking" in self._header(path).get("template", ""):
+        template = self._header(path).get("template", "") if think is not None and path is not None else ""
+        if "enable_thinking" in template:
             more["chat_template_kwargs"] = {"enable_thinking": bool(think)}
+        elif template and not think and (least := _least_effort(template)):
+            more["chat_template_kwargs"] = {"reasoning_effort": least}
         return more
 
     def _payload(self, model: str, messages: list[dict], options: dict | None, schema: dict | None, tools: list | None,

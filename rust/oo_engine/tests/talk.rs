@@ -6,6 +6,8 @@
 //!  * TK4 -- what cannot be done is refused in words, and the next one is served; a model that cannot be opened ends it.
 //!  * TK5 -- a conversation is written by the model's template, shut in, and a text brought to it holds no control word.
 //!  * TK6 -- a family without a graph of ours is read by llama.cpp and says why; where our own is asked for, it is refused.
+//!  * TK16 -- so is one whose graph is ours and whose way of cutting words is not: it says so, and what of it is missing.
+//!  * TK17 -- a template that says what day it is teaches how its calls are written as any other does.
 //!  * TK7 -- a call and an answer of a given form are written as asked by a model that knows nothing, and told as such.
 //!  * TK8 -- a picture is read where it was said, once, and as itself; what is none is refused, as is one nobody can see.
 //!  * TK9 -- a model in several files writes as the one it was cut from, and none of them can be another's.
@@ -300,12 +302,41 @@ fn tk6_a_family_of_no_graph_of_ours_is_read_all_the_same() {
     assert!(engine.opened["opened"]["way"] == "own" && engine.opened["opened"]["why"] == json!([]), "{}", engine.opened);
 }
 
+#[test]
+fn tk16_a_vocabulary_not_known_here_is_read_by_llama_cpp() {
+    let of = |pre: &str| {
+        let (made, mut tensors) = small("muse-glimmer");
+        tensors[0].2[3 * WIDTH..4 * WIDTH].fill(0.0);
+        made.with("tokenizer.chat_template", 8, &text(TEMPLATE.as_bytes())).instead("tokenizer.ggml.pre", 8, &text(pre.as_bytes())).model(&tensors, |_| 0)
+    };
+    let asked = || json!({"messages": [{"role": "user", "content": "125"}], "temperature": 0, "most": 20});
+    let Some(mut engine) = Engine::open(of("gpt-2"), json!({"way": null})) else { return };
+    let seen = engine.opened["opened"].clone();
+    assert_eq!((&seen["way"], &seen["why"]), (&json!("llama.cpp"), &json!(["words: words cut as \"gpt-2\" are not known here"])), "{}", engine.opened);
+    // With no pairs to merge, both cut it letter by letter: the same is written.
+    let mut known = Engine::open(of("qwen2"), json!({"way": null})).unwrap();
+    assert_eq!(known.opened["opened"]["way"], "own");
+    let (said, due) = (engine.write(asked()).0, known.write(asked()).0);
+    assert!(said == due && !said.is_empty(), "{said:?} {due:?}");
+    // Asked for by name, ours says what it lacks.
+    let refused = Engine::open(of("gpt-2"), json!({})).unwrap().opened["refused"].to_string();
+    assert!(refused.contains("gpt-2"), "{refused}");
+    // One that nobody knows is refused with both reasons.
+    let refused = Engine::open(of("nobody's"), json!({"way": null})).unwrap().opened["refused"].to_string();
+    assert!(refused.contains("words cut as") && refused.contains("llama.cpp"), "{refused}");
+}
+
 /// All the letters of ASCII as a vocabulary's file writes them, and the marks of a model that calls tools.
 fn caller(family: &str) -> PathBuf {
+    calling(family, "")
+}
+
+/// The same, whose template says this first.
+fn calling(family: &str, first: &str) -> PathBuf {
     let plain: Vec<String> = (33u8..127).map(|letter| char::from(letter).to_string()).chain(["\u{120}".into(), "\u{10a}".into()]).collect();
     let (made, mut tensors) = of_words(family, &plain, &["<|im_start|>", "<|im_end|>", "<tool_call>", "</tool_call>", "<think>", "</think>"]);
     tensors[0].2[3 * WIDTH..4 * WIDTH].fill(0.0);
-    let template = "{% if tools %}{{ tools|tojson }}{% endif %}{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}\
+    let template = first.to_string() + "{% if tools %}{{ tools|tojson }}{% endif %}{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}\
         {% for c in m.tool_calls %}<tool_call>\n{\"name\": \"{{ c.function.name }}\", \"arguments\": {{ c.function.arguments|tojson }}}\n</tool_call>{% endfor %}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}";
     made.with("tokenizer.chat_template", 8, &text(template.as_bytes())).model(&tensors, |_| 0)
 }
@@ -355,6 +386,14 @@ fn folded(bytes: &[u8]) -> String {
         (0..4).for_each(|at| out.push(if at <= three.len() { sign(held >> (18 - 6 * at)) } else { '=' }));
     }
     out
+}
+
+#[test]
+fn tk17_a_template_that_says_the_day_teaches_its_calls() {
+    let Some(mut engine) = Engine::open(calling("qwen3", "{{ strftime_now('%Y-%m-%d') }}"), json!({})) else { return };
+    let tools = json!([{"type": "function", "function": {"name": "look", "description": "d", "parameters": {"type": "object", "properties": {}}}}]);
+    let (_, read, end) = engine.write(json!({"messages": [{"role": "user", "content": "go"}], "tools": tools, "now": [2026, 12, 30, 1, 2, 3], "most": 3, "temperature": 0}));
+    assert!(read["words"].as_u64() > Some(0) && end["written"].is_object(), "{end}");
 }
 
 #[test]

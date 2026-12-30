@@ -55,6 +55,8 @@ pub struct Calls {
     pub args: Args,
     /// The template wants what a call holds as a text of JSON.
     pub as_text: bool,
+    /// Its message says the tool too, before the call begins: the call is all in what the message holds.
+    pub inside: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,10 +101,14 @@ pub fn learn(source: &str, mut render: impl FnMut(&Json, &Json, bool) -> Result<
     // Some templates only take thoughts away: the marks they look for are those of their model.
     let known = [["<think>", "</think>"], ["[THINK]", "[/THINK]"], ["<seed:think>", "</seed:think>"], ["<thought>", "</thought>"]];
     let thought = thought.or_else(|| known.into_iter().find(|[_, close]| source.contains(close)).map(|marks| marks.map(str::to_string)));
-    let heads = thought.as_ref().and_then(|[open, close]| {
-        let answer = close.strip_prefix(opened.trim()).filter(|answer| !answer.is_empty() && !opened.trim().is_empty())?;
+    // A thought the question itself opened is of the same message as its answer.
+    let heads = thought.as_ref().filter(|[open, _]| !opened.trim_end().ends_with(open.as_str())).and_then(|[open, close]| {
+        // A question may end by another mark than what goes on: what opens a message is the same after both.
+        let marks = opened.trim().match_indices(['<', '[']).map(|(at, _)| &opened.trim()[at..]);
+        let upto = marks.filter(|opens| !opens.is_empty()).find_map(|opens| close.find(opens).map(|at| at + opens.len()))?;
+        let (between, answer) = close.split_at(upto);
         let body = last_mark(answer)?;
-        open.ends_with(body).then(|| Heads { between: opened.trim().into(), thought: open.clone(), answer: answer.into(), body: body.into() })
+        open.ends_with(body).then(|| Heads { between: between.into(), thought: open.clone(), answer: answer.into(), body: body.into() })
     });
     let of_name = |name: &str| if name == NAMES[0] { json!({"type": "string"}) } else { json!({"type": "integer"}) };
     let tools = json!([{"type": "function", "function": {"name": TOOL, "description": "oo", "parameters": {
@@ -112,26 +118,30 @@ pub fn learn(source: &str, mut render: impl FnMut(&Json, &Json, bool) -> Result<
             let args = if as_text { Json::String(args.to_string()) } else { args };
             let made = after(json!({"role": "assistant", "content": "", "tool_calls": [{"type": "function", "id": ID, "function": {"name": TOOL, "arguments": args}}]}), &tools, false)?;
             let (open, rest) = made.split_once(TOOL)?;
-            Some((open.to_string(), rest.strip_suffix(end).unwrap_or(rest).to_string()))
+            // Named once more in what the message holds, that is where the call begins.
+            let within = heads.as_ref().and_then(|heads| rest.split_once(TOOL).and_then(|(upto, rest)| Some((upto.split_once(heads.body.as_str())?.1, rest))));
+            let (open, rest) = within.unwrap_or((open, rest));
+            Some((open.to_string(), rest.strip_suffix(end).unwrap_or(rest).to_string(), within.is_some()))
         };
         let both = json!({NAMES[0]: TEXT, NAMES[1]: NUMBER});
-        let (open, rest) = call(both.clone())?;
+        let (open, rest, inside) = call(both.clone())?;
         // What opens the turn, and a thought that was none, are not of the call.
         let open = match &thought {
+            _ if inside => &open,
             Some([_, close]) if open.contains(close.as_str()) => open.rsplit_once(close.as_str())?.1,
             _ => &open[shared(before, &open)..],
         };
         let open = open.trim_start().to_string();
         let args = whole(&rest, &both).or_else(|| {
-            let (_, turned) = call(json!({NAMES[1]: NUMBER, NAMES[0]: TEXT}))?;
-            let (_, none) = call(json!({}))?;
+            let (_, turned, _) = call(json!({NAMES[1]: NUMBER, NAMES[0]: TEXT}))?;
+            let (_, none, _) = call(json!({}))?;
             each(&rest, &turned, none)
         })?;
         let (open, args) = match (&heads, args) {
-            (Some(heads), Args::Whole { between, close }) => heads.either_way(&open, between, close),
+            (Some(heads), Args::Whole { between, close }) if !inside => heads.either_way(&open, between, close),
             (_, args) => (open, args),
         };
-        (!open.is_empty()).then_some(Calls { open, args, as_text })
+        (!open.is_empty()).then_some(Calls { open, args, as_text, inside })
     });
     Shape { thought, heads, calls }
 }
@@ -207,6 +217,8 @@ fn plain(name: &str) -> bool {
 pub struct Kit {
     /// What begins a call: from there on it is held to the rule.
     pub head: String,
+    /// Whether it begins in what a message holds, not in what the message says it is.
+    pub inside: bool,
     lead: String,
     args: Args,
     ends: [String; 2],
@@ -244,7 +256,7 @@ impl Kit {
         let start = make.rules.row(&[lead, any])?;
         let head = flat(&open[..upto]);
         let args = args.map(&|bits| flat(bits));
-        Ok(Kit { head, lead: flat(&open[upto..]), args, ends, tools: named, rules: make.rules, start, loose: make.loose })
+        Ok(Kit { head, inside: calls.inside, lead: flat(&open[upto..]), args, ends, tools: named, rules: make.rules, start, loose: make.loose })
     }
 
     pub fn walk(&self) -> Walk {

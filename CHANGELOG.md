@@ -5233,6 +5233,17 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- A GGUF whose words are cut as Llama 4 and GPT-4o cut them ("llama4", "gpt-4o",
+  "kanana2", "talkie") is read by the application's own engine; Muse Glimmer 1.5 was
+  refused with `words cut as "llama4" are not known here`. A file whose way of cutting
+  words is still not known runs through llama.cpp, and says so, when only that is
+  missing; one that both refuse is refused with both reasons. Models whose messages say
+  whom they are for (`to=self`, `to=user`, `to=` a tool) have their thoughts, answers
+  and calls told apart, and a call that is only shown in an answer is not made. A
+  template that writes today's date (gpt-oss, Llama 3.2) had taught the engine nothing
+  of its thoughts and calls: it does now. A turn that asks for no thinking asks a model
+  told by effort for the least its template knows. Contracts VO15, FM9, TK16, TK17,
+  GG5c.
 - The garden's page takes the whole height of a tall window, its drawing larger where
   it fits, and its title no longer crosses the window's frame, nor the moon (contracts
   GM1-GM3).

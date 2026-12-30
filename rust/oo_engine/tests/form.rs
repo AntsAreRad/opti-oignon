@@ -8,6 +8,8 @@
 //!  * FM6 -- thoughts, answers and calls are told apart however the text is cut, and nothing said is lost.
 //!  * FM7 -- a long walk forgets what it no longer needs, and stands where it stood.
 //!  * FM8 -- a model whose thoughts, answers and calls are messages of their own is learned, held and heard as the others.
+//!  * FM9 -- so is one whose messages say whom they are for, end otherwise within a turn than after it, and name the tool
+//!    twice: before the message, and in it.
 use oo_engine::flow::Piece;
 use oo_engine::rule::{of, Part, Rules, Walk};
 use oo_engine::said::{Listener, Said, State};
@@ -309,6 +311,36 @@ fn fm7_a_long_walk_stands_where_it_stood() {
     assert!(!walk.step(b"b") && walk.over() && !walk.whole());
 }
 
+/// What is told of an answer written a letter at a time, its calls held to their rule.
+fn heard(kit: &Kit, heads: &Heads, text: &str) -> Vec<Said> {
+    let mut listener = Listener::new(None, Some(kit), false).headed(Some(heads.clone()));
+    let mut walk = None;
+    let mut said = Vec::new();
+    for bit in spell(text).unwrap() {
+        let pieces: Vec<Piece> = match &bit {
+            Bit::Word(_, name) => vec![Piece::Mark(name.clone())],
+            Bit::Letters(text) => text.chars().map(|one| Piece::Text(one.into())).collect(),
+        };
+        for piece in pieces {
+            let was = listener.state;
+            said.extend(listener.hear(&piece));
+            if listener.state != State::Call {
+                continue;
+            }
+            let held = walk.get_or_insert_with(|| kit.walk());
+            if was == State::Call {
+                assert!(match (&piece, &bit) { (Piece::Text(text), _) => held.step(text.as_bytes()), (_, Bit::Word(word, _)) => held.step_word(*word), _ => false }, "{text:?} at {piece:?}");
+            }
+            if held.over() {
+                said.extend(listener.call(kit));
+                walk = None;
+            }
+        }
+    }
+    said.extend(listener.end());
+    joined(said)
+}
+
 #[test]
 fn fm8_messages_that_say_what_they_are() {
     let source = |call: &str| format!("{{% for m in messages %}}{{% if m.role != 'assistant' %}}<|start|>{{{{ m.role }}}}<|text|>{{{{ m.content }}}}<|end|>{{% elif m.tool_calls %}}<|start|>assistant{call}{{{{ m.tool_calls[0].function.arguments|tojson }}}}<|call|>\
@@ -325,33 +357,7 @@ fn fm8_messages_that_say_what_they_are() {
         assert_eq!(kit.head, "to=tools.");
         let bits = |text: &str| flat(&spell(text).unwrap());
         let spelt = Heads { between: bits(&heads.between), thought: bits(&heads.thought), answer: bits(&heads.answer), body: bits(&heads.body) };
-        let hear = |text: &str| {
-            let mut listener = Listener::new(None, Some(&kit), false).headed(Some(spelt.clone()));
-            let mut walk = None;
-            let mut said = Vec::new();
-            for bit in spell(text).unwrap() {
-                let pieces: Vec<Piece> = match &bit {
-                    Bit::Word(_, name) => vec![Piece::Mark(name.clone())],
-                    Bit::Letters(text) => text.chars().map(|one| Piece::Text(one.into())).collect(),
-                };
-                for piece in pieces {
-                    let was = listener.state;
-                    said.extend(listener.hear(&piece));
-                    if listener.state != State::Call {
-                        continue;
-                    }
-                    let walk = walk.get_or_insert_with(|| kit.walk());
-                    if was == State::Call {
-                        assert!(match (&piece, &bit) { (Piece::Text(text), _) => walk.step(text.as_bytes()), (_, Bit::Word(word, _)) => walk.step_word(*word), _ => false }, "{text:?} at {piece:?}");
-                    }
-                    if walk.over() {
-                        said.extend(listener.call(&kit));
-                    }
-                }
-            }
-            said.extend(listener.end());
-            joined(said)
-        };
+        let hear = |text: &str| heard(&kit, &spelt, text);
         let (thought, answer) = (|text: &str| Said::Thought(text.into()), |text: &str| Said::Answer(text.into()));
         assert_eq!(hear("<|kind|>inner<|text|>Hm to=tools.read\n<|end|><|start|>assistant<|kind|>last<|text|>So: to=tools.read."), [thought("Hm to=tools.read"), answer("So: to=tools.read.")]);
         assert_eq!(hear("<|kind|>last<|text|>Yes.<|end|>"), [answer("Yes.")]);
@@ -368,4 +374,57 @@ fn fm8_messages_that_say_what_they_are() {
         }
         assert!(!write(&mut kit.walk(), "delete") && !write(&mut kit.walk(), "read json<|text|>{\"from\""));
     }
+}
+
+#[test]
+fn fm9_messages_that_say_whom_they_are_for() {
+    let source = "{% for m in messages %}{% if m.role != 'assistant' %}<|start|>{{ m.role }}<|text|>{{ m.content }}<|done|>\
+{% elif m.tool_calls %}{% for c in m.tool_calls %}<|start|>assistant to={{ c.function.name }}<|text|><calls>\n<call name=\"{{ c.function.name }}\">\n\
+{% for k, v in c.function.arguments|items %}<arg name=\"{{ k }}\">{{ v if v is string else v|tojson }}</arg>\n{% endfor %}</call>\n</calls><|done|>{% endfor %}\
+{% else %}{% if m.thinking %}<|start|>assistant to=self<|text|>{{ m.thinking }}<|end|>{% endif %}<|start|>assistant to=user<|text|>{{ m.content }}<|done|>{% endif %}{% endfor %}\
+{% if add_generation_prompt %}<|start|>assistant{% endif %}";
+    let shape = learned(source);
+    let heads = Heads { between: "<|end|><|start|>assistant".into(), thought: "to=self<|text|>".into(), answer: " to=user<|text|>".into(), body: "<|text|>".into() };
+    assert_eq!(shape.heads, Some(heads.clone()));
+    let kit = Kit::new(&shape, &tools(), "<|done|><|start|>assistant", &spell).unwrap();
+    assert_eq!(kit.head, "<calls>\n<call name=\"");
+    let bits = |text: &str| flat(&spell(text).unwrap());
+    let spelt = Heads { between: bits(&heads.between), thought: bits(&heads.thought), answer: bits(&heads.answer), body: bits(&heads.body) };
+    let hear = |text: &str| heard(&kit, &spelt, text);
+    let (thought, answer) = (|text: &str| Said::Thought(text.into()), |text: &str| Said::Answer(text.into()));
+    let read = |path: &str| format!(" to=read<|text|><calls>\n<call name=\"read\">\n<arg name=\"path\">{path}</arg>\n</call>\n</calls>");
+    let called = |path: &str| Said::Call("read".into(), json!({"path": path}));
+    let next = "<|end|><|start|>assistant";
+    assert_eq!(hear(&format!(" to=self<|text|>Hm, to=user or read.{next} to=user<|text|>Yes: to=self.")), [thought("Hm, to=user or read."), answer("Yes: to=self.")]);
+    assert_eq!(hear(" to=user<|text|>Yes."), [answer("Yes.")]);
+    // Several calls, each a message, after one that says what is done; what comes between two answers is not left alone.
+    assert_eq!(hear(&format!(" to=self<|text|>Hm{next} to=commentary<|text|>I look.{next}{}{next}{}", read("a"), read("b </arg>\n b"))),
+        [thought("Hm"), answer("I look."), called("a"), called("b </arg>\n b")]);
+    assert_eq!(hear(&format!("{}{next} to=user<|text|>Done.", read("a"))), [called("a"), answer("Done.")]);
+    assert_eq!(hear(&format!(" to=commentary<|text|>One.{next}{}{next} to=user<|text|>Two.", read("a"))), [answer("One."), called("a"), answer("\n\nTwo.")]);
+    // A thought about a call calls nothing, and a call that is cut short is told as it was written.
+    assert_eq!(hear(&format!(" to=self<|text|>{}", &read("a")[16..])), [thought(&read("a")[16..])]);
+    assert_eq!(hear(&read("a")[..52]), [answer(&read("a")[16..52])]);
+    // After a call its message goes on until it ends: what is thought next is no answer, and nothing said is lost.
+    assert_eq!(hear(&format!("{}\n{next} to=self<|text|>private{next} to=user<|text|>End.", read("a"))), [called("a"), thought("private"), answer("End.")]);
+    assert_eq!(hear(&format!("{} so.{}", read("a"), &read("b")[16..])), [called("a"), answer(" so."), called("b")]);
+    // A call shown to the person is none.
+    let shown = format!("I call it so: {} and that is all.", &read("a")[16..]);
+    assert_eq!(hear(&format!(" to=user<|text|>{shown}{next} to=self<|text|>secret")), [answer(&shown), thought("secret")]);
+    // What only looks like the beginning of a mark is told in the end.
+    for cut in ["Use the operator <", "It opens with <calls>\n<ca", "One\n"] {
+        for head in [" to=user<|text|>", " to=commentary<|text|>"] {
+            assert_eq!(hear(&format!("{head}{cut}")), [answer(cut.trim_end())], "{head}");
+        }
+    }
+    assert_eq!(hear(&format!(" to=self<|text|>One.{next} to=self<|text|>Two.{next} to=user<|text|>Yes.")), [thought("One.\n\nTwo."), answer("Yes.")]);
+    // In one breath, where the marks are letters to the model: the call comes first, and is heard first.
+    let mut breath = Listener::new(None, Some(&kit), false).headed(Some(heads));
+    breath.hear(&Piece::Text(format!("{}{next} to=user<|text|>x", read("a"))));
+    assert_eq!(breath.state, State::Call);
+    // A thought the question itself opened is of the same message as the answer: there are none that say what they are.
+    let opened = learned("{% for m in messages %}<|start|>{{ m.role }}<|text|>{% if m.role == 'assistant' %}<|kind|>think<|text|>{{ m.thinking }}<|end|>think<|text|><|kind|>reply<|text|>{% endif %}{{ m.content }}<|done|>{% endfor %}\
+{% if add_generation_prompt %}<|start|>assistant<|text|><|kind|>think<|text|>{% endif %}");
+    assert!(opened.heads.is_none() && opened.thought.is_some(), "{opened:?}");
+    assert!(!write(&mut kit.walk(), "delete\"") && !write(&mut kit.walk(), "read\">\n<arg name=\"from"));
 }

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::fmt;
 use std::ops::Range;
 
-use crate::cut::{cut_lines, cut_words, plain_words};
+use crate::cut::{cut_cased, cut_lines, cut_words, plain_words};
 use crate::gguf::{Gguf, Number};
 use crate::template::{Rendered, Value};
 
@@ -52,6 +52,8 @@ struct Nature {
 enum Cut {
     /// Words, runs of at most `digits` digits, signs and spaces; a mark belongs to its word if `marks`.
     Words { digits: usize, marks: bool },
+    /// The same, but that a word also ends where a capital follows a small letter.
+    Cased,
     /// Lines alone.
     Lines,
 }
@@ -91,6 +93,7 @@ fn words_of(name: &str) -> Option<(Cut, bool, bool)> {
         "llama3" | "llama-v3" | "llama-bpe" | "falcon3" | "falcon-h1" | "midm-2.0" | "lfm2" => {
             (Cut::Words { digits: 3, marks: false }, true, true)
         }
+        "gpt-4o" | "llama4" | "kanana2" | "talkie" => (Cut::Cased, false, false),
         _ => return None,
     })
 }
@@ -391,7 +394,7 @@ impl Vocab {
             return Cow::Borrowed(&[]);
         }
         match (&self.family, std::str::from_utf8(token)) {
-            (Family::Pairs { cut: Cut::Words { .. }, .. }, Ok(text)) => Cow::Owned(text.chars().filter_map(byte_of).collect()),
+            (Family::Pairs { cut: Cut::Words { .. } | Cut::Cased, .. }, Ok(text)) => Cow::Owned(text.chars().filter_map(byte_of).collect()),
             (_, Ok(text)) => Cow::Owned(text.replace(SPACE, " ").into_bytes()),
             // A part of a letter, that others complete.
             _ => Cow::Borrowed(token),
@@ -483,9 +486,10 @@ impl Vocab {
 
     fn pairs(&self, text: &str, cut: Cut, whole: bool, merges: &HashMap<(u32, u32), (u32, u32)>, bytes: &[u32; 256], barred: &[u32], out: &mut Vec<u32>) {
         match cut {
-            Cut::Words { digits, marks } => {
+            Cut::Words { .. } | Cut::Cased => {
+                let words = if let Cut::Words { digits, marks } = cut { cut_words(text, digits, marks) } else { cut_cased(text) };
                 let mut spelled = String::new();
-                for word in cut_words(text, digits, marks) {
+                for word in words {
                     if whole {
                         spelled.clear();
                         spelled.extend(word.bytes().map(char_of));
@@ -681,7 +685,7 @@ fn pairs(file: &Gguf, ids: &HashMap<Box<[u8]>, u32>, natures: &[Nature], cut: Cu
         }
     }
     let bytes = match cut {
-        Cut::Words { .. } => bytes_by(ids, |byte| char_of(byte).to_string())?,
+        Cut::Words { .. } | Cut::Cased => bytes_by(ids, |byte| char_of(byte).to_string())?,
         Cut::Lines => bytes_by(ids, |byte| format!("<0x{byte:02X}>"))?,
     };
     Ok(Family::Pairs { cut, whole, merges, bytes })

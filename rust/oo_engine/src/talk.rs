@@ -207,7 +207,10 @@ impl<'m> Talk<'m> {
         if let Some((_, shape)) = self.shape.as_ref().filter(|(known, _)| known == source) {
             return shape.clone();
         }
-        let shape = Rc::new(learn(source, |messages, tools, opens| self.rendered(source, messages, &json!({"tools": tools}), opens).map(|made| made.text)));
+        // Any day will do, where a template says which it is.
+        let shape = Rc::new(learn(source, |messages, tools, opens| {
+            self.rendered(source, messages, &json!({"tools": tools, "now": [2026, 1, 1, 0, 0, 0]}), opens).map(|made| made.text)
+        }));
         self.shape = Some((source.into(), shape.clone()));
         shape
     }

@@ -207,7 +207,9 @@ impl Model {
         let mut why = Vec::new();
         let words = Vocab::load(&head).map_err(|no| why.push(format!("words: {}", no.0))).ok();
         let mut held = 0;
-        let (runs, layers, cards, eyes) = Model::runs(ggml, path, &file, &head, &asked, &cards, &mut why, &mut held)?;
+        let made = Model::runs(ggml, path, &file, &head, &asked, &cards, &mut why, &mut held);
+        // Refused by all, it is for all of their reasons.
+        let (runs, layers, cards, eyes) = made.map_err(|no| [vec![no], why.clone()].concat().join("; "))?;
         let words = match (words, &runs) {
             (Some(words), Runs::Any(any)) if words.len() != any.words as usize => return Err(format!("{} words, where llama.cpp reads {}", words.len(), any.words)),
             (Some(words), _) => Words::Own(Box::new(words)),
@@ -232,7 +234,9 @@ impl Model {
     fn runs(ggml: &'static Ggml, path: &Path, file: &File, head: &Gguf, asked: &Asked, cards: &[Card], why: &mut Vec<String>, held: &mut u64) -> Result<(Runs, u32, Vec<Card>, Option<(Eyes, PathBuf)>), String> {
         // Our own graph is for one file so far.
         let alone = asked.parts.is_empty();
-        let own = asked.way != Some(Way::Stands) && alone && Nature::of(head) == Some(Nature::Writer);
+        let ours = alone && Nature::of(head) == Some(Nature::Writer);
+        // Words that are not known here are the library's to cut, and it reads what it cuts.
+        let own = asked.way != Some(Way::Stands) && ours && why.is_empty();
         if own || asked.way == Some(Way::Own) {
             match Model::own(ggml, path, file, head, asked, cards, why, held) {
                 Ok((writer, layers, card, eyes)) => return Ok((Runs::Own(Box::new(writer)), layers, card.into_iter().collect(), eyes)),
@@ -240,7 +244,7 @@ impl Model {
                 Err(no) => why.push(format!("graph: {}", no.0)),
             }
         }
-        if asked.way.is_none() && why.iter().all(|why| !why.starts_with("graph: ")) {
+        if asked.way.is_none() && !ours {
             why.push(format!("graph: {}", if !asked.parts.is_empty() {
                 "none of ours reads several files yet".into()
             } else {

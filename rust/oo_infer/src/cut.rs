@@ -1,5 +1,5 @@
 //! How a text is cut into words before a vocabulary is looked in.
-use crate::unicode::{bare, kind, lower, Kind};
+use crate::unicode::{bare, case, kind, lower, Case, Kind};
 
 /// The lines of `text` and the runs of line ends between them.
 pub fn cut_lines(text: &str) -> impl Iterator<Item = &str> {
@@ -19,6 +19,19 @@ pub fn cut_lines(text: &str) -> impl Iterator<Item = &str> {
 /// end; digits; signs, after at most one space and with the line ends that follow; spaces up to a line end; spaces but
 /// the last one, which goes with what follows; spaces.
 pub fn cut_words(text: &str, digits: usize, marks: bool) -> Vec<&str> {
+    cut(text, digits, marks, false)
+}
+
+/// `text` cut as the tokenizers of GPT-4o and Llama 4 cut it.
+///
+/// Letters and marks, after at most one character that is no letter, no digit and no line end, up to the first capital
+/// that comes after a small letter, with the `'s 't 'm 'd 're 've 'll` that follows; three digits at most; signs, with
+/// the line ends and the bars that follow; spaces as above.
+pub fn cut_cased(text: &str) -> Vec<&str> {
+    cut(text, 3, false, true)
+}
+
+fn cut(text: &str, digits: usize, marks: bool, cased: bool) -> Vec<&str> {
     let letters: Vec<(usize, char, Kind)> = text.char_indices().map(|(at, one)| (at, one, kind(one))).collect();
     let count = letters.len();
     let char_at = |at: usize| letters.get(at).map(|one| one.1);
@@ -43,11 +56,31 @@ pub fn cut_words(text: &str, digits: usize, marks: bool) -> Vec<&str> {
             _ => None,
         }
     };
+    let is_word = |at: usize, not: Case| {
+        letters.get(at).is_some_and(|one| matches!(one.2, Kind::Letter | Kind::Mark | Kind::WideMark) && case(one.1) != not)
+    };
+    let word = |at: usize| -> Option<usize> {
+        // One that opens it, if it may; then without, for a mark may be either.
+        let from = [(at < count && !is_line(at) && !is_number(at) && !is_letter(at)).then_some(at + 1), Some(at)];
+        let from = from.into_iter().flatten();
+        let ends = from.clone().find_map(|from| {
+            let large = run(from, &|at| is_word(at, Case::Small));
+            let small = run(large, &|at| is_word(at, Case::Capital));
+            // With no small letter after them, it ends with the last that is no capital.
+            if small > large { Some(small) } else { (from..large).rev().find(|&at| is_word(at, Case::Capital)).map(|at| at + 1) }
+        });
+        // All capitals.
+        let ends = ends.or_else(|| from.map(|from| (from, run(from, &|at| is_word(at, Case::Small)))).find(|(from, end)| end > from).map(|(_, end)| end))?;
+        Some(short(ends).unwrap_or(ends))
+    };
     let next = |at: usize| -> usize {
-        if let Some(end) = short(at) {
+        if cased {
+            if let Some(end) = word(at) {
+                return end;
+            }
+        } else if let Some(end) = short(at) {
             return end;
-        }
-        if !is_line(at) && !is_number(at) && (is_letter(at) || is_letter(at + 1)) {
+        } else if !is_line(at) && !is_number(at) && (is_letter(at) || is_letter(at + 1)) {
             return run(at + 1, &is_letter);
         }
         if is_number(at) {
@@ -55,7 +88,7 @@ pub fn cut_words(text: &str, digits: usize, marks: bool) -> Vec<&str> {
         }
         let signs = at + usize::from(char_at(at) == Some(' '));
         if is_sign(signs) {
-            return run(run(signs, &is_sign), &is_line);
+            return run(run(signs, &is_sign), &|at| is_line(at) || cased && char_at(at) == Some('/'));
         }
         let end = run(at, &is_space);
         if let Some(last) = (at..end).rev().find(|&one| is_line(one)) {

@@ -48,6 +48,12 @@ impl Made {
         self
     }
 
+    /// The same, this key said otherwise.
+    pub fn instead(mut self, key: &str, kind: u32, value: &[u8]) -> Made {
+        self.pairs.retain(|pair| !pair.starts_with(&text(key.as_bytes())));
+        self.with(key, kind, value)
+    }
+
     pub fn holding(mut self, name: &str, dims: &[u64], kind: u32, at: u64, data: usize) -> Made {
         self.tensors.push(tensor(name, dims, kind, at));
         self.data = data;

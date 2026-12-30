@@ -27,9 +27,14 @@ pub enum State {
 pub struct Listener {
     thought: Option<[String; 2]>,
     head: Option<String>,
+    /// Where messages say what they are, whether a call begins in what one holds: see `Kit`.
+    inside: bool,
     heads: Option<Heads>,
-    /// Something was answered in a message before.
-    answered: bool,
+    /// A thought, an answer, was told in a message before; and whether the next one is in another.
+    spoke: [bool; 2],
+    apart: [bool; 2],
+    /// This message is the answer itself: a call shown in it is none.
+    shows: bool,
     /// Nothing of this thought was told yet: the room it opens with is not of it.
     fresh: bool,
     pub state: State,
@@ -43,7 +48,7 @@ impl Listener {
     /// `thought`: the marks of a thought as `flat` writes them; `opened`: whether the question already opened one.
     pub fn new(thought: Option<[String; 2]>, kit: Option<&Kit>, opened: bool) -> Listener {
         let state = if opened && thought.is_some() { State::Thought } else { State::Start };
-        Listener { thought, head: kit.map(|kit| kit.head.clone()), heads: None, answered: false, fresh: true, state, held: String::new() }
+        Listener { thought, head: kit.map(|kit| kit.head.clone()), inside: kit.is_some_and(|kit| kit.inside), heads: None, spoke: [false; 2], apart: [false; 2], shows: false, fresh: true, state, held: String::new() }
     }
 
     /// The same, for a model whose messages each say what they are; the first head is for it to write.
@@ -66,7 +71,8 @@ impl Listener {
     /// The call is whole: what it is, or what was written if it is none.
     pub fn call(&mut self, kit: &Kit) -> Vec<Said> {
         let raw = std::mem::take(&mut self.held);
-        self.state = if self.heads.is_some() { State::Head } else { State::Answer };
+        // Where the call is in what a message holds, the message goes on until it ends.
+        self.state = if self.heads.is_some() && !self.inside { State::Head } else { State::Answer };
         match kit.read(&raw) {
             Some((name, args)) => vec![Said::Call(name, args)],
             None => split(&format!("{}{raw}", kit.head), Said::Answer),
@@ -93,22 +99,33 @@ impl Listener {
         loop {
             match (self.state, self.heads.clone()) {
                 (State::Head, Some(heads)) => {
-                    if !self.head(&heads, all, &mut out) {
+                    if !self.head(&heads, all) {
                         return out;
                     }
                     continue;
                 }
                 (state @ (State::Thought | State::Answer), Some(Heads { between, .. })) => {
-                    let as_what = if state == State::Thought { Said::Thought } else { Said::Answer };
-                    if let Some((before, after)) = self.held.split_once(between.as_str()) {
-                        out.extend(split(before.trim_end(), as_what));
-                        (self.held, self.state) = (after.into(), State::Head);
+                    let call = self.head.clone().filter(|_| self.inside && !self.shows && state == State::Answer);
+                    let ends = |mark: &str, next: State| self.held.find(mark).map(|at| (at, at + mark.len(), next));
+                    let first = [ends(&between, State::Head), call.as_ref().and_then(|call| ends(call, State::Call))].into_iter().flatten().min_by_key(|one| one.0);
+                    if let Some((at, end, next)) = first {
+                        let after = self.held.split_off(end);
+                        self.held.truncate(at);
+                        let before = std::mem::replace(&mut self.held, after);
+                        self.tell(before.trim_end(), state, &mut out);
+                        self.state = next;
                         continue;
                     }
-                    out.extend(split(&self.free(&[&between], false), as_what));
+                    let marks: Vec<&str> = [between.as_str()].into_iter().chain(call.as_deref()).collect();
+                    let told = self.free(&marks, false);
+                    self.tell(&told, state, &mut out);
                     if all {
-                        // What is left is the room at its end, or the beginning of a next message that never came.
-                        self.held.clear();
+                        // What is left is the room at its end, or the beginning of a next message that never came; or only
+                        // looked like the beginning of something.
+                        let left = std::mem::take(&mut self.held);
+                        if !between.starts_with(left.trim_start()) {
+                            self.tell(left.trim_end(), state, &mut out);
+                        }
                     }
                     return out;
                 }
@@ -166,13 +183,26 @@ impl Listener {
         }
     }
 
+    /// What a message holds. What goes on in another message is not run into the one before.
+    fn tell(&mut self, text: &str, state: State, out: &mut Vec<Said>) {
+        if text.is_empty() {
+            return;
+        }
+        let (at, as_what): (usize, fn(String) -> Said) = if state == State::Thought { (0, Said::Thought) } else { (1, Said::Answer) };
+        if std::mem::take(&mut self.apart[at]) {
+            out.push(as_what("\n\n".into()));
+        }
+        self.spoke[at] = true;
+        out.extend(split(text, as_what));
+    }
+
     /// The head of a message, once it is whole: whether there is more to tell.
-    fn head(&mut self, heads: &Heads, all: bool, out: &mut Vec<Said>) -> bool {
+    fn head(&mut self, heads: &Heads, all: bool) -> bool {
         if let Some(rest) = self.held.strip_prefix(heads.between.as_str()) {
             self.held = rest.into();
         }
         let body = self.held.find(heads.body.as_str());
-        let call = self.head.as_ref().and_then(|call| self.held.find(call.as_str()).map(|at| (at, at + call.len())));
+        let call = self.head.as_ref().filter(|_| !self.inside).and_then(|call| self.held.find(call.as_str()).map(|at| (at, at + call.len())));
         if let Some((_, end)) = call.filter(|(at, _)| body.is_none_or(|body| *at < body)) {
             (self.held, self.state) = (self.held[end..].into(), State::Call);
             return false;
@@ -183,11 +213,10 @@ impl Listener {
             None if self.held.len() > HEAD || all && !self.held.contains('\0') => 0,
             None => return false,
         };
-        self.state = if self.held[..end] == heads.thought { State::Thought } else { State::Answer };
+        self.state = if self.held[..end].trim_start() == heads.thought.trim_start() { State::Thought } else { State::Answer };
+        self.shows = end > 0 && self.held[..end].trim_start() == heads.answer.trim_start();
         self.held.drain(..end);
-        if self.state == State::Answer && std::mem::replace(&mut self.answered, true) {
-            out.push(Said::Answer("\n\n".into()));
-        }
+        self.apart = self.spoke;
         !self.held.is_empty()
     }
 

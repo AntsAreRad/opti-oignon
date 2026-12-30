@@ -7,7 +7,8 @@
   * GG3 -- the server ends with the process that started it, killed or not, and leaves the memory when idle;
   * GG4 -- a file that cannot be loaded says why, and a stop ends a load;
   * GG5 -- an answer is read as it is written: its calls whole, its thinking apart, the turn's choice of thinking and
-    its stop heard; the messages have the shape and the order the server takes;
+    its stop heard; the messages have the shape and the order the server takes; a model told how hard to think thinks
+    the least it can where it is asked not to;
   * GG6 -- a server someone else started is used as it is, never stopped nor replaced;
   * GG7 -- a link to a file is downloaded with its progress, refused without room, cancelled whole; a file is deleted
     out of memory first;
@@ -65,6 +66,7 @@ BUDGET_S = {
     "test_gg7d_a_download_cut_short_is_no_file": 2.0,
     "test_gg5_an_answer_read_as_it_is_written": 2.0,
     "test_gg5b_the_messages_the_server_takes": 2.0,
+    "test_gg5c_a_model_that_thinks_by_effort": 2.0,
     "test_gg6_someone_elses_server_is_left_alone": 2.0,
     "test_gg7_a_link_is_downloaded": 2.0,
     "test_gg7b_a_download_is_cancelled_whole": 2.0,
@@ -355,6 +357,24 @@ def test_gg4c_two_processes_of_the_app_do_not_meet(world):
     assert one.generate("a.gguf", _say("hi")).content == two.generate("a.gguf", _say("hi")).content == "w0 w1 "
     assert one.endpoint() != two.endpoint() and one.unload_all() == two.unload_all() == 1
     assert one.endpoint() == f"http://127.0.0.1:{port}"
+
+
+def test_gg5c_a_model_that_thinks_by_effort(world):
+    held = world.backend()
+    ways = {"map": ("{% set effort = {'low': 8, 'high': 256}[reasoning_effort | default('high')] %}", "low"),
+            "none": ("{% if reasoning_effort not in ['none', 'high'] %}{{ raise_exception('no') }}{% endif %}", "none"),
+            "quiet": ("{% if reasoning_effort in ['low', 'high', 'no_think'] %}{% endif %}", "no_think"),
+            "usual": ('{% set reasoning_effort = "medium" %}', "low"),
+            "tools": ("{% if tool_choice == 'none' %}{% endif %}\n{% if reasoning_effort == 'low' %}{% endif %}", "low"),
+            "unsaid": ("{{ reasoning_effort }}", None)}
+    for name, (template, least) in ways.items():
+        _gguf(world.folder / f"{name}.gguf", template=template)
+        assert "thinking" in held.capabilities(f"{name}.gguf"), name
+        for think, due in [(False, least and {"reasoning_effort": least}), (True, None), (None, None)]:
+            held.generate(f"{name}.gguf", _say("hi"), think=think)
+            assert world.asked()[1][-1].get("chat_template_kwargs") == due, (name, think)
+    held.generate("a.gguf", _say("hi"), think=False)
+    assert world.asked()[1][-1]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 def test_gg4d_the_executor_lets_the_engine_hear_the_stop():

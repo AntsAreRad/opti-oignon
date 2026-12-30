@@ -15,7 +15,8 @@
 //!  * VO12 -- a file that says something of its vocabulary in a way it is not said is refused.
 //!  * VO13 -- special tokens are found the longest first, then by their number, then from the left; a part of a letter
 //!    is given as its bytes.
-use oo_infer::cut::{cut_lines, cut_words, plain_words};
+//!  * VO15 -- where a tokenizer cuts a word at its capitals, it is cut there: what each letter is, and no other rule, says so.
+use oo_infer::cut::{cut_cased, cut_lines, cut_words, plain_words};
 use oo_infer::gguf::Gguf;
 use oo_infer::template::{Now, Template, Value};
 use oo_infer::vocab::Vocab;
@@ -484,4 +485,48 @@ fn vo13_special_tokens_are_found_as_they_are_looked_for() {
     let file = Made::new().with("tokenizer.ggml.model", 8, &text(b"llama")).with("tokenizer.ggml.tokens", 9, &array(8, 259, &raw)).file();
     let vocab = Vocab::load(&Gguf::read(&file[..], file.len() as u64).unwrap()).unwrap();
     assert_eq!(vocab.decode(&[256, 257, 258], false), " a\u{4e2d}".as_bytes());
+}
+
+#[test]
+fn vo15_a_word_is_cut_at_its_capitals() {
+    // As the expression these tokenizers are published with cuts them.
+    let cases: [(&str, &[&str]); 19] = [
+        ("Hello world", &["Hello", " world"]),
+        ("helloWorld HTTPServer", &["hello", "World", " HTTPServer"]),
+        ("I'll don'T it's 'x HE'LL", &["I'll", " don'T", " it's", " '", "x", " HE'LL"]),
+        // Letters of no case go with those before and after, and end a word that nothing small ends.
+        ("A\u{4e2d}Bc", &["A\u{4e2d}Bc"]),
+        ("\u{4e2d}A", &["\u{4e2d}", "A"]),
+        ("\u{e9}Cole \u{c9}cole", &["\u{e9}", "Cole", " \u{c9}cole"]),
+        ("a\u{1c5}a \u{2b0}A", &["a", "\u{1c5}a", " \u{2b0}", "A"]),
+        ("a  b   ", &["a", " ", " b", "   "]),
+        ("a \n\n  b", &["a", " \n\n", " ", " b"]),
+        ("x=12345;", &["x", "=", "123", "45", ";"]),
+        (" ->>= \r\ny", &[" ->>=", " \r\n", "y"]),
+        // A bar after a line end is still of the signs before it.
+        ("//\n/a", &["//\n/", "a"]),
+        ("e\u{301}a", &["e\u{301}a"]),
+        // A mark is a letter where one may begin, a sign among signs.
+        ("!\u{301} !!\u{301}a", &["!\u{301}", " !!\u{301}", "a"]),
+        ("\u{301}", &["\u{301}"]),
+        ("(foo)", &["(foo", ")"]),
+        ("\t\tif", &["\t", "\tif"]),
+        ("AB", &["AB"]),
+        ("", &[]),
+    ];
+    for (given, wanted) in cases {
+        assert_eq!(cut_cased(given), wanted, "{given:?}");
+    }
+    for one in (0..0x3_0000u32).filter_map(char::from_u32).step_by(7) {
+        let given = format!("{one}a{one} {one}1\n{one}'{one}B{one}");
+        assert_eq!(cut_cased(&given).concat(), given);
+    }
+    // The names these files give it, and what it changes: "bC" is one word for Qwen, two for them.
+    for (pre, wanted) in [("llama4", ["b", "C"].as_slice()), ("gpt-4o", &["b", "C"]), ("qwen2", &["bC"])] {
+        let book = Book::new("gpt2", pre).seen_bytes().merge("b C");
+        let vocab = book.load();
+        assert_eq!(names(&vocab, &book, "bC", false, false), wanted, "{pre}");
+        assert_eq!(names(&vocab, &book, " \n", false, false), ["\u{120}", "\u{10a}"], "{pre}");
+        assert_eq!(vocab.encode("", true, false), [0u32; 0], "{pre}: no start but where the file asks for one");
+    }
 }
