@@ -32,8 +32,8 @@ export interface Worked {
 
 /** Themes to start from; the first three are the app's own. */
 export const STARTS: { name: string; picked: Picked }[] = [
-	{ name: 'Day', picked: { ground: '#F7F5EE', accent: '#6A4F3B', titles: '#22211E', heads: '#22211E' } },
-	{ name: 'Night', picked: { ground: '#302F2D', accent: '#D6BC9F', titles: '#E9E5DD', heads: '#E9E5DD' } },
+	{ name: 'Day', picked: { ground: '#FAFAF6', accent: '#6A4F3B', titles: '#1D1E19', heads: '#1D1E19' } },
+	{ name: 'Night', picked: { ground: '#1B1C1A', accent: '#D6BC9F', titles: '#ECEAE2', heads: '#ECEAE2' } },
 	{ name: 'Nord', picked: { ground: '#2E3440', accent: '#88C0D0', titles: '#ECEFF4', heads: '#ECEFF4' } },
 	{ name: 'Undergrowth', picked: { ground: '#1F2A24', accent: '#C9A66B', titles: '#E8D9A8', heads: '#9CC08A' } },
 	{ name: 'Plum', picked: { ground: '#2B2230', accent: '#D58FB0', titles: '#F0C987', heads: '#B7A6E0' } },

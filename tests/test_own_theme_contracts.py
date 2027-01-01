@@ -38,6 +38,7 @@ BUDGET_S = {
     "test_ot4_it_starts_as_what_shows_and_is_picked_like_the_others": 20.0,
     "test_ot5_the_file_gives_back_what_was_worn": 20.0,
     "test_ot6_its_editor_shows_where_it_is_worn": 20.0,
+    "test_ot6b_its_editor_shows_where_it_is_worn_and_it_paints_three_things": 20.0,
 }
 
 _OWN = "frontend/src/lib/theme/own.ts"
@@ -288,3 +289,21 @@ def test_ot6_its_editor_shows_where_it_is_worn(desk):
     assert "@import './own-theme.css';" in read("frontend/src/styles/theme.css")
     pages = ("(use)/memory/+page.svelte", "(use)/oo-code/+page.svelte", "(use)/garden/+page.svelte")
     assert all('class="oo-title-aside"' in read(f"frontend/src/routes/(app)/{one}") for one in pages)
+
+
+def test_ot6b_its_editor_shows_where_it_is_worn_and_it_paints_three_things(desk):
+    """OT6, since the page has no picture under it: a theme of the reader's own has none to hide."""
+    for style in ("sheet", "classic"):
+        worn, not_worn = _section("own", style), _section("night", style)
+        assert "Mine &lt;b" in worn and "Mine <b>" not in worn and "Mine &lt;b" in not_worn, "by the name it was given"
+        assert 'aria-label="Colour to change"' in worn and 'aria-label="Colour to change"' not in not_worn
+        assert re.search(r'role="slider"[^>]*aria-label="Accent, hue and strength"[^>]*aria-valuetext="Hue \d+, strength \d+ percent"', worn)
+        assert "Save to a file" in not_worn and "Open a file" in not_worn
+    rules = _ds._rules(read("frontend/src/styles/own-theme.css"))
+    assert len(rules) == 3
+    for selector, body, _ in rules:
+        assert all(one.strip().startswith(':root[data-oo-colours="own"]') for one in re.split(r",\s*(?=:root)", selector)), selector
+        assert not re.search(r"#[0-9A-Fa-f]{3}|rgb", body)
+    assert "@import './own-theme.css';" in read("frontend/src/styles/theme.css")
+    for one in ("memory", "oo-code", "garden"):
+        assert 'class="oo-title-aside"' in read(f"frontend/src/routes/(app)/(use)/{one}/+page.svelte"), one

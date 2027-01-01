@@ -15,7 +15,3 @@
 	background-color: var(--oo-own-here);
 	color: var(--oo-fg-primary);
 }
-/* The paper has a colour of its own, which would hide the ground that was picked. */
-:root[data-oo-colours="own"][data-oo-theme][data-oo-style] .oo-shell {
-	background-image: none;
-}

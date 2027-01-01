@@ -1,4 +1,4 @@
-"""Contracts for the interface's two styles: Sheet, the paper sheet of the garden, and Linen, the plainer one.
+"""Contracts for the interface's two styles: Sheet, the ruled sheet of the garden, and Linen, the plainer one.
 
 A style is the root's ``data-oo-style`` (``sheet`` unless ``classic`` was chosen), beside the palette it wears. Sheet
 brings a day and a night palette of its own; high contrast is one palette for both. These contracts take over the

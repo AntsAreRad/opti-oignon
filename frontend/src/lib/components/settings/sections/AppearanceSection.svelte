@@ -172,14 +172,14 @@
 	};
 
 	const STYLE_HINT: Record<Style, string> = {
-		sheet: 'Paper, numbered squares and a specimen for each chat',
+		sheet: 'A clean sheet ruled in squares, and a specimen for each chat',
 		classic: 'Plainer: cards on a quiet ground, no drawings'
 	};
 
 	const DRAWINGS_HINT: Record<Drawings, string> = {
 		all: 'On Home, beside each chat and on its page',
 		home: 'On Home, and nowhere else',
-		none: 'Numbered squares only'
+		none: 'Squares only'
 	};
 
 	const PALETTE_HINT: Record<Look, string> = {

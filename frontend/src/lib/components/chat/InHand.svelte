@@ -29,6 +29,6 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: var(--oo-text-base);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 </style>

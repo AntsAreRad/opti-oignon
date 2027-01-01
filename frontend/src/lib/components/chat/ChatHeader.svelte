@@ -16,8 +16,7 @@
 	import PresetSelector from './PresetSelector.svelte';
 	import RowSquare from '$lib/components/sheet/RowSquare.svelte';
 	import { titleParts } from '$lib/chat/titleParts';
-	import { numberOf } from '$lib/garden/margin';
-	import { activeConversation, conversations } from '$lib/stores/conversations';
+	import { activeConversation } from '$lib/stores/conversations';
 	import { conversationProject } from '$lib/stores/projects';
 	import { dispatchPanel, panels } from '$lib/stores/panels';
 	import { openRenameDialog } from '$lib/stores/renameDialog';
@@ -50,7 +49,7 @@
 
 <header class="oo-chat-header">
 	{#if $activeConversation}
-		<RowSquare id={$activeConversation.id} made={$activeConversation.created_at} number={numberOf($activeConversation.id, $conversations)} />
+		<RowSquare id={$activeConversation.id} made={$activeConversation.created_at} />
 	{/if}
 	<div class="oo-chat-heading">
 		<div class="oo-chat-name">

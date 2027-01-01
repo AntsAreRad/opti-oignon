@@ -319,7 +319,7 @@
 		margin: 0;
 		font-family: var(--oo-font-serif);
 		font-size: clamp(28px, 4vw, 43px);
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.04em;
 		overflow-wrap: anywhere;
 	}
@@ -327,12 +327,12 @@
 	h2,
 	em {
 		font-family: var(--oo-font-aside);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 	h2 {
 		margin: 0 0 var(--oo-space-2);
 		font-size: 24px;
-		font-weight: 300;
+		font-weight: 500;
 	}
 	p {
 		margin: var(--oo-space-2) 0 0;

@@ -24,7 +24,6 @@
 		{#each tiles as tile, i (tile.id)}
 			<section class="oo-resume-tile" data-whole={tile.links.length === 1 ? 'true' : undefined} aria-labelledby={`oo-resume-${tile.id}`} use:place={boxes[i]}>
 				{#if boxes[i]}
-					<span class="oo-resume-number" aria-hidden="true">{boxes[i].number ?? ''}</span>
 					<span class="oo-resume-drawing" aria-hidden="true">
 						{#if specimens[i]}<Sprite name={tile.links.length > 1 ? specimens[i].small : specimens[i].large} scale={tile.links.length > 1 && specimens[i].small === 'mushroom' ? 1 : 2} />{/if}
 					</span>
@@ -119,14 +118,6 @@
 		font-size: var(--oo-text-lg);
 		font-weight: 500;
 		letter-spacing: -0.015em;
-		line-height: 1.2;
-	}
-	.oo-resume-number {
-		position: absolute;
-		top: 7px;
-		left: 9px;
-		color: var(--oo-fg-muted);
-		font-size: var(--oo-text-2xs);
 		line-height: 1.2;
 	}
 	.oo-resume-drawing {

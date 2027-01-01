@@ -1,6 +1,6 @@
 /*
- * style-sheet.css -- the Sheet style: every page one numbered specimen
- * sheet. Its faces, its paper, and how it lays out the shell, Home, a
+ * style-sheet.css -- the Sheet style: every page one clean specimen
+ * sheet. Its face, its grid, and how it lays out the shell, Home, a
  * conversation and the chats index. The other style is the components' own
  * rules, untouched: each rule here is under the root's
  * own style and palette, so it outweighs the rule it replaces whatever the
@@ -8,62 +8,70 @@
  *
  * Colours are app tokens; the palettes are sheet-day.css and
  * sheet-night.css. The lines between squares are inset shadows, one pixel
- * wide, in the quiet rule. The faces are served by the app itself
- * (static/fonts, with their licences): nothing is asked of another server.
+ * wide, in the quiet rule. The face is Oignon Sans
+ * (scripts/make_oignon_sans.py), served by the app itself
+ * (static/fonts, with its licence): nothing is asked of another server.
  */
 
 @font-face {
-	font-family: 'Albert Sans';
+	font-family: 'Oignon Sans';
 	font-style: normal;
-	font-weight: 300 700;
+	font-weight: 400;
 	font-display: swap;
-	src: url('/fonts/albert-sans-latin-ext.woff2') format('woff2');
+	src: url('/fonts/oignon-sans-latin-ext-400.woff2') format('woff2');
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-	font-family: 'Albert Sans';
+	font-family: 'Oignon Sans';
 	font-style: normal;
-	font-weight: 300 700;
+	font-weight: 400;
 	font-display: swap;
-	src: url('/fonts/albert-sans-latin.woff2') format('woff2');
+	src: url('/fonts/oignon-sans-latin-400.woff2') format('woff2');
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-	font-family: 'Newsreader';
-	font-style: italic;
-	font-weight: 300 500;
+	font-family: 'Oignon Sans';
+	font-style: normal;
+	font-weight: 500;
 	font-display: swap;
-	src: url('/fonts/newsreader-italic-latin-ext.woff2') format('woff2');
+	src: url('/fonts/oignon-sans-latin-ext-500.woff2') format('woff2');
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-	font-family: 'Newsreader';
-	font-style: italic;
-	font-weight: 300 500;
+	font-family: 'Oignon Sans';
+	font-style: normal;
+	font-weight: 500;
 	font-display: swap;
-	src: url('/fonts/newsreader-italic-latin.woff2') format('woff2');
+	src: url('/fonts/oignon-sans-latin-500.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+	font-family: 'Oignon Sans';
+	font-style: normal;
+	font-weight: 600 700;
+	font-display: swap;
+	src: url('/fonts/oignon-sans-latin-ext-600.woff2') format('woff2');
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+	font-family: 'Oignon Sans';
+	font-style: normal;
+	font-weight: 600 700;
+	font-display: swap;
+	src: url('/fonts/oignon-sans-latin-600.woff2') format('woff2');
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 [data-oo-style='sheet'] {
-	--oo-font-sans: 'Albert Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	--oo-font-sans: 'Oignon Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 	--oo-font-serif: var(--oo-font-sans);
-	--oo-font-aside: 'Newsreader', Georgia, 'Times New Roman', serif;
+	--oo-font-aside: var(--oo-font-sans);
+	--oo-font-slant: normal;
 	--oo-square: 9.375rem;
 	--oo-gutter: 146px;
 }
 
-/* -- The paper: one ground under the sidebar and the page -- */
-:root[data-oo-style='sheet'][data-oo-theme] .oo-shell {
-	background-image: url('/garden/paper.jpg');
-	background-size: 512px;
-}
-:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-shell {
-	background-blend-mode: multiply;
-}
-:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-shell {
-	background-image: none;
-}
+/* -- The sheet: one clean ground under the sidebar and the page -- */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-shell-side .oo-sidebar {
 	background-color: transparent;
 	box-shadow: inset -1px 0 0 var(--oo-fg-decorative);
@@ -76,23 +84,14 @@
 	box-shadow: none;
 }
 
-/* What stands over the garden's drawing has the page's own paper behind it. */
+/* What stands over the garden's drawing has the page's own ground behind it. */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
 	background-color: var(--oo-bg-base);
-	background-image: url('/garden/paper.jpg');
-	background-size: 512px;
-}
-:root[data-oo-style='sheet'][data-oo-theme='night'] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
-	background-blend-mode: multiply;
-}
-:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-shell[data-phone='false'] .oo-garden :is(.oo-tablist, .oo-garden-side, .oo-garden-voice p, .oo-garden-name) {
-	background-image: none;
 }
 
-/* On the light page's charcoal the beetle's words have that ground behind them, and no paper. */
+/* On the light page's charcoal the beetle's words have that ground behind them. */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-shell[data-phone='false'] .oo-garden-inked .oo-garden-voice p {
 	background-color: color-mix(in srgb, var(--oo-fg-primary) 87%, var(--oo-bg-base));
-	background-image: none;
 }
 
 /* -- The sidebar: where the reader is, in ink -- */
@@ -117,28 +116,35 @@
 	background-color: transparent;
 }
 
-/* -- Titles: a light sans, and an aside in italic -- */
+/* -- Titles: the one face, a little heavier and close set -- */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-home h1,
 :root[data-oo-style='sheet'][data-oo-theme] .oo-chats-title,
 :root[data-oo-style='sheet'][data-oo-theme] .oo-chat-heading h1 {
-	font-weight: 300;
-	letter-spacing: -0.045em;
+	font-weight: 500;
+	letter-spacing: -0.04em;
 	line-height: 1.05;
 }
 :root[data-oo-style='sheet'][data-oo-theme] .oo-title-aside,
 :root[data-oo-style='sheet'][data-oo-theme] .oo-home-date {
 	font-family: var(--oo-font-aside);
-	font-style: italic;
-	font-weight: 300;
+	font-weight: 500;
 	letter-spacing: -0.03em;
 }
 
-:root[data-oo-style='sheet'][data-oo-theme] .oo-composer {
-	border-color: var(--oo-fg-decorative);
+/* No line around it, written in or not: its ground and its shadow hold it, a deeper one while it is written in. High contrast keeps the line. */
+:root[data-oo-style='sheet'][data-oo-theme] .oo-composer,
+:root[data-oo-style='sheet'][data-oo-theme] .oo-composer:focus-within {
+	border-color: transparent;
 	border-radius: 20px;
 	box-shadow: var(--oo-shadow-sm);
 }
 :root[data-oo-style='sheet'][data-oo-theme] .oo-composer:focus-within {
+	box-shadow: var(--oo-shadow-md);
+}
+:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-composer {
+	border-color: var(--oo-fg-decorative);
+}
+:root[data-oo-style='sheet'][data-oo-theme='high-contrast'] .oo-composer:focus-within {
 	border-color: var(--oo-acc-mark);
 }
 
@@ -156,7 +162,6 @@
 	margin-right: var(--oo-space-3);
 	font-family: var(--oo-font-aside);
 	font-size: var(--oo-text-md);
-	font-style: italic;
 	content: 'Fig. ' counter(oo-figure);
 }
 :root[data-oo-style='sheet'][data-oo-theme] .oo-message-who {
@@ -165,7 +170,6 @@
 :root[data-oo-style='sheet'][data-oo-theme] .oo-message-who > span:first-child {
 	font-family: var(--oo-font-aside);
 	font-size: var(--oo-text-md);
-	font-style: italic;
 }
 /* What the reader asked, as a question on the page; a long or a coded one keeps the text's face. */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-message[data-role='user'] .oo-message-body {
@@ -177,7 +181,7 @@
 :root[data-oo-style='sheet'][data-oo-theme] .oo-message[data-role='user'][data-short='true'] .oo-message-body {
 	font-family: var(--oo-font-aside);
 	font-size: 23px;
-	font-style: italic;
+	font-weight: 500;
 	letter-spacing: -0.015em;
 	line-height: 1.3;
 }
@@ -188,7 +192,6 @@
 	padding: 0;
 	font-family: var(--oo-font-aside);
 	font-size: var(--oo-text-lg);
-	font-style: italic;
 }
 :root[data-oo-style='sheet'][data-oo-theme] .oo-run-card {
 	padding: var(--oo-space-3) 0 var(--oo-space-4);
@@ -200,8 +203,7 @@
 :root[data-oo-style='sheet'][data-oo-theme] .oo-run-name {
 	font-family: var(--oo-font-aside);
 	font-size: var(--oo-text-xl);
-	font-style: italic;
-	font-weight: 400;
+	font-weight: 500;
 }
 :root[data-oo-style='sheet'][data-oo-theme] .oo-run-body .oo-step-list {
 	display: grid;
@@ -223,7 +225,7 @@
 		animation: none;
 	}
 }
-/* -- The sidebar: the space in ink, and its foot on the paper -- */
+/* -- The sidebar: the space in ink, and its foot on the ground -- */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-nav-link[data-state='section'] {
 	background-color: var(--oo-fg-primary);
 	color: var(--oo-bg-base);
@@ -264,7 +266,7 @@
 	font-family: var(--oo-font-sans);
 }
 
-/* -- A group, a panel: on the paper, held by lines -- */
+/* -- A group, a panel: on the ground, held by lines -- */
 :root[data-oo-style='sheet'][data-oo-theme] .oo-set-group > .oo-card {
 	border-color: transparent;
 	border-radius: 0;
@@ -289,6 +291,34 @@
 	/* -- Home: the squares -- */
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-resume[data-sheet] .oo-resume-tile {
 		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
+	}
+	/* A small cross where four squares meet: one pixel, and its shadows along both lines. */
+	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-square, .oo-margin-square, .oo-resume[data-sheet] .oo-resume-tile)::after,
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header::after {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		z-index: 1;
+		width: 1px;
+		height: 1px;
+		background-color: currentcolor;
+		box-shadow:
+			-4px 0, -3px 0, -2px 0, -1px 0,
+			1px 0, 2px 0, 3px 0, 4px 0,
+			0 -4px, 0 -3px, 0 -2px, 0 -1px,
+			0 1px, 0 2px, 0 3px, 0 4px;
+		color: var(--oo-fg-tertiary);
+		content: '';
+		pointer-events: none;
+	}
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header::after {
+		right: auto;
+		left: calc(var(--oo-gutter) - 1px);
+	}
+	/* A tile says what it is at its top, and which one under its drawing. */
+	:root[data-oo-style='sheet'][data-oo-theme] .oo-resume[data-sheet] h2 {
+		order: -1;
+		padding-top: 10px;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-home[data-sheet] {
 		display: grid;
@@ -350,21 +380,18 @@
 		color: var(--oo-fg-muted);
 		font-size: var(--oo-text-base);
 	}
-	:root[data-oo-style='sheet'][data-oo-theme] .oo-home-line > span {
-		color: var(--oo-acc-ink);
-		font-family: var(--oo-font-aside);
-		font-size: var(--oo-text-lg);
-		font-style: italic;
-	}
 
 	/* -- A conversation: a gutter for who and when, the text beside it -- */
+	/* The questions stay in the gutter, short of its line: they stand 8px in. */
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-outline {
+		max-width: calc(var(--oo-gutter) - 18px);
 		background-color: var(--oo-bg-base);
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-in-hand {
 		padding-left: calc(var(--oo-gutter) + 4px);
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-header {
+		position: relative;
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-columns: minmax(0, 1fr) auto auto;
@@ -443,9 +470,8 @@
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-chat-panel-head h2 {
 		font-family: var(--oo-font-aside);
 		font-size: 32px;
-		font-style: italic;
-		font-weight: 300;
-		letter-spacing: -0.03em;
+		font-weight: 500;
+		letter-spacing: -0.025em;
 		line-height: 1.1;
 	}
 
@@ -474,8 +500,7 @@
 		box-shadow: inset 0 -1px 0 var(--oo-fg-decorative);
 		font-family: var(--oo-font-aside);
 		font-size: 22px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-chats-list {
 		display: grid;
@@ -561,8 +586,7 @@
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-panel-title {
 		font-family: var(--oo-font-aside);
 		font-size: 22px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 		letter-spacing: -0.015em;
 		color: var(--oo-fg-primary);
 	}
@@ -590,7 +614,7 @@
 	:root[data-oo-style='sheet'][data-oo-theme] :is(.oo-pipes, .oo-runs, .oo-memory, .agent-panel) > .oo-panel-header .oo-panel-header-title {
 		font-family: var(--oo-font-aside);
 		font-size: 22px;
-		font-style: italic;
+		font-weight: 500;
 		letter-spacing: -0.015em;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-pipes-open > .oo-row-square {
@@ -634,8 +658,7 @@
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel .oo-live h3 {
 		font-family: var(--oo-font-aside);
 		font-size: 22px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-tabpanel > .agent-panel {
 		padding: 17px;
@@ -734,8 +757,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-notes-side > header h1 {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 		font-size: 47px;
 		white-space: nowrap;
@@ -825,8 +848,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-writing[data-kind='title'] {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 		min-height: 62px;
 		padding-inline: 0;
@@ -845,8 +868,7 @@
 		margin: var(--oo-space-5) 0 var(--oo-space-3);
 		font-family: var(--oo-font-aside);
 		font-size: 25px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 		letter-spacing: -0.015em;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-note-words .oo-md-task {
@@ -893,8 +915,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > header h1 {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-projects > .oo-projects-tools {
@@ -974,8 +996,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-project-scroll[data-sheet] > .oo-project > header h1 {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 		line-height: 1.1;
 	}
@@ -998,8 +1020,7 @@
 		margin: 0 0 var(--oo-space-3);
 		font-family: var(--oo-font-aside);
 		font-size: 25px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 		letter-spacing: -0.015em;
 		line-height: 1.2;
 	}
@@ -1074,8 +1095,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-head h1 {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page > :not(.oo-shop-head) {
@@ -1092,13 +1113,12 @@
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-shop-page h2 {
 		font-family: var(--oo-font-aside);
 		font-size: 22px;
-		font-style: italic;
-		font-weight: 400;
+		font-weight: 500;
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-hub .oo-hub-title {
 		font-size: clamp(34px, 4.6vw, 62px);
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 1.05;
 		white-space: nowrap;
 	}
@@ -1292,8 +1312,8 @@
 	}
 	:root[data-oo-style='sheet'][data-oo-theme] .oo-note .oo-note-voices {
 		font-size: 47px;
-		font-weight: 300;
-		letter-spacing: -0.045em;
+		font-weight: 500;
+		letter-spacing: -0.04em;
 		line-height: 62px;
 		padding: 1px 0;
 	}

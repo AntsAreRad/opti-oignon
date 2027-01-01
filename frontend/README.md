@@ -64,7 +64,7 @@ src/
     sheet-night.css     # Its night palette
     accents.css         # The accents a user can choose: five roles each, by day and by night
     style-linen.css     # What the Linen style draws besides its colours: its typefaces
-    style-sheet.css     # What the Sheet style draws besides its colours: paper, squares, type
+    style-sheet.css     # What the Sheet style draws besides its colours: squares, type
     theme.css           # The derivation layer: every app token from the roles, once
     tokens.css          # Tokens without colour: fonts, text and space in rem, radii, motion
     density.css         # The text and space scales of each density

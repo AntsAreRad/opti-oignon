@@ -1,5 +1,5 @@
 <!--
-  Margin.svelte -- the numbered squares a page or a panel leaves empty, in
+  Margin.svelte -- the squares a page or a panel leaves empty, in
   the Sheet style, with the season's drawings over some of them. It fills the
   room it is given and draws only the squares that show there. The squares
   are decorative; a drawing leads where it stands for (DrawnSquare).
@@ -26,19 +26,17 @@
 	$: whole = Math.floor(height / SQUARE + 0.02);
 	$: drawn = $drawings === 'all' ? margin(cols, whole, across, skip, extras).drawn : [];
 	$: sheet = margin(cols, rows, across, skip, drawn.map((one) => one.extra));
-	/** The first square of each drawing: the drawing says its number. */
-	$: led = new Set(drawn.map((box) => `${box.col},${box.row}`));
 </script>
 
 {#if $style === 'sheet'}
 	<div class="oo-margin" data-cols={cols} bind:clientHeight={height}>
 		<div class="oo-margin-in">
 			{#each sheet.squares as box (`${box.col},${box.row}`)}
-				<span class="oo-margin-square" aria-hidden="true" use:place={box}>{led.has(`${box.col},${box.row}`) ? '' : (box.number ?? '')}</span>
+				<span class="oo-margin-square" aria-hidden="true" use:place={box}></span>
 			{/each}
 			{#each drawn as box (box.extra.sprite)}
 				<span class="oo-margin-drawn" use:place={box}>
-					<DrawnSquare extra={box.extra} number={box.number} />
+					<DrawnSquare extra={box.extra} />
 				</span>
 			{/each}
 		</div>
@@ -60,11 +58,8 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 	.oo-margin-square {
+		position: relative;
 		box-sizing: border-box;
-		padding: 7px 9px;
-		color: var(--oo-fg-muted);
-		font-size: var(--oo-text-2xs);
-		line-height: 1.2;
 	}
 	.oo-margin-drawn {
 		position: relative;

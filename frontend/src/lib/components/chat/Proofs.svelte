@@ -154,7 +154,7 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: var(--oo-text-sm);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 	span {
 		display: block;

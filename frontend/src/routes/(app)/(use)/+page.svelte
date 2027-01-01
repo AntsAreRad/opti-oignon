@@ -9,7 +9,7 @@
   its store, the conversations' one shared with the sidebar, which reads it;
   on a phone, where no sidebar stands, the recent chats do.
 
-  In the Sheet style a desktop's Home is a sheet of numbered squares: what
+  In the Sheet style a desktop's Home is a sheet of squares: what
   stands where is lib/garden/homeSheet.ts's, from the page's width and height.
 -->
 <script lang="ts">
@@ -153,7 +153,7 @@
 					<p class="oo-home-note" role="status">A reply is being written in another chat. You can send when it ends.</p>
 				{/if}
 			</div>
-			{#if told && !plot}<p class="oo-home-line"><span>Square {told.number}.</span> {garden.line}</p>{/if}
+			{#if told && !plot}<p class="oo-home-line">{garden.line}</p>{/if}
 		</div>
 		<ResumeTiles {tiles} boxes={sheet?.tiles ?? []} {specimens} />
 		{#if sheet}<HomeGarden {sheet} {plot} />{/if}

@@ -1,8 +1,8 @@
 /**
- * Home as a numbered sheet: which squares its parts take. The title, the
+ * Home as a sheet of squares: which squares its parts take. The title, the
  * composer and the componion hold the first three rows; what the reader can
  * go back to takes four squares each; the garden's own drawings fill in
- * behind, and every square left is drawn empty with its number.
+ * behind, and every square left is drawn empty.
  *
  * Pure, with no import but types.
  */

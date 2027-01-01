@@ -53,7 +53,7 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: 16px;
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		font-weight: 400;
 	}
 	.oo-onion-words i {

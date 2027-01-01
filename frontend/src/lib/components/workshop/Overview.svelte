@@ -102,19 +102,19 @@
 		margin: 0;
 		font-family: var(--oo-font-serif);
 		font-size: clamp(34px, 6vw, 62px);
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.045em;
 		line-height: 1.05;
 	}
 	h1 span,
 	h2 {
 		font-family: var(--oo-font-aside);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 	h2 {
 		margin: 0 0 var(--oo-space-2);
 		font-size: 28px;
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.03em;
 	}
 	p {
@@ -157,8 +157,8 @@
 	.oo-over-tiles b {
 		font-family: var(--oo-font-aside);
 		font-size: 20px;
-		font-style: italic;
-		font-weight: 400;
+		font-style: var(--oo-font-slant, italic);
+		font-weight: 500;
 	}
 	small {
 		color: var(--oo-fg-secondary);

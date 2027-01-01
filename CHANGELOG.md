@@ -3442,6 +3442,14 @@ package costs.
 
 ### Changed
 
+- The sheet is a clean one. Its ground is near white by day and a darker, matte charcoal by
+  night, with no picture of paper behind it; its empty squares carry no number, and a
+  small cross stands where they meet. Titles, questions and names are set upright in one face made
+  for the application, Oignon Sans: Hanken Grotesk with its ends and its dots rounded, under
+  the same open licence (`scripts/make_oignon_sans.py`). The composer keeps
+  its shape, with a shadow in place of the line around it, but in high contrast; the messages and the
+  sidebar's pills are as they were. The questions of a long chat no longer run over the
+  margin's line (contracts CS1-CS8 and OT6b, which replace GM6 and OT6).
 - An answer is no longer left unfinished. One that has used all its room is gone on with in
   the same turn, from its last word, up to eight times, its pictures still seen; one whose
   thought took all the room is written after that thought. What no longer fits in the window

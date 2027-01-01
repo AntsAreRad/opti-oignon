@@ -356,14 +356,14 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-serif);
 		font-size: clamp(34px, 9cqw, 62px);
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.045em;
 		line-height: 1.05;
 	}
 	h1 span {
 		display: block;
 		font-family: var(--oo-font-aside);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 	.oo-garden-today {
 		position: relative;
@@ -380,8 +380,8 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: 30px;
-		font-style: italic;
-		font-weight: 300;
+		font-style: var(--oo-font-slant, italic);
+		font-weight: 500;
 		line-height: 1.1;
 	}
 	/* What the beetle says comes up out of the page's own ground, from its first word to its last, and goes back to it. */
@@ -401,7 +401,7 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: 21px;
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		line-height: 1.25;
 		text-align: center;
 		text-wrap: balance;
@@ -482,7 +482,7 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: var(--oo-text-md);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		line-height: 1;
 		white-space: nowrap;
 		pointer-events: none;
@@ -500,8 +500,8 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: 30px;
-		font-style: italic;
-		font-weight: 300;
+		font-style: var(--oo-font-slant, italic);
+		font-weight: 500;
 		line-height: 1.1;
 	}
 	ul {
@@ -521,7 +521,7 @@
 	.oo-garden-aside {
 		color: var(--oo-fg-muted);
 		font-family: var(--oo-font-aside);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		font-weight: 400;
 	}
 	.oo-garden-signs li {

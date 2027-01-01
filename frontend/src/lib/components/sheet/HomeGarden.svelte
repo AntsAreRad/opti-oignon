@@ -1,6 +1,6 @@
 <!--
   HomeGarden.svelte -- what stands on Home's sheet besides the page's own
-  parts: the empty numbered squares, the drawings of the season, each the way
+  parts: the empty squares, the drawings of the season, each the way
   to the place it stands for, the componion, which opens the search, and, in
   a season that has one, the ground drawn around it with its plants' names.
 -->
@@ -30,7 +30,7 @@
 </script>
 
 {#each sheet.free as box (`${box.col},${box.row}`)}
-	<span class="oo-square" aria-hidden="true" use:place={box}>{box.number ?? ''}</span>
+	<span class="oo-square" aria-hidden="true" use:place={box}></span>
 {/each}
 <span class="oo-square" aria-hidden="true" use:place={sheet.plain}></span>
 {#if plot}
@@ -42,7 +42,7 @@
 	</div>
 {/if}
 {#each sheet.extras as box (box.extra.sprite)}
-	<span class="oo-square" use:place={box}><DrawnSquare extra={box.extra} number={box.number} /></span>
+	<span class="oo-square" use:place={box}><DrawnSquare extra={box.extra} /></span>
 {/each}
 {#if sheet.stage && $componionShown}
 	<div class="oo-home-stage" data-grounded={plot ? 'true' : undefined} use:place={sheet.stage}>
@@ -57,11 +57,7 @@
 		position: relative;
 		box-sizing: border-box;
 		min-width: 0;
-		padding: 7px 9px;
 		box-shadow: inset -1px -1px 0 var(--oo-fg-decorative);
-		color: var(--oo-fg-muted);
-		font-size: var(--oo-text-2xs);
-		line-height: 1.2;
 	}
 	/* Behind the title and the composer, which stand on the same squares; never in the way of a click. */
 	.oo-home-plot {
@@ -80,7 +76,7 @@
 		color: var(--oo-fg-muted);
 		font-family: var(--oo-font-aside);
 		font-size: var(--oo-text-sm);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		line-height: 1.2;
 	}
 	.oo-home-stage {

@@ -1,7 +1,7 @@
 /*
  * sheet-day.css -- the day palette of the Sheet style: the same roles as
- * theme-day.css, under the same scheme, ink and
- * wine on unbleached paper.
+ * theme-day.css, under the same scheme, ink
+ * and wine on a near-white ground.
  *
  * It applies where the palette is day and the style is Sheet: on the root,
  * in any subtree that names the palette, and on an element that names both
@@ -13,22 +13,22 @@
 [data-oo-style="sheet"][data-oo-theme="day"],
 [data-oo-style="sheet"] [data-oo-theme="day"]:not([data-oo-style]) {
 	color-scheme: light;
-	--oo-role-bg: #F7F5EE;                      /* the page ground */
-	--oo-role-surface: #FFFEFA;                 /* cards, the composer, menus */
-	--oo-role-surface-2: #EFECE1;               /* a raised or secondary surface */
-	--oo-role-sunken: #ECE8DC;                  /* a recessed ground (the user's message) */
+	--oo-role-bg: #FAFAF6;                      /* the page ground */
+	--oo-role-surface: #FFFFFF;                 /* cards, the composer, menus */
+	--oo-role-surface-2: #F0EFE8;               /* a raised or secondary surface */
+	--oo-role-sunken: #EEEDE5;                  /* a recessed ground (the user's message) */
 	--oo-role-tint-1: #EFDDE0;                  /* the accent tint */
-	--oo-role-tint-2: #E9E6D8;                  /* the warm tint (the componion's ground) */
-	--oo-role-tint-3: #E3E9E2;                  /* the cool tint */
-	--oo-role-text: #22211E;                    /* body text */
-	--oo-role-text-muted: #5F5C55;              /* secondary text */
+	--oo-role-tint-2: #EEEDE2;                  /* the warm tint (the componion's ground) */
+	--oo-role-tint-3: #E7EDE6;                  /* the cool tint */
+	--oo-role-text: #1D1E19;                    /* body text */
+	--oo-role-text-muted: #5D5F56;              /* secondary text */
 	--oo-role-primary: #7B1F3F;                 /* the accent fill */
 	--oo-role-on-primary: #FFFFFF;              /* text on the accent fill */
 	--oo-role-primary-ink: #7B1F3F;             /* the accent as an ink (links, focus, the switch track) */
 	--oo-role-secondary-ink: #34563C;           /* the second ink */
-	--oo-role-rule: #7E867F;                    /* a boundary that must be seen (fields, the switch track when off) */
-	--oo-role-rule-soft: #CBD5D2;               /* a quiet boundary */
-	--oo-role-code-bg: #F0EDE2;                 /* the ground of code */
+	--oo-role-rule: #7C847D;                    /* a boundary that must be seen (fields, the switch track when off) */
+	--oo-role-rule-soft: #D5DCD9;               /* a quiet boundary */
+	--oo-role-code-bg: #F3F2EB;                 /* the ground of code */
 	--oo-role-syn-keyword: #7B1F3F;             /* code keywords; the info ink */
 	--oo-role-syn-name: #34563C;                /* code names */
 	--oo-role-stop-ink: #97331F;                /* stop and error */

@@ -77,8 +77,8 @@
 		overflow-wrap: anywhere;
 		font-family: var(--oo-font-aside);
 		font-size: 28px;
-		font-style: italic;
-		font-weight: 300;
+		font-style: var(--oo-font-slant, italic);
+		font-weight: 500;
 		letter-spacing: -0.03em;
 		line-height: 1.1;
 	}

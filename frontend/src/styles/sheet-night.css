@@ -1,7 +1,7 @@
 /*
  * sheet-night.css -- the night palette of the Sheet style: the same roles as
  * theme-night.css, under the same scheme:
- * chalk on matte charcoal.
+ * chalk on a darker, matte ground.
  *
  * It applies where the palette is night and the style is Sheet: on the root,
  * in any subtree that names the palette, and on an element that names both
@@ -13,22 +13,22 @@
 [data-oo-style="sheet"][data-oo-theme="night"],
 [data-oo-style="sheet"] [data-oo-theme="night"]:not([data-oo-style]) {
 	color-scheme: dark;
-	--oo-role-bg: #302F2D;                      /* the page ground */
-	--oo-role-surface: #3B3A37;                 /* cards, the composer, menus */
-	--oo-role-surface-2: #454340;               /* a raised or secondary surface */
-	--oo-role-sunken: #292826;                  /* a recessed ground (the user's message) */
-	--oo-role-tint-1: #4B4640;                  /* the accent tint */
-	--oo-role-tint-2: #443B38;                  /* the warm tint (the componion's ground) */
-	--oo-role-tint-3: #3C423B;                  /* the cool tint */
-	--oo-role-text: #E9E5DD;                    /* body text */
-	--oo-role-text-muted: #C6C0B6;              /* secondary text */
+	--oo-role-bg: #1B1C1A;                      /* the page ground */
+	--oo-role-surface: #252623;                 /* cards, the composer, menus */
+	--oo-role-surface-2: #30312D;               /* a raised or secondary surface */
+	--oo-role-sunken: #151614;                  /* a recessed ground (the user's message) */
+	--oo-role-tint-1: #37362F;                  /* the accent tint */
+	--oo-role-tint-2: #352F2B;                  /* the warm tint (the componion's ground) */
+	--oo-role-tint-3: #2B312A;                  /* the cool tint */
+	--oo-role-text: #ECEAE2;                    /* body text */
+	--oo-role-text-muted: #B3B4AA;              /* secondary text */
 	--oo-role-primary: #E4DCCB;                 /* the accent fill */
-	--oo-role-on-primary: #2A2927;              /* text on the accent fill */
+	--oo-role-on-primary: #1B1C1A;              /* text on the accent fill */
 	--oo-role-primary-ink: #DFBC98;             /* the accent as an ink (links, focus, the switch track) */
 	--oo-role-secondary-ink: #B7CBA6;           /* the second ink */
-	--oo-role-rule: #9B958B;                    /* a boundary that must be seen (fields, the switch track when off) */
-	--oo-role-rule-soft: #4A4844;               /* a quiet boundary */
-	--oo-role-code-bg: #292826;                 /* the ground of code */
+	--oo-role-rule: #8D9086;                    /* a boundary that must be seen (fields, the switch track when off) */
+	--oo-role-rule-soft: #343833;               /* a quiet boundary */
+	--oo-role-code-bg: #151614;                 /* the ground of code */
 	--oo-role-syn-keyword: #DFBC98;             /* code keywords; the info ink */
 	--oo-role-syn-name: #B7CBA6;                /* code names */
 	--oo-role-stop-ink: #F0AC9E;                /* stop and error */

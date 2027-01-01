@@ -253,19 +253,19 @@
 		padding: var(--oo-space-5) var(--oo-space-4) var(--oo-space-3);
 		font-family: var(--oo-font-serif);
 		font-size: clamp(34px, 6cqw, 62px);
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.045em;
 		line-height: 1.05;
 	}
 	h1 span,
 	h2 {
 		font-family: var(--oo-font-aside);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 	h2 {
 		margin: 0 0 var(--oo-space-2);
 		font-size: 28px;
-		font-weight: 300;
+		font-weight: 500;
 		letter-spacing: -0.03em;
 		line-height: 1.1;
 	}
@@ -327,7 +327,7 @@
 		color: var(--oo-fg-primary);
 		font-family: var(--oo-font-aside);
 		font-size: 17px;
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 		font-weight: 400;
 	}
 	.oo-memory-empty {
@@ -374,6 +374,7 @@
 	li em {
 		color: var(--oo-fg-secondary);
 		font-family: var(--oo-font-aside);
+		font-style: var(--oo-font-slant, italic);
 		white-space: nowrap;
 	}
 	@container (max-width: 860px) {

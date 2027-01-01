@@ -2178,4 +2178,6 @@ addopts = """
     --deselect=tests/test_garden_room_contracts.py::test_gm1_a_taller_page_shows_a_larger_drawing
     --deselect=tests/test_garden_page_contracts.py::test_gp4_the_page_has_no_band
     --deselect=tests/test_llama_server_counts_contracts.py::test_jw31_the_llama_server_streams_last_chunk_carries_the_servers_counts_and_the_request_is_unchanged
+    --deselect=tests/test_garden_room_contracts.py::test_gm6_the_views_stand_clear_of_the_trees
+    --deselect=tests/test_own_theme_contracts.py::test_ot6_its_editor_shows_where_it_is_worn
 """

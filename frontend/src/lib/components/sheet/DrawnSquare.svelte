@@ -1,7 +1,7 @@
 <!--
   DrawnSquare.svelte -- a drawing of the season over its squares, in the
   Sheet style, and the way to the place it stands for (lib/garden/doors.ts).
-  The square says its number and the place; the plant's or the animal's own
+  The square says the place; the plant's or the animal's own
   name is written under it. The earthworm goes among the threads of the
   mycelium, the soil's own network.
 -->
@@ -15,7 +15,6 @@
 	import { dispatchPanel } from '$lib/stores/panels';
 
 	export let extra: Extra;
-	export let number: number | null = null;
 
 	$: door = doorOf(extra.sprite);
 
@@ -35,14 +34,13 @@
 
 {#if door}
 	<a class="oo-drawn" href={door.href} on:click={follow}>
-		<span class="oo-drawn-number"><span aria-hidden="true">{number ?? ''}</span> <span class="oo-drawn-to">{door.name}</span></span>
+		<span class="oo-drawn-to">{door.name}</span>
 		{#if extra.sprite === 'worm'}<span class="oo-drawn-soil"><Sprite name="mycelium" /></span>{/if}
 		<Sprite name={extra.sprite} scale={extra.scale} />
 		{#if extra.label}<span class="oo-drawn-name" aria-hidden="true">{extra.label}</span>{/if}
 	</a>
 {:else}
 	<span class="oo-drawn" aria-hidden="true">
-		<span class="oo-drawn-number">{number ?? ''}</span>
 		<Sprite name={extra.sprite} scale={extra.scale} />
 		{#if extra.label}<span class="oo-drawn-name">{extra.label}</span>{/if}
 	</span>
@@ -75,18 +73,13 @@
 		justify-content: center;
 		overflow: hidden;
 	}
-	.oo-drawn-number {
+	.oo-drawn-to {
 		position: absolute;
 		top: 7px;
 		left: 9px;
-		display: flex;
-		gap: 7px;
-		color: var(--oo-fg-muted);
+		color: var(--oo-fg-secondary);
 		font-size: var(--oo-text-2xs);
 		line-height: 1.2;
-	}
-	.oo-drawn-to {
-		color: var(--oo-fg-secondary);
 	}
 	a.oo-drawn:hover .oo-drawn-to {
 		color: var(--oo-acc-ink);
@@ -100,6 +93,6 @@
 		color: var(--oo-fg-secondary);
 		font-family: var(--oo-font-aside);
 		font-size: var(--oo-text-md);
-		font-style: italic;
+		font-style: var(--oo-font-slant, italic);
 	}
 </style>
