@@ -77,6 +77,17 @@ const NUMBER: u32 = 70817;
 /// Letters and digits only: some templates ask for nine.
 const ID: &str = "oo0000id0";
 
+impl Shape {
+    /// What is written between the words that open a turn and its answer, when nothing is to be thought.
+    pub fn answers(&self, opened: &str) -> String {
+        match (&self.heads, &self.thought) {
+            (Some(heads), _) if !opened.trim_end().ends_with(heads.body.as_str()) => heads.answer.clone(),
+            (None, Some([open, close])) if opened.trim_end().ends_with(open.as_str()) => format!("\n{close}\n\n"),
+            _ => String::new(),
+        }
+    }
+}
+
 /// `render` writes a conversation: its messages, the tools, and whether an answer is opened.
 pub fn learn(source: &str, mut render: impl FnMut(&Json, &Json, bool) -> Result<String, String>) -> Shape {
     let none = json!([]);

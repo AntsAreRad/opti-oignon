@@ -437,6 +437,66 @@ fn tk15_a_long_thought_is_ended_and_answered() {
 }
 
 #[test]
+fn tk18_an_answer_goes_on_from_its_last_word() {
+    for way in ["own", "llama.cpp"] {
+        let Some(mut engine) = Engine::open(endless("llama"), json!({"way": way})) else { return };
+        assert!(engine.opened["opened"]["knows"].as_array().unwrap().contains(&json!("on")), "{way}");
+        let said = json!([{"role": "user", "content": "55"}]);
+        // Each word of this model is a letter; one that begins with some letters is gone on with.
+        let (whole, first) = (0..40).find_map(|seed| {
+            let (whole, _, _) = engine.write(json!({"messages": said, "temperature": 0.0, "most": 12, "sets": {"more": seed.to_string()}}));
+            let first = whole.find('[').unwrap_or(whole.len()).min(5);
+            (first > 2).then_some(((whole, seed), first))
+        }).expect("no answer begins with letters");
+        let (rest, _, end) = engine.write(json!({"messages": said, "on": whole.0[..first], "temperature": 0.0, "most": 12 - first, "sets": {"more": whole.1.to_string()}}));
+        let whole = whole.0;
+        assert_eq!(format!("{}{rest}", &whole[..first]), whole, "{way}: what is written next is what would have been");
+        assert_eq!(end["written"]["words"], 12 - first, "{way}: the words it went on from are not counted again");
+        let mut count = |asked: Json| engine.answer(json!({"id": 1, "count": asked}))["counted"].clone();
+        assert_eq!(count(json!({"messages": said, "on": "55"})), 7, "{way}");
+        assert_eq!(count(json!({"messages": said, "on": "<0>"})), 8, "{way}: a control word in an answer is letters");
+        assert_eq!(engine.answer(json!({"id": 1, "count": {"messages": said, "on": 5}}))["refused"], "on is no text", "{way}");
+    }
+}
+
+#[test]
+fn tk19_an_answer_that_goes_on_thinks_no_more() {
+    let Some(mut engine) = Engine::open(caller("qwen3"), json!({"room": 4096})) else { return };
+    let messages = json!([{"role": "user", "content": "go"}]);
+    let turn = |opens: &str| format!("{{% for m in messages %}}<|im_start|>{{{{ m.role }}}}\n{{% if m.reasoning_content %}}<think>\n{{{{ m.reasoning_content }}}}\n</think>\n\n{{% endif %}}{{{{ m.content }}}}<|im_end|>\n{{% endfor %}}{{% if add_generation_prompt %}}<|im_start|>assistant\n{opens}{{% endif %}}");
+    let mut kinds = |asked: Json| {
+        engine.ask(json!({"id": 1, "write": asked}));
+        let (mut thoughts, mut answers, mut said) = (0, 0, String::new());
+        loop {
+            let one = engine.next();
+            assert!(one["refused"].is_null(), "{one}");
+            thoughts += i32::from(one["thought"].is_string());
+            answers += i32::from(one["text"].is_string());
+            said.push_str(one["text"].as_str().unwrap_or(""));
+            if one["written"].is_object() {
+                return (thoughts, answers, said);
+            }
+        }
+    };
+    let mut asked = json!({"messages": messages, "template": turn("<think>\n"), "temperature": 1.0, "seed": 1, "most": 12});
+    assert_eq!(kinds(asked.clone()).1, 0, "the question opens a thought, and twelve words do not end it");
+    asked["on"] = json!("So far");
+    assert_eq!(kinds(asked.clone()).0, 0, "the thought is over: what comes is the answer");
+    // What comes next may begin with a blank, which is the answer's: a word begins there.
+    asked["most"] = json!(1);
+    let blank = (0..3000).any(|seed| {
+        asked["seed"] = json!(seed);
+        kinds(asked.clone()).2.starts_with([' ', '\n'])
+    });
+    assert!(blank, "the blank a rest begins with is lost");
+    // Opened with no thought, it is given none to close.
+    let mut count = |opens: &str, on: Json| engine.answer(json!({"id": 1, "count": {"messages": messages, "template": turn(opens), "on": on}}))["counted"].as_u64().unwrap();
+    let plain = count("", json!("So far")) - count("", Json::Null);
+    let closed = count("<think>\n", json!("So far")) - count("<think>\n", Json::Null);
+    assert!(closed > plain, "{closed} and {plain}: the mark that ends the thought is written first");
+}
+
+#[test]
 fn tk8_a_picture_is_read_where_it_was_said_and_only_once() {
     // By our own eyes, which come first, and by those of llama.cpp: they answer alike.
     if let (Some(ours), Some(theirs)) = (seen_by(Json::Null, "own"), seen_by(json!("llama.cpp"), "llama.cpp")) {

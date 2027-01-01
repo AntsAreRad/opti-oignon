@@ -418,6 +418,11 @@ fn fm9_messages_that_say_whom_they_are_for() {
         }
     }
     assert_eq!(hear(&format!(" to=self<|text|>One.{next} to=self<|text|>Two.{next} to=user<|text|>Yes.")), [thought("One.\n\nTwo."), answer("Yes.")]);
+    // An answer that goes on is given its head, and needs none; a question that opened a thought has it closed.
+    assert_eq!((shape.answers("<|done|><|start|>assistant"), shape.answers("<|start|>assistant to=user<|text|>")), (heads.answer.clone(), String::new()));
+    let mut on = Listener::new(None, Some(&kit), false).headed(Some(spelt.clone())).answering();
+    let more = [on.hear(&Piece::Text(format!("the rest, {}", &shown[14..]))), on.end()].concat();
+    assert_eq!(more, [answer(&format!("the rest, {}", &shown[14..]))], "nothing in it is called");
     // In one breath, where the marks are letters to the model: the call comes first, and is heard first.
     let mut breath = Listener::new(None, Some(&kit), false).headed(Some(heads));
     breath.hear(&Piece::Text(format!("{}{next} to=user<|text|>x", read("a"))));

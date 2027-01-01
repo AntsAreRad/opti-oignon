@@ -59,6 +59,12 @@ impl Listener {
         self
     }
 
+    /// The same, where the answer is under way: nothing is thought, and no head is to come.
+    pub fn answering(mut self) -> Listener {
+        (self.state, self.shows, self.spoke[1]) = (State::Answer, self.heads.is_some(), true);
+        self
+    }
+
     /// One more piece. In a call it is kept until `call`.
     pub fn hear(&mut self, piece: &Piece) -> Vec<Said> {
         match piece {

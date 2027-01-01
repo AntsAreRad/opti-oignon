@@ -102,10 +102,12 @@ temperatures:
 # -----------------------------------------------------------------------------
 # TIMEOUTS (secondes)
 # -----------------------------------------------------------------------------
+# The seconds an answer may be written for, from its first word, where nothing
+# else bounds it: with the onion on, its room does, and no time is counted.
 timeouts:
-  default: 300
-  quick: 60
-  long: 600
+  default: 1800
+  quick: 600
+  long: 3600
 
 # -----------------------------------------------------------------------------
 # CONTEXT WINDOWS — tailles verifiees (tokens)

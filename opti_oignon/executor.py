@@ -908,6 +908,52 @@ def _governor_ladder() -> list[int]:
         return []
 
 
+def _cut_for_room(ended: dict, room: int | None) -> bool:
+    """Whether an answer ended for want of room: as its engine says, or as its count does where the engine says nothing."""
+    why, wrote = ended.get("done_reason"), ended.get("eval_count")
+    return why == "length" if isinstance(why, str) else room is not None and type(wrote) is int and wrote >= room
+
+
+def _cut_by_choice(ended: dict, options: dict) -> bool:
+    """Whether an answer was ended well before its window was full: by a limit its model's settings name, which is
+    kept, unless nothing was answered yet."""
+    window, counts = options.get("num_ctx"), (ended.get("prompt_eval_count"), ended.get("eval_count"))
+    return type(window) is int and all(type(count) is int for count in counts) and sum(counts) < window * 0.9
+
+
+def _stream_marks() -> Any:
+    """What takes a round's marks out of a streamed text, or None where it is not there."""
+    try:
+        from .response_hygiene import StreamMarkerFilter
+    except ImportError:
+        return None
+    return StreamMarkerFilter()
+
+
+def _says_again(answer: str) -> bool:
+    """Whether an answer turns in circles: its last words, a line's length of them, came three times near its end."""
+    last = answer.rstrip()[-120:]
+    # A ruler, or the line under a table's head, is a few signs said many times: only a very long one is a circle.
+    return len(last) == 120 and answer[-6000:].count(last) > (2 if len(set(last)) > 8 else 20)
+
+
+def _joined(before: str, rest: str) -> str | None:
+    """The beginning of what comes after a cut answer, as it is to be glued to it; None when it is the answer begun
+    again. An engine reads the answer without the blanks it ends with, and writes them itself: those already said are
+    not said twice, and no other is lost."""
+    written = before.rstrip()
+    said, more = before[len(written):], rest.lstrip()
+    if len(more) >= _REST_READ and written.lstrip().startswith(more[:_REST_READ]):
+        return None
+    if not written:
+        return more
+    if not more:
+        return ""
+    lead = rest[:len(rest) - len(more)]
+    twice = next((size for size in range(min(len(said), len(lead)), 0, -1) if said.endswith(lead[:size])), 0)
+    return lead[twice:] + more
+
+
 def _keep_reply_speed(model: str, extra) -> None:
     """Keep how fast the engine wrote this reply, by its own counts, for the list of models; a reply never fails of it."""
     if not RESOURCE_GOVERNOR_AVAILABLE or _get_resource_governor is None:
@@ -2020,6 +2066,12 @@ _KEEPALIVE_S = 2.0
 # The room, and the time, of the request that asks an answer's citations for
 # their sentences.
 _AGAIN_TOKENS = 700
+# An answer cut for want of room is gone on with from its last word: how many times at most, the least room that is
+# worth it, and the characters kept of a thought that left no room to answer.
+_GO_ON_TIMES, _GO_ON_ROOM, _THOUGHT_KEPT = 8, 768, 2400
+# What a picture may take of the window, and the characters of a rest that are read before it is given: an engine that
+# begins the answer again, where it was to go on with it, is heard by them.
+_PICTURE_ROOM, _REST_READ = 1500, 60
 _AGAIN_S = 120.0
 
 # The budget argument's "not given" marker: None is a real value (a call
@@ -2443,28 +2495,42 @@ class Executor:
         if type(window) is not int or self._again_needs(model, asked, options) > window:
             return
         status("[>] Asking for the sentences the answer cites")
-        options.update(temperature=0.0, num_predict=_AGAIN_TOKENS)
+        options["temperature"] = 0.0
+        yield from self._asked_once(model, asked, options, _AGAIN_TOKENS, sent, admission, stop,
+                                    min(timeout or _AGAIN_S, _AGAIN_S), {})
+
+    def _asked_once(
+        self, model: str, asked: list, options: dict, room: int, sent: dict, admission: Any, stop: threading.Event,
+        within: float | None, heard: dict,
+    ) -> Generator[str, None, None]:
+        """One more request of a turn, with no thinking, under the turn's own admission: its pieces, and "" every few
+        seconds. ``room`` is what it may write, ``within`` the seconds it may take (None: its room alone ends it), and
+        ``heard`` is given what the engine said of its end, or why it failed."""
+        options = {**options, "num_predict": room}
         backend = get_backend_registry().resolve_backend(model)
         if getattr(backend, "name", "") == "llama_server":
-            options["max_tokens"] = _AGAIN_TOKENS
+            options["max_tokens"] = room
         pieces: queue.Queue = queue.Queue()
         left = threading.Event()
-        until = time.time() + min(timeout or _AGAIN_S, _AGAIN_S)
+        until = None if within is None else time.time() + within
 
         def over() -> bool:
-            return stop.is_set() or left.is_set() or time.time() > until
+            return stop.is_set() or left.is_set() or until is not None and time.time() > until
 
         def ask() -> None:
             _governor_hold_ticket(admission)
             try:
                 with _turn_call(think=False, stopped=over) if _turn_call is not None else nullcontext():
                     for chunk in backend.stream(model=model, messages=asked, options=options,
-                                                keep_alive=sent.get("keep_alive"), think=False, images=None):
+                                                keep_alive=sent.get("keep_alive"), think=False, images=sent.get("images")):
                         if over():
                             break
                         if chunk.content:
                             pieces.put(chunk.content)
-            except Exception as exc:  # noqa: BLE001 - the answer is whole without it
+                        if getattr(chunk, "done", False) and isinstance(getattr(chunk, "extra", None), dict):
+                            heard.update(chunk.extra)
+            except Exception as exc:  # noqa: BLE001 - what was said before it stands
+                heard["failed"] = True
                 logger.debug(f"the second request failed: {exc}")
             finally:
                 _governor_release_ticket()
@@ -2486,6 +2552,100 @@ class Executor:
                 yield piece
         finally:
             left.set()
+
+    def _gone_on(self, model: str, given: list, answer: str, thought: str, window: int) -> tuple[list, int] | None:
+        """The messages that have a cut answer gone on with, and the room they leave it; None when nothing would.
+
+        The answer comes last, as the assistant's own unfinished message: an engine writes on from its last word. What
+        no longer fits goes from the oldest: the turns before the question, then the beginning of the answer, whose
+        headings are said instead. A turn whose tools brought results is gone on with whole or not at all: without
+        them the rest would be made up. An answer that was never begun is asked for again, after its last thoughts."""
+        def room(messages: list) -> int:
+            held = sum(self._estimate_tokens(str(one.get("content") or ""), model) + 4 for one in messages)
+            held += sum(self._estimate_tokens(json.dumps(one["tool_calls"], default=str), model)
+                        for one in messages if one.get("tool_calls"))
+            return window - math.ceil(held * 1.15)
+
+        last = max((at for at, one in enumerate(given) if one.get("role") == "user"), default=None)
+        if last is None:
+            return None
+        if not answer.strip():
+            note = "\n\n[You have already thought about this, until no room was left. Your last thoughts:\n"
+            kept = f"{note}{thought[-_THOUGHT_KEPT:].strip()}\nNow write the answer itself.]" if thought.strip() else ""
+            asked = [dict(one) for one in given]
+            asked[last]["content"] = f"{asked[last].get('content') or ''}{kept}"
+            return (asked, room(asked)) if room(asked) >= _GO_ON_ROOM else None
+        # An engine reads what it goes on from without the blanks it ends with.
+        written = answer.rstrip()
+        whole = [*given, {"role": "assistant", "content": written}]
+        if room(whole) >= max(_GO_ON_ROOM, window // 8):
+            return whole, room(whole)
+        if any(one.get("role") == "tool" or one.get("tool_calls") for one in given):
+            return None
+        headings = [line.strip() for line in written.split("\n") if line.startswith("#")][-30:]
+        said = " It had these headings: " + "; ".join(headings) + "." if headings else ""
+        asked = dict(given[last])
+        asked["content"] = f"{asked.get('content') or ''}\n\n[The beginning of your answer is no longer shown.{said}]"
+        short = [*(one for one in given[:last] if one.get("role") == "system"), asked]
+        free = room(short) - window // 2
+        if free < _GO_ON_ROOM // 4:
+            return None
+        tail = written
+        while tail and self._estimate_tokens(tail, model) * 1.15 > free:
+            # From a line on, and a shorter one each time.
+            cut = tail.find("\n", max(1, len(tail) // 6))
+            tail = tail[cut + 1:] if 0 <= cut < len(tail) - 200 else tail[len(tail) // 6 + 1:]
+        asked = [*short, {"role": "assistant", "content": tail}]
+        return (asked, room(asked)) if tail.strip() and room(asked) >= _GO_ON_ROOM else None
+
+    def _go_on(
+        self, model: str, given: list, answer: str, thought: str, sent: dict, admission: Any, stop: threading.Event,
+        status: Callable[[str], Any], end: dict,
+    ) -> Generator[str, None, None]:
+        """An answer cut for want of room, gone on with until it ends by itself: the pieces that come after it.
+        ``end`` says whether it is still cut, and how many more requests it took. It ends cut when nothing more fits,
+        when the engine fails, and when what is written says again what was said."""
+        options = dict(sent.get("options") or {})
+        window = options.get("num_ctx")
+        end.update(cut=True, parts=0)
+        if type(window) is not int or not (
+                INFERENCE_BACKEND_AVAILABLE and get_backend_registry and get_backend_registry().active is not None):
+            return
+        # Only an engine that writes on from an unfinished message is asked to: another would begin a second answer.
+        # One that was never begun is asked for whole, by any.
+        goes_on = getattr(get_backend_registry().resolve_backend(model), "goes_on", None)
+        if answer.strip() and not (callable(goes_on) and goes_on()):
+            return
+        window -= _PICTURE_ROOM * len(sent.get("images") or ())
+        while end["cut"] and end["parts"] < _GO_ON_TIMES and not stop.is_set() and not _says_again(answer):
+            laid = self._gone_on(model, given, answer, thought, window)
+            if laid is None:
+                return
+            status("[>] The answer needs more room: it goes on" if answer.strip()
+                   else "[>] The thinking took all the room: the answer comes now")
+            heard: dict[str, Any] = {}
+            before, rest, begun = answer, "", False
+            for piece in self._asked_once(model, laid[0], options, laid[1], sent, admission, stop, None, heard):
+                if piece and not begun:
+                    rest += piece
+                    if len(rest.strip()) < _REST_READ:
+                        continue
+                    piece, begun = _joined(before, rest), True
+                    if piece is None:
+                        return
+                answer += piece
+                yield piece
+            if not begun and not stop.is_set():
+                piece = _joined(before, rest)
+                if piece is None:
+                    return
+                answer += piece
+                yield piece
+            if heard.get("failed"):
+                return
+            end.update(parts=end["parts"] + 1, cut=_cut_for_room(heard, laid[1]))
+            if answer == before:
+                return
 
     def _estimate_tokens(self, text: str, model: str = "") -> int:
         """Estimate token count for text, with fallback.
@@ -5131,10 +5291,15 @@ class Executor:
                             images=_vision_images,
                         )
 
+                        # An answer whose room is bounded ends by itself, however slow its model. Any other is given
+                        # a time, from its first word: what loading and reading took is not the answer's.
+                        bounded = type(options.get("num_predict")) is int and options["num_predict"] > 0
+                        first_word = None
                         for chunk in stream_iter:
                             if stop.is_set():
                                 chunk_queue.put(("cancel", None))
                                 break
+                            first_word = first_word or time.time()
 
                             # StreamChunk has .thinking and .content directly
                             if think and chunk.thinking:
@@ -5148,7 +5313,9 @@ class Executor:
                             if getattr(chunk, "done", False):
                                 _keep_reply_speed(routing.model, getattr(chunk, "extra", None))
 
-                            if time.time() - start_time > routing.timeout:
+                            if getattr(chunk, "done", False) and isinstance(getattr(chunk, "extra", None), dict):
+                                thread_result["end"] = chunk.extra
+                            if not bounded and time.time() - first_word > routing.timeout:
                                 chunk_queue.put(("timeout", None))
                                 break
                 else:
@@ -5263,6 +5430,38 @@ class Executor:
                 if not full_response.strip():
                     _thread_error = "final_called_a_tool"
 
+        # An answer cut for want of room is not left there: it is gone on with from its last word, and one whose
+        # thought took all of it is written after that thought.
+        _gone_on_with: dict[str, Any] = {}
+        _ended = _onion_engine if _journal else thread_result.get("end") or {}
+        if (not _thread_error and _ledger_outcome == "completed" and not stop.is_set()
+                and _cut_for_room(_ended, _onion_room if _journal else None)
+                and (_journal or not full_response.strip() or not _cut_by_choice(_ended, _sent.get("options") or {}))):
+            _given_then = _tool_rounds.given() if _tool_rounds is not None else messages
+            # A tool turn's answer is given without the marks its rounds are made of: so is its rest.
+            _marks = _stream_marks() if _tool_rounds is not None else None
+            try:
+                for _piece in self._go_on(routing.model, _given_then, full_response, thinking_buffer,
+                                          {**_sent, "images": images or getattr(routing, "images", None)},
+                                          _gov_decision, stop, status, _gone_on_with):
+                    if _marks is not None:
+                        _piece = _marks.feed(_piece)
+                    full_response += _piece
+                    yield _piece
+                _piece = _marks.flush() if _marks is not None else ""
+                if _piece:
+                    full_response += _piece
+                    yield _piece
+            except GeneratorExit:
+                # Closed by its caller: as above, a stop leaves its one record.
+                if stop.is_set() and not _ledger_sent[0]:
+                    _emit_ledger("cancelled", **_ledger_tokens)
+                raise
+            if stop.is_set():
+                _ledger_outcome = "cancelled"
+                full_response += "\n\n[Generation cancelled]"
+                yield "\n\n[Generation cancelled]"
+
         # Check for thread errors. Told to the run as well: a caller that
         # drafts through this call keeps no answer from a stream that failed,
         # before or after its first words.
@@ -5295,9 +5494,8 @@ class Executor:
         _onion_reason = _onion_engine.get("done_reason")
         _onion_generated = _onion_engine.get("eval_count")
         _onion_capped = bool(
-            _journal and not _thread_error and _ledger_outcome == "completed"
-            and (_onion_reason == "length" if isinstance(_onion_reason, str)
-                 else type(_onion_generated) is int and _onion_generated >= _onion_room)
+            _journal and not _thread_error and _ledger_outcome == "completed" and _gone_on_with.get("cut", True)
+            and _cut_for_room(_onion_engine, _onion_room)
         )
         if _onion_capped:
             _ledger_outcome = "length"
@@ -5308,11 +5506,12 @@ class Executor:
                 status(f"[!] The answer used all its room ({_onion_room} tokens)")
         # An engine that reports no count cannot say the room was left: a
         # journal answer it gave is not cached either, until its head reports.
-        _onion_room_unread = bool(_journal and type(_onion_engine.get("eval_count")) is not int)
+        # Nor is one written in several parts, nor one a clock ended: asked again, the question is answered whole.
+        _onion_room_unread = bool(_gone_on_with or _ledger_outcome == "timeout" or _journal and type(_onion_engine.get("eval_count")) is not int)
 
         # A cancelled call leaves no answer behind: nothing measured, saved,
         # captured, curated or cached, even when its caller reads it to the
-        # end. A timed-out reply keeps the historical behaviour.
+        # end. A timed-out reply is kept in its conversation, and never cached.
         _answered = _ledger_outcome != "cancelled"
 
         # Record performance metrics (non-blocking)
@@ -5499,6 +5698,8 @@ class Executor:
             and full_response
             and not _thread_error
             and _answered
+            and _ledger_outcome == "completed"
+            and not _gone_on_with
             and not use_conversation
             and SEMANTIC_CACHE_AVAILABLE
             and _semantic_cache is not None

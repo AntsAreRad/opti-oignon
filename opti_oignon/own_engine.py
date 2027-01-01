@@ -379,6 +379,10 @@ class OwnEngineBackend(GgufServerBackend):
             return None if self._header(path).get("pooled") else self._lent_eyes[path]
         return eyes_of(path) if path.suffix.lower() == ".gguf" and not self._header(path).get("pooled") else None
 
+    def goes_on(self) -> bool:
+        """An engine built before this was known answers an unfinished message as a closed one."""
+        return "on" in (self._opened.get("knows") or [])
+
     def capabilities(self, model: str) -> tuple | None:
         known = super().capabilities(model)
         path = self._file(model)
@@ -632,6 +636,11 @@ class OwnEngineBackend(GgufServerBackend):
         now = time.localtime()
         asked.update(messages=payload["messages"], stops=[stops] if isinstance(stops, str) else [str(stop) for stop in stops],
                      now=[now.tm_year, now.tm_mon, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec])
+        # An unfinished message of the assistant's, last: the engine writes on from its last word.
+        last = payload["messages"][-1] if payload["messages"] else {}
+        if (last.get("role") == "assistant" and isinstance(last.get("content"), str) and last["content"]
+                and not last.get("tool_calls") and "on" in (self._opened.get("knows") or [])):
+            asked.update(messages=payload["messages"][:-1], on=last["content"])
         for theirs, ours in (("tools", "tools"), ("chat_template_kwargs", "sets")):
             if payload.get(theirs):
                 asked[ours] = payload[theirs]

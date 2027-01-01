@@ -3442,6 +3442,21 @@ package costs.
 
 ### Changed
 
+- An answer is no longer left unfinished. One that has used all its room is gone on with in
+  the same turn, from its last word, up to eight times, its pictures still seen; one whose
+  thought took all the room is written after that thought. What no longer fits in the window
+  goes from the oldest, and a turn that used tools is gone on with whole or not at all. No
+  blank is lost or said twice at the join. An answer that turns in circles is left there, a
+  limit its model's settings name is kept, and only an engine that writes on from an
+  unfinished message is asked to. The home engine is told what was written and goes on as if
+  it had never stopped (`on`, contracts TK18, TK19, GO1, GO2, GO4-GO6, GO8, GO10, GO11,
+  GO13-GO18; JW31 holds where nothing can go on).
+- The time an answer may take is counted from its first word, not from the loading of its
+  model, and not at all where its room bounds it. The short and the long times of the settings
+  are now the ones read: every answer was given 300 seconds. They are 600, 1800 and 3600
+  (contracts GO3, GO7). An answer the clock ended is no longer given again from a cache
+  (GO12), and the engine that runs in this process no longer stops at 2048 tokens when
+  nobody asked it to (GO9).
 - [SECURITY] A sandbox command can no longer fill the machine's memory. The server
   held all a command printed before cutting it; it holds the two ends alone. The
   memory of a command and all it starts is bounded together (4 GiB,

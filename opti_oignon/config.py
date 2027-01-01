@@ -230,13 +230,13 @@ class OptiOignonConfig:
         Get a timeout in seconds.
 
         Args:
-            timeout_type: Timeout type (default, fast, deep)
+            timeout_type: Timeout type (default, quick, long)
 
         Returns:
             Timeout in seconds
         """
         timeouts = self._models_config.get("timeouts", {})
-        return timeouts.get(timeout_type, 300)
+        return timeouts.get(timeout_type, 1800)
 
     # -------------------------------------------------------------------------
     # Preset Access

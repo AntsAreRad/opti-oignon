@@ -25,7 +25,7 @@ use crate::schema::Schemas;
 use crate::shape::{flat, learn, Bit, Heads, Kit, Shape};
 
 /// What can be asked of it that one built before did not know, and would have left aside without a word.
-const KNOWS: [&str; 1] = ["thought"];
+const KNOWS: [&str; 2] = ["thought", "on"];
 /// The longest line that is read.
 const LONGEST: u64 = 1 << 26;
 /// An answer of so few words is a verdict: no talk goes on from it, and where it starts is not saved.
@@ -182,7 +182,7 @@ impl<'m> Talk<'m> {
     fn asked(&mut self, asked: &Json) -> Result<Question, String> {
         if let Some(text) = asked["text"].as_str() {
             let words = self.model.cut(text)?;
-            return Ok(Question { turn: words.len(), words, opened: String::new(), shape: None });
+            return Ok(Question { turn: words.len(), words, opened: String::new(), shape: None, on: false });
         }
         if !asked["messages"].is_array() {
             return Err("neither messages nor a text".into());
@@ -193,13 +193,25 @@ impl<'m> Talk<'m> {
         let (places, pictures) = pictures(&mut messages)?;
         let seen: Vec<(String, Vec<u32>)> = places.into_iter().zip(self.model.look(&pictures)?).collect();
         let opens = asked["opens"].as_bool().unwrap_or(true);
-        let made = self.rendered(&source, &messages, asked, opens)?;
+        let mut made = self.rendered(&source, &messages, asked, opens)?;
+        let mut opened = made.text[made.given.last().map_or(0, |last| last.end)..].to_string();
+        // An answer that goes on: what opens it is the program's, what is written of it are words like the caller's.
+        let on = match &asked["on"] {
+            Json::Null => None,
+            said => Some(said.as_str().ok_or("on is no text")?),
+        };
+        if let Some(on) = on.filter(|_| opens) {
+            let lead = shape.answers(&opened);
+            made.text.push_str(&lead);
+            opened.push_str(&lead);
+            made.given.push(made.text.len()..made.text.len() + on.len());
+            made.text.push_str(on);
+        }
         let words = self.model.conversation(&made, &seen)?;
         // A template that cannot say the question alone leaves the whole as the place to come back to.
         let turn = if opens { self.rendered(&source, &messages, asked, false).and_then(|made| self.model.conversation(&made, &seen)).ok() } else { None };
         let turn = turn.map_or(words.len(), |alone| alone.iter().zip(&words).take_while(|(one, two)| one == two).count());
-        let opened = made.text[made.given.last().map_or(0, |last| last.end)..].to_string();
-        Ok(Question { words, turn, opened, shape: Some(shape) })
+        Ok(Question { words, turn, opened, shape: Some(shape), on: on.is_some() })
     }
 
     /// How this template's model writes its thoughts and its calls: learned once.
@@ -291,7 +303,8 @@ impl<'m> Talk<'m> {
             }
             None => None,
         };
-        Ok(Form { listener: Listener::new(thought, kit.as_ref(), opened).headed(heads), enough, kit, answer })
+        let listener = Listener::new(thought, kit.as_ref(), opened).headed(heads);
+        Ok(Form { listener: if question.on { listener.answering() } else { listener }, enough, kit, answer })
     }
 
     fn write(&mut self, asked: &Json, id: &Json, others: &Receiver<Json>, out: &mut impl Write) -> std::io::Result<Result<Json, String>> {
@@ -503,6 +516,8 @@ struct Question {
     turn: usize,
     opened: String,
     shape: Option<Rc<Shape>>,
+    /// Part of the answer is written already, and is in the words.
+    on: bool,
 }
 
 /// How long a thought may be, and the words that end one that is longer: what it says last, then its mark.

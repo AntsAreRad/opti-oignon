@@ -1042,6 +1042,10 @@ class InferenceBackend(ABC):
         """Human-readable name (e.g. 'Ollama', 'llama.cpp')."""
         ...
 
+    def goes_on(self) -> bool:
+        """Whether a last message of the assistant's is written on from its last word, and not answered as a closed one."""
+        return False
+
     @abstractmethod
     def health_check(self) -> bool:
         """Return True if the backend is reachable and functional."""
@@ -1186,6 +1190,9 @@ class OllamaBackend(InferenceBackend):
     # Ollama applies the num_thread of each call, reloading a resident model
     # for any count other than the one it holds.
     threads_per_call = True
+
+    def goes_on(self) -> bool:
+        return True
 
     def __init__(self, host: str | None = None, connect_timeout: float | None = None):
         # The host every request goes to, from ``backends.yaml`` through
@@ -2110,7 +2117,7 @@ class LlamaCppBackend(InferenceBackend):
         completion_kwargs: dict[str, Any] = {
             "messages": formatted,
             "temperature": temperature,
-            "max_tokens": opts.get("num_predict", 2048),
+            "max_tokens": opts.get("num_predict"),
             "top_p": opts.get("top_p", 0.9),
             "stream": False,
         }
@@ -2177,7 +2184,7 @@ class LlamaCppBackend(InferenceBackend):
         completion_kwargs: dict[str, Any] = {
             "messages": formatted,
             "temperature": temperature,
-            "max_tokens": opts.get("num_predict", 2048),
+            "max_tokens": opts.get("num_predict"),
             "top_p": opts.get("top_p", 0.9),
             "stream": True,
         }
@@ -2209,6 +2216,7 @@ class LlamaCppBackend(InferenceBackend):
                     content=content,
                     done=done,
                     model=model,
+                    extra={"done_reason": chunk["choices"][0]["finish_reason"]} if done else {},
                 )
 
         # Telemetry end.
@@ -2627,6 +2635,9 @@ class LlamaServerBackend(InferenceBackend):
     False, listings are empty, lookups are None, and generation raises
     RuntimeError -- never a silent fallback to another engine.
     """
+
+    def goes_on(self) -> bool:
+        return True
 
     def __init__(
         self,

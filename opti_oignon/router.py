@@ -688,9 +688,9 @@ class ModelRouter:
     def _determine_timeout(self, priority: str, complexity: str) -> int:
         """Determine appropriate timeout."""
         if priority == "fast":
-            return self._config.get_timeout("fast")
+            return self._config.get_timeout("quick")
         elif complexity == "complex":
-            return self._config.get_timeout("deep")
+            return self._config.get_timeout("long")
         else:
             return self._config.get_timeout("default")
 
