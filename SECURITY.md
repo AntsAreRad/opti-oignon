@@ -465,6 +465,14 @@ usually memory: a command that brings it past `plain_limit_bytes` (2 GiB) is
 ended and told why, within a second or so rather than at the byte. The server
 holds the two ends of what a command prints, never the whole of it.
 
+A question with something to compute may have a program written for it by
+the model and run before the answer (on as shipped; **Work answers out
+with a program** in the settings). It runs in a workspace made for it
+alone and removed after, with no network, for 10 seconds at most, and
+under bubblewrap only: without it, no such program runs, whatever
+`code_execution` says. What it prints reaches the model as a tool's
+output, as data.
+
 The backend's own children start without the platform's secrets. The
 application's entry takes the key file's passphrase and the master key
 out of its environment before anything else runs, zeroes each where the

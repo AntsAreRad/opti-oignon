@@ -11,6 +11,25 @@ package costs.
 
 ### Added
 
+- A question with something to compute is worked out by a program before it is answered.
+  The model writes a short one from the figures of the message, it runs in a throwaway
+  sandbox with no network and no file of yours, and its output is laid before the answer
+  as a tool's. A program that holds a figure the message does not give, or leaves one of
+  the message's out without saying so, is written again, never run; a question that goes on from an earlier one is left alone; an answer
+  that gives other figures than the program is followed by what was printed. It shows as a
+  card in the conversation. It runs under bubblewrap alone, whatever `code_execution`
+  says, and **Work answers out with a program**, in Preferences under Chats, turns it off (contracts
+  WA1-WA11).
+- The onion memory is on as shipped; `onion: {enabled: false}` in `config/local.yaml` turns
+  it off. Where the machine names no model for its summaries, they are asked of the model the
+  conversation is already talking to (contracts ON1-ON4).
+- A conversation's window grows with it, from 16384 to 32768 tokens (`grow_rung`), before
+  anything leaves it for a summary, within the model's own context and the room the machine
+  has. A document handed over is laid whole while there is room for it, and is still there
+  at the next question; a message longer than its cap is sent whole instead of refused, and
+  past what the window keeps it is laid by its ends and the parts a question finds. A machine
+  short of memory for one turn costs the conversation nothing
+  (contracts GR1-GR13, LG1-LG10).
 - The garden begins to live, under its page's drawing. It has a sky of its own, with
   the habits of real days (made from thirty-three years of the German weather
   service's station of Potsdam), and the real moon. Its earth drinks the rain and
@@ -5256,6 +5275,28 @@ package costs.
   origin. Contracts op1-op8 in
   `tests/test_another_port_is_another_site_contracts.py`; xs2 gives way
   to them.
+- A local GGUF file had its conversations cut to 8192 tokens, the size its server starts at,
+  whatever the file holds: long answers stopped and the thread was lost. The window is now
+  planned on the file's own context (contracts LW1-LW3).
+- With the onion on, a project's passages and a page read from the web kept the small share
+  set for them even when the turn brought nothing else, and were left out whole in a small
+  window; they take the shares of what is not there. The line that asks for the whole sentence
+  behind a citation never reached the model for a project's passages without a web search: it
+  does (contracts SR1-SR9).
+- With the onion on, the local engine read most of a long conversation again at every
+  question for the families that keep a summary of what they read (Qwen 3.5 and its kin):
+  what it kept to start from was past the last message, whose looked-up passages change. It
+  keeps where that message begins as well, and reads that message alone (contracts RD12,
+  RD13, RD14, RD15, RD16, TK20).
+- A GGUF file whose name is not one of a few known families was asked first for a tool, then
+  for its answer, at every message, even when the file says it calls tools itself. The file
+  is believed: one request, in the form the model learned (contracts FT1, FT2).
+- Code execution, the check of the code in answers and the second ask for a missing
+  quotation were on no page: they are in Preferences, under Chats (contracts AS1, AS2).
+- R did not start in the sandbox of a machine with many cores, nor did a program using
+  NumPy there: OpenBLAS set memory aside for every core (contract AS3).
+- With Ollama away, every model was said to be offline, a GGUF file the local engine runs
+  included. Ollama's absence now stops its own models alone (contracts ER1, ER2).
 - A GGUF whose words are cut as Llama 4 and GPT-4o cut them ("llama4", "gpt-4o",
   "kanana2", "talkie") is read by the application's own engine; Muse Glimmer 1.5 was
   refused with `words cut as "llama4" are not known here`. A file whose way of cutting

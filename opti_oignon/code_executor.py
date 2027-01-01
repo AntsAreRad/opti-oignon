@@ -645,6 +645,34 @@ class CodeExecutor:
         result.execution_time = time.monotonic() - start_time
         return result
 
+    @property
+    def works_out(self) -> bool:
+        """Whether a program the application asked for itself may run here (``work_out``): under bubblewrap alone,
+        which gives it no network and none of the user's files. Nobody reads such a program before it runs, so the
+        weaker isolation, which a person may choose for their own code, is not enough."""
+        return "python" in self._available and getattr(self._manager(), "bwrap_in_use", False) is True
+
+    def work_out(self, code: str, timeout: int) -> tuple[bool, str]:
+        """Run a short Python program the application asked a model for (``worked_answers``, which has its own setting),
+        in a sandbox made for it and removed after: whether it ended well, and what it printed or why it failed. It
+        keeps no file, and needs no ``code_execution``, which is for the code of an answer."""
+        manager = self._manager()
+        if not self.works_out:
+            return False, _NO_SANDBOX
+        try:
+            session_id = manager.create_sandbox(None, label="worked answer").session_id
+        except Exception as e:  # noqa: BLE001 - no room for one more sandbox is no answer worked out
+            return False, f"The sandbox could not open a session for this run: {e}"
+        try:
+            result = self._run_in_sandbox(manager, session_id, code, "python", min(timeout, self.MAX_TIMEOUT),
+                                          copy_out=False, keep_outputs=False)
+        except Exception as e:  # noqa: BLE001 - as above
+            logger.warning("a worked answer could not run: %s", e)
+            return False, f"Internal error: {e}"
+        finally:
+            self._destroy(manager, session_id)
+        return result.success, result.stdout if result.success else result.stderr or result.error_message or ""
+
     @staticmethod
     def _refusal(language: str, reason: str) -> ExecutionResult:
         """The result of a run that never happened."""

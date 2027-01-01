@@ -25,6 +25,13 @@ reserve: 2048
 # leaves the window before rungs, 12288, with its five caps unchanged.
 home_rung: 16384
 
+# The longest window a conversation may grow to. It starts at home_rung, and
+# once what was said no longer fits there, under the journal's burst_mark of
+# the Flesh's room, it is given the next rung rather than cut: a turn leaves
+# the window only past this one. Held to the model's own context and to what
+# the machine has room for; home_rung keeps every conversation at home.
+grow_rung: 32768
+
 # The share of the Core's cap a pin, a supersession or an accepted proposal
 # leaves free, and one token more for the counts' rounding down. What lands
 # is counted as the conversation's last turn counted it (before any, as the
@@ -644,8 +651,8 @@ statements:
 # cascading and speculative pipelines and self-correct's correction pass
 # keep the context they build themselves. A turn of no conversation keeps
 # its window.
-# The maintainer turns it on.
-enabled: false
+# A machine turns it off in local.yaml (onion: {enabled: false}).
+enabled: true
 
 # The librarian. Its shipped model is its own, never one that answers the
 # chat: a summary is then written by a model the user did not talk to, and a
@@ -661,7 +668,7 @@ enabled: false
 # margin below. A run -- a burst, a close -- keeps the model resident
 # between its calls and lets it go when it ends.
 librarian:
-  model: "qwen3:4b"        # placeholder; a machine names its own in local.yaml
+  model: "qwen3:4b"        # a machine names its own in local.yaml; where it names none, the conversation's own model
   keep_alive: "5m"         # residence between the calls of a run; the run lets the model go when it ends
   min_new_turns: 8         # turns of growth before a curation fires
   max_steps_per_burst: 16  # the most spans one burst evicts, so that no burst runs away with the machine

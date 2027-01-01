@@ -14,7 +14,7 @@ compression. Every compression step is verified before it is trusted.
 | Peels | summaries that answered the recall probes drawn from their source spans | regenerated from the Cellar only | 3072 |
 | Flesh | the last turns, verbatim | a turn leaves only through an eviction that leaves a receipt | 5120 |
 | Tail | the sources a turn brings -- retrieval, web results, documents -- as data | its caller, each turn | 3072 |
-| Turn | the current question; refused if over, never truncated | the user | 512 |
+| Turn | the current question, never truncated; past its cap it takes the room of what was said before | the user | 512 |
 | Cellar | the full archive; not in the window | append only | -- |
 
 The caps live in `opti_oignon/config/onion.yaml`, one table per rung of the
@@ -28,6 +28,25 @@ reads more loosely. A context composes under the largest rung at or under
 it; a caller that names no rung composes under the 16384 table without the
 system prompt and the tail, which it does not lay: the window before rungs,
 12288 tokens, cap for cap.
+
+A conversation starts at `home_rung` (16384) and its window grows with it.
+Once what was said no longer fits there, under `journal.burst_mark` of the
+Flesh's room, it is given the next rung, up to `grow_rung` (32768), before
+anything of it leaves the window: what was just said is worth more than a
+summary of it. Only past the last rung is it summed up. The growth is held
+to the model's own context and to what the machine has room for. A turn
+given less than it asked is composed for what it was given, over a shadow,
+and nothing leaves the conversation for it: the machine may only be busy for
+a moment. Given less twice in a row, the next eight turns ask for that much,
+the burst brings the conversation within it, and it is then asked again; what
+one model was given says nothing of another. `grow_rung` left out, or at `home_rung`,
+keeps every conversation at home.
+
+The newest exchange is the last to leave: a catch-up, a shadow and a burst
+take the older turns first, while the Flesh's cap holds it. A message too long
+for that is sent whole for its own turn, then laid by its two ends as written
+and, between them, the parts of it the new question finds, as data, with a
+line that says so; its words are kept whole beside it.
 
 Every part of the window is counted once, with the counter of the turn it
 is sent in. The executor hands the journal's plan its own counter, for the
@@ -112,9 +131,11 @@ unit that only asks, one that reaches into an order of the user's, shown
 whole where it stands, one within a segment its peel references, a turn
 a peer sent or one a withdrawal reached -- then
 the turn, its documents held to the document share. A text document
-over that share, at the rung the turn takes without it, climbs no rung:
-it takes its share and the shares of the tail's kinds the turn does not
-bring (rag, web, tool), whole when they hold it, else its parts the words
+over that share takes the shares of the tail's kinds the turn does not
+bring (rag, web, tool) and, where a conversation may grow, what the
+conversation leaves of the Flesh's room, at the first rung up to
+`grow_rung` that holds it whole -- and no more than the Flesh then keeps of
+it at the next question. Past that it is reduced: its parts the words
 the user typed find best, in its order, under a line that says how many
 of its parts are shown; the turns after it lay it as it was shown, its
 words kept whole in the conversation and the Cellar. Two user messages are
@@ -145,9 +166,13 @@ else its default of 8192; 32768 only without the context manager --
 bounded on a llama-server engine by the smallest context of its slots -- a
 listing that names none leaves the bound unknown, and the turn says so in
 its ledger row -- and, with no governor, on an in-process engine by the
-context it loads at. The plan picks the rung: the largest of the ladder
-within `home_rung` and that window, or a larger one when the system prompt,
-the Core, the turn's words or its documents need it, never past the window.
+context it loads at; a local file served by this application's own engines
+counts for its own context, not for the one its server was started at. The
+plan picks the rung: the one the conversation stands at, or a larger one
+when the system prompt, the Core, the turn's words or its documents need it,
+never past the window. A turn past its cap takes up to half the Flesh's room
+where it stands, and all that the Flesh, the peels and the tail can give at
+the last rung; it is refused `turn` only when no rung holds it.
 The resource governor, when on, admits the turn once, at that rung, before
 the window is composed; the window is composed under the context admitted,
 capped by the slot's, or, when no admission names one, under the rung or
@@ -459,20 +484,23 @@ final called.
 
 ## The librarian
 
-Off by default (`enabled: false`). A machine switches it on in
-`opti_oignon/config/local.yaml`, which git ignores, so no tracked file
-changes:
+On as shipped (`enabled: true`). A machine switches it off, or names the
+model its librarian asks, in `opti_oignon/config/local.yaml`, which git
+ignores, so no tracked file changes:
 
 ```yaml
 onion:
-  enabled: true
+  enabled: false
   librarian:
     model: "qwen3.5:4b"   # the model this machine has for its librarian
 ```
 
+Where the machine names no model, a run asks the one the conversation's
+last turn was sent to, which is there and loaded; the shipped name stands
+only for a conversation no turn of which was counted in this process.
+
 Only a YAML boolean switches, and it wins over the shipped switch both
-ways; only a name that is not blank names the librarian's model, in place
-of the shipped placeholder. Either stands without the other. Anything else
+ways; only a name that is not blank names the librarian's model. Either stands without the other. Anything else
 in that file leaves what the shipped file says, said once in the log, and a
 path handed to the loader is read as it stands. Switched on, the executor offers each
 saved conversation to the librarian beside the auto-capture, and so does

@@ -78,13 +78,14 @@ def _context_asked(messages: list, options: dict, ladder: list) -> int:
 
 
 @contextmanager
-def _with_context(model: str, messages: list, options: dict):
+def _with_context(model: str, messages: list, options: dict, at_least: int = 0):
     """``options`` with the context the governor admits for this request, its ticket held around the call.
 
     An engine told no context takes its own default (4096 tokens for Ollama on a small card or none) and drops the
     start of a longer conversation without a word. Asked as the chat asks: stepped down to what the machine holds,
     or kept at what the loaded model has. A ticket already held for the model is the turn's, and is used as it is.
     No governor, a governor off or a refusal leaves the request as it was: the engine's own gate answers it.
+    ``at_least`` is a context the turn will ask for next: a short question before it loads the model once.
     """
     decision = None
     try:
@@ -100,7 +101,7 @@ def _with_context(model: str, messages: list, options: dict):
         else:
             governor = get_resource_governor()
             if governor.config.enabled:
-                asked = _context_asked(messages, options, governor.config.ctx_ladder)
+                asked = max(_context_asked(messages, options, governor.config.ctx_ladder), at_least)
                 decision = governor.admit(model, requested_ctx=asked, caller="chat")
     except Exception as exc:  # noqa: BLE001 - no admission is the engine's own default, as before
         logger.debug("No context admitted for the tool loop: %s", exc)
@@ -306,6 +307,28 @@ def _allowed_transcript_models() -> tuple[str, ...] | None:
         entry.strip() for entry in value
         if isinstance(entry, str) and entry.strip()
     )
+
+
+def _calls_tools(model: str) -> bool:
+    """Whether ``model`` calls tools itself: what its file says for one this machine runs from a file, what its name says
+    for the others."""
+    def said(name: str) -> bool | None:
+        backend = _resolve_backend(name)
+        known = backend.capabilities(name) if getattr(backend, "name", "") == "llama_server" else None
+        return None if known is None else "tools" in known
+
+    return model_supports_native_tools(model, capability_lookup=said)
+
+
+def ask_aside(model: str, messages: list, most: int, at_least: int = 0) -> str:
+    """The model's reply to a question of the application's own, in ``most`` tokens, drawn without chance; '' when no
+    engine is there. It is asked in the context the turn will use (``at_least``), so the model is loaded once. What the
+    engine raises is the caller's."""
+    backend = _resolve_backend(model)
+    if backend is None:
+        return ""
+    with _with_context(model, messages, {"temperature": 0.0, "num_predict": most}, at_least) as options:
+        return _extract_message_content(_payload(backend.generate(model=model, messages=messages, options=options))) or ""
 
 
 def _extract_message_content(resp) -> str | None:
@@ -1161,7 +1184,7 @@ class ToolExecutor:
         if not available:
             return ()
         texts = []
-        if ROBUST_TOOLCALLING_AVAILABLE and model_supports_native_tools(model):
+        if ROBUST_TOOLCALLING_AVAILABLE and _calls_tools(model):
             texts.append(json.dumps(native_tool_schemas(available), ensure_ascii=False))
         instruction = self._decision_instruction(available)
         if instruction:
@@ -1376,7 +1399,7 @@ class ToolExecutor:
         backend = _resolve_backend(model)
         if backend is None:
             raise RuntimeError("no inference backend is registered for the tool loop")
-        native = bool(available) and ROBUST_TOOLCALLING_AVAILABLE and model_supports_native_tools(model)
+        native = bool(available) and ROBUST_TOOLCALLING_AVAILABLE and _calls_tools(model)
         offer = {"tools": native_tool_schemas(available)} if native else {}
         instruction = self._decision_instruction(available)
         echoes = self._effective_transcript(model) == TOOL_TRANSCRIPT_NATIVE
@@ -1761,7 +1784,7 @@ class ToolExecutor:
 
         use_native = (
             ROBUST_TOOLCALLING_AVAILABLE
-            and model_supports_native_tools(model)
+            and _calls_tools(model)
         )
         if use_native:
             messages = self._build_decision_messages(

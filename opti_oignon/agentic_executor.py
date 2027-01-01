@@ -93,6 +93,19 @@ try:
 except ImportError:
     _keep_quotations = _passages_read = None
 
+# A question that is computed is worked out by a program (``worked_answers``)
+try:
+    from . import worked_answers as _worked
+    from .code_executor import code_executor as _code_executor
+    from .tool_executor import ToolCallResult as _WorkedCall
+    from .tool_executor import ask_aside as _ask_aside
+except ImportError:
+    _worked = None
+try:
+    from .executor import standing_context as _standing_context
+except ImportError:
+    _standing_context = None
+
 # Conditional import of the ToolExecutor
 try:
     from .tool_executor import (
@@ -322,6 +335,8 @@ def _answer_metadata(model, turn) -> dict:
 # =============================================================================
 
 PIPELINE_DIRECT = "direct"
+# The context a question asked before the answer is asked in, so the model is not loaded twice: the onion's own rung.
+_WORKED_CONTEXT = 16384
 PIPELINE_TOOLS = "tools"
 PIPELINE_CODE_VERIFY = "code_verify"
 PIPELINE_THINK = "think"
@@ -771,7 +786,7 @@ class _Turn:
     """
 
     __slots__ = ("stop", "results", "steps", "user_turn", "demand", "draft", "on_tool_call", "on_reasoning_step",
-                 "on_consensus_model", "on_correction_step", "_marks", "rows", "passages", "laid")
+                 "on_consensus_model", "on_correction_step", "_marks", "rows", "passages", "laid", "worked")
 
     def __init__(
         self,
@@ -801,6 +816,8 @@ class _Turn:
         # The model and the messages of the last call that was given some, for the answer this pipeline saves itself:
         # what it lacks of its sentences is asked over them.
         self.laid: tuple | None = None
+        # The program that worked the answer out, and what it printed (``worked_answers.Worked``).
+        self.worked: Any = None
         self._marks = None
         self.on_tool_call = on_tool_call
         self.on_reasoning_step = on_reasoning_step
@@ -1694,6 +1711,15 @@ class AgenticExecutor:
             f"classification={classification}"
         )
 
+        # A question that is computed is worked out first; its answer is then the plain one, given what was found.
+        if (think is None and not web_search and consensus is None and not sandbox_active
+                and pipeline != PIPELINE_WEB_SEARCH and not getattr(routing, "images", None)
+                # A step of a pipeline is given its task, not a question of the user's.
+                and turn.rows is None):
+            turn.worked = self._worked_out(message, _selected_model, on_status, turn, conversation_id)
+            if turn.worked is not None:
+                pipeline = self._last_pipeline = turn.results["pipeline"] = PIPELINE_DIRECT
+
         # Dispatch to the selected pipeline
         if pipeline == PIPELINE_TOOLS:
             yield from self._execute_tools_pipeline(
@@ -1759,6 +1785,37 @@ class AgenticExecutor:
             f"verifications={len(turn.results.get('verification_results') or [])}, "
             f"correction_hints={turn.results.get('verification_hints', 0)}"
         )
+
+    def _worked_out(self, message: str, model: str, on_status: Callable | None, turn: _Turn,
+                    conversation_id: str | None = None) -> Any:
+        """The program that answers this message and what it printed, shown among the turn's tool calls; None when it
+        needs none, when the user has it off, or when the sandbox is not the one it may run in. Never raises: the
+        message is then answered as it would have been."""
+        if _worked is None or not _worked.worth_asking(message) or not _worked.wanted() or not _code_executor.works_out:
+            return None
+        began = time.monotonic()
+        # Asked in the context the turn will use: a conversation that has grown would else load its model twice.
+        context = max(_WORKED_CONTEXT, _standing_context(conversation_id) if _standing_context is not None else 0)
+        try:
+            with turn.calling(draft=False):
+                found = _worked.find(
+                    message,
+                    lambda messages, most: _ask_aside(model, messages, most, at_least=context),
+                    lambda code: _code_executor.work_out(code, _worked.WITHIN_S),
+                    turn.stopped,
+                    lambda: on_status("Working the answer out with a small program") if on_status is not None else None,
+                )
+        except Exception as e:  # noqa: BLE001 - as said above
+            logger.warning("no answer could be worked out: %s", e)
+            return None
+        if found is None or turn.stopped():
+            return None
+        call = _WorkedCall(tool_name=_worked.TOOL, arguments={"code": found.code}, result=found.printed,
+                           execution_time=time.monotonic() - began)
+        turn.results["tool_calls"] = [*(turn.results.get("tool_calls") or []), call]
+        self._last_tool_calls = [call]
+        turn.emit_tool_call(call)
+        return found
 
     # -----------------------------------------------------------------
     # Execution pipelines

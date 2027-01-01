@@ -182,7 +182,7 @@ impl<'m> Talk<'m> {
     fn asked(&mut self, asked: &Json) -> Result<Question, String> {
         if let Some(text) = asked["text"].as_str() {
             let words = self.model.cut(text)?;
-            return Ok(Question { turn: words.len(), words, opened: String::new(), shape: None, on: false });
+            return Ok(Question { begins: 0, turn: words.len(), words, opened: String::new(), shape: None, on: false });
         }
         if !asked["messages"].is_array() {
             return Err("neither messages nor a text".into());
@@ -211,7 +211,10 @@ impl<'m> Talk<'m> {
         // A template that cannot say the question alone leaves the whole as the place to come back to.
         let turn = if opens { self.rendered(&source, &messages, asked, false).and_then(|made| self.model.conversation(&made, &seen)).ok() } else { None };
         let turn = turn.map_or(words.len(), |alone| alone.iter().zip(&words).take_while(|(one, two)| one == two).count());
-        Ok(Question { words, turn, opened, shape: Some(shape), on: on.is_some() })
+        // Written once more for that, by the families it serves, where an answer is to come.
+        let looked = opens && asked["most"].as_u64().unwrap_or(u64::MAX) > NO_TALK && self.reading.as_ref().is_none_or(|reading| !reading.goes_back());
+        let begins = if looked { self.begins(&source, &messages, asked, &seen, &words) } else { 0 };
+        Ok(Question { words, begins, turn, opened, shape: Some(shape), on: on.is_some() })
     }
 
     /// How this template's model writes its thoughts and its calls: learned once.
@@ -225,6 +228,20 @@ impl<'m> Talk<'m> {
         }));
         self.shape = Some((source.into(), shape.clone()));
         shape
+    }
+
+    /// Where the last message begins, if a person says it: up to there, the conversation is written as it is with another
+    /// message in its place. 0 where that is not known.
+    fn begins(&self, source: &str, messages: &Json, asked: &Json, seen: &[(String, Vec<u32>)], words: &[u32]) -> usize {
+        let Some(last) = messages.as_array().and_then(|all| all.last()).filter(|last| last["role"] == "user") else { return 0 };
+        // One that starts otherwise, whatever this one starts with.
+        let other = if last["content"].as_str().is_some_and(|said| said.trim_start().starts_with('.')) { "?" } else { "." };
+        let mut messages = messages.clone();
+        if let Some(last) = messages.as_array_mut().and_then(|all| all.last_mut()) {
+            last["content"] = other.into();
+        }
+        let made = self.rendered(source, &messages, asked, false).and_then(|made| self.model.conversation(&made, seen));
+        made.map_or(0, |other| other.iter().zip(words).take_while(|(one, two)| one == two).count())
     }
 
     fn rendered(&self, source: &str, messages: &Json, asked: &Json, opens: bool) -> Result<Rendered, String> {
@@ -327,7 +344,7 @@ impl<'m> Talk<'m> {
             }
             Ok((question, form, Picker::new(taste), most, Flow::new(texts(asked, "stops")?), among))
         });
-        let (Question { words, turn, .. }, Form { mut listener, mut enough, kit, mut answer }, mut picker, most, mut flow, among) = match ready {
+        let (Question { words, begins, turn, .. }, Form { mut listener, mut enough, kit, mut answer }, mut picker, most, mut flow, among) = match ready {
             Ok(ready) => ready,
             Err(why) => return Ok(Err(why)),
         };
@@ -347,6 +364,7 @@ impl<'m> Talk<'m> {
                 }
             }
         };
+        reading.begins = begins;
         let (mut awaited, cost) = match reading.reach(&words, if most > NO_TALK { turn } else { 0 }, &mut go) {
             Ok(Some(read)) => read,
             Ok(None) => return Ok(Ok(json!({"written": {"words": 0, "calls": 0, "why": "stopped", "cut": false, "seconds": 0.0}}))),
@@ -512,6 +530,8 @@ fn tell(out: &mut impl Write, id: &Json, all: Vec<Said>, sure: f32) -> std::io::
 /// What is asked, in words.
 struct Question {
     words: Vec<u32>,
+    /// Where the last message begins (0: not known).
+    begins: usize,
     /// Where it ends and the answer is opened; and what opens it.
     turn: usize,
     opened: String,

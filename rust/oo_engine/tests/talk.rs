@@ -2,6 +2,8 @@
 //!
 //!  * TK1 -- what it writes is what the model gives, word after word, whichever way it is run; a control word is a mark.
 //!  * TK2 -- a conversation that goes on is read from where it stopped, and says the same as one read from its start.
+//!  * TK20 -- a question laid with what was looked up for it, which the next one does not repeat, costs its last message and the
+//!    exchange before it, by a family that cannot go back; whatever the last message starts with, and says the same.
 //!  * TK3 -- what is being written is stopped by its own name, by the end of who asked, and by nothing else.
 //!  * TK4 -- what cannot be done is refused in words, and the next one is served; a model that cannot be opened ends it.
 //!  * TK5 -- a conversation is written by the model's template, shut in, and a text brought to it holds no control word.
@@ -204,6 +206,27 @@ fn tk2_a_conversation_that_goes_on_is_not_read_again() {
             // What is kept of an answer is not all that was written: it is read again from the end of the question.
             messages.push(json!({"role": "assistant", "content": "ABBA"}));
             messages.push(json!({"role": "user", "content": "777"}));
+        }
+    }
+}
+
+#[test]
+fn tk20_what_is_looked_up_for_a_question_is_read_alone() {
+    for way in ["own", "llama.cpp"] {
+        let more = json!({"way": way, "room": 2048});
+        let Some(mut engine) = Engine::open(endless("qwen35"), more.clone()) else { return };
+        let mut messages = vec![json!({"role": "user", "content": "5".repeat(900)}), json!({"role": "assistant", "content": "ABBA"})];
+        for (turn, looked) in ["?4".repeat(75), "1".repeat(150), ".3".repeat(75), "12".repeat(70)].iter().enumerate() {
+            let mut laid = messages.clone();
+            laid.push(json!({"role": "user", "content": format!("{looked}777")}));
+            let asked = json!({"messages": laid, "temperature": 0, "most": 20});
+            let (said, read, _) = engine.write(asked.clone());
+            let (fresh, _, _) = Engine::open(endless("qwen35"), more.clone()).unwrap().write(asked);
+            assert_eq!(said, fresh, "{way}, turn {turn}");
+            let left = read["words"].as_u64().unwrap() - read["held"].as_u64().unwrap();
+            assert!(turn == 0 || left < 190, "{way}, turn {turn}: {left} words, {read}");
+            messages.push(json!({"role": "user", "content": "777"}));
+            messages.push(json!({"role": "assistant", "content": "ABBA"}));
         }
     }
 }

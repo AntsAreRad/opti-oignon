@@ -2440,7 +2440,7 @@ def _build_bwrap_command(
     - /proc (isolated PID namespace, only sandbox processes visible)
     - /tmp (isolated tmpfs)
     - A clean environment (--clearenv): only PATH, HOME, TMPDIR, PWD,
-      LANG, LC_ALL and where Python keeps its caches are set; no host environment variable is inherited
+      LANG, LC_ALL, the threads of a computation and where Python keeps its caches are set; no host environment variable is inherited
     - NO network, NO host PIDs, NO host home/var/etc
 
     ``allow_network`` is keyword-only and defaults to False,
@@ -2483,6 +2483,9 @@ def _build_bwrap_command(
     cmd.extend(["--setenv", "PWD", "/workspace"])
     cmd.extend(["--setenv", "LANG", "C.UTF-8"])
     cmd.extend(["--setenv", "LC_ALL", "C.UTF-8"])
+    # OpenBLAS, which R and NumPy compute with, sets memory aside for one thread a core as it starts: on a machine of
+    # many cores that alone passes the memory cap of a command, and neither starts.
+    cmd.extend(["--setenv", "OPENBLAS_NUM_THREADS", "4"])
     # Python's caches go to the sandbox's own /tmp: beside the sources they would be changes to write back. Those of the
     # tools that check a project are kept from one command to the next (``pytest --lf``), in the workspace's folder that
     # is never written back; pytest's is there even where the project names another.

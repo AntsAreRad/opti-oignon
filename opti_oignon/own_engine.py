@@ -349,6 +349,10 @@ class OwnEngineBackend(GgufServerBackend):
         place = self._place_of(model)
         return super().context_for(model) if place is self else place.context_for(model)
 
+    def context_most(self, model: str) -> int | None:
+        place = self._place_of(model)
+        return super().context_most(model) if place is self else place.context_most(model)
+
     def unload_model(self, model_name: str) -> bool:
         # Asked of the one that holds it: its file may be gone since.
         return any([place.unload_model(model_name) for place in self._beside()]) or super().unload_model(model_name)

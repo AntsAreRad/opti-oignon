@@ -29,6 +29,11 @@
 		return typeof n === 'string' ? n : call.tool_name;
 	}
 
+	// The one call the application makes itself, before the answer, is said in words.
+	function shownName(call: ToolCallInfo): string {
+		return call.tool_name === 'worked_answer' ? 'Worked out by a program' : call.tool_name;
+	}
+
 	function toggleExpand(index: number) {
 		expandedIndex = expandedIndex === index ? null : index;
 	}
@@ -109,7 +114,7 @@
 						{#if call.tool_name === 'web_search'}
 							<circle cx="11" cy="11" r="8" />
 							<path d="M21 21l-4.35-4.35" />
-						{:else if call.tool_name === 'execute_code'}
+						{:else if call.tool_name === 'execute_code' || call.tool_name === 'worked_answer'}
 							<path d="M16 18l6-6-6-6" />
 							<path d="M8 6l-6 6 6 6" />
 						{:else if call.tool_name === 'read_file' || call.tool_name === 'write_file'}
@@ -125,7 +130,7 @@
 					<!-- Tool name -->
 					<span class="font-mono font-medium
 						{call.success ? 'text-[var(--oo-success)]' : 'text-[var(--oo-error)]'}">
-						{call.tool_name}
+						{shownName(call)}
 					</span>
 
 					<!-- Plugin permission badge (only when plugin metadata present) -->
@@ -163,9 +168,9 @@
 						<!-- Arguments -->
 						{#if call.arguments && Object.keys(call.arguments).length > 0}
 							<div class="mt-1.5">
-								<span class="text-surface-500 font-medium">Args:</span>
+								<span class="text-surface-500 font-medium">{call.tool_name === 'worked_answer' ? 'Program:' : 'Args:'}</span>
 								<pre class="mt-0.5 text-surface-400 bg-surface-900/50 rounded px-2 py-1
-									overflow-x-auto max-h-24 whitespace-pre-wrap">{JSON.stringify(call.arguments, null, 2)}</pre>
+									overflow-x-auto max-h-24 whitespace-pre-wrap">{call.tool_name === 'worked_answer' ? call.arguments.code : JSON.stringify(call.arguments, null, 2)}</pre>
 							</div>
 						{/if}
 

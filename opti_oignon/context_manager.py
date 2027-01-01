@@ -718,6 +718,9 @@ class ContextManager:
         if limits is None:
             limits = DEFAULT_MODEL_LIMITS["_default"]
             logger.warning(f"Using default limits for unknown model: {model}")
+            if model.lower().endswith(".gguf"):
+                # A file its engine has not named yet is asked about again: held, this would cut its conversations.
+                return limits
 
         # Cache the result
         self._cache[model] = limits

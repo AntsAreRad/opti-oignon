@@ -490,6 +490,17 @@ class GgufServerBackend(LlamaServerBackend):
         # Served for another name of the same file with less, it is loaded again.
         return max(up[2], mine) if up is not None and up[1] == path else mine
 
+    def context_most(self, model: str) -> int | None:
+        """The longest context a request to ``model`` may be served with: all the file was made for; None when it is no
+        file of this machine, when a server started elsewhere answers, or when the file does not say. The server is
+        started with the context a request is admitted at (``_context``): the one it starts with when nobody asks is no
+        bound of a conversation's."""
+        path = self._file(model)
+        if path is None or (self._process() is None and super().health_check()):
+            return None
+        most = self._header(path).get("context")
+        return most if type(most) is int and most > 0 else None
+
     def loaded_models(self) -> list[BackendLoadedModel] | None:
         up = self._process()
         if up is None:

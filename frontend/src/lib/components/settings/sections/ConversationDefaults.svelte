@@ -1,7 +1,8 @@
 <!--
   ConversationDefaults.svelte
   The system preset and configuration groups (Workshop > Models,
-  Workshop > Devices and copies), and the retired defaults group.
+  Workshop > Devices and copies), what may run and be checked for an answer
+  (Preferences > Chats), and the retired defaults group.
 
   This is where the legacy "Quick" tab content now lives (spec 5.5: the
   default model, temperature, code execution, memory injection and the
@@ -48,6 +49,7 @@
 	let codeAutoVerifyEnabled = false;
 	let memoryInjectionEnabled = true;
 	let citationsAskAgain = true;
+	let workedAnswers = true;
 	let persistentDir = '';
 
 	let systemPresets: SystemPresetInfo[] = [];
@@ -69,6 +71,7 @@
 			codeAutoVerifyEnabled = (data.user?.code_auto_verify as boolean) ?? false;
 			memoryInjectionEnabled = (data.user?.memory_injection as boolean) ?? true;
 			citationsAskAgain = (data.user?.citations_ask_again as boolean) ?? true;
+			workedAnswers = (data.user?.worked_answers as boolean) ?? true;
 			persistentDir = (data.user?.persistent_dir as string) ?? '';
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load settings';
@@ -149,20 +152,32 @@
 		}
 	}
 
-	async function resetDefaults() {
-		defaultTemperature = 0.7;
+	async function resetAnswers() {
 		codeExecutionEnabled = false;
 		codeAutoVerifyEnabled = false;
-		memoryInjectionEnabled = true;
+		workedAnswers = true;
 		citationsAskAgain = true;
+		try {
+			await Promise.all([
+				updateSetting('code_execution', false),
+				updateSetting('code_auto_verify', false),
+				updateSetting('worked_answers', true),
+				updateSetting('citations_ask_again', true)
+			]);
+			toastSuccess('Code and checks in answers reset');
+		} catch (e) {
+			handleApiError(e, 'resetting the checks of an answer');
+		}
+	}
+
+	async function resetDefaults() {
+		defaultTemperature = 0.7;
+		memoryInjectionEnabled = true;
 		persistentDir = '';
 		try {
 			await Promise.all([
 				updateSetting('temperature', 0.7),
-				updateSetting('code_execution', false),
-				updateSetting('code_auto_verify', false),
 				updateSetting('memory_injection', true),
-				updateSetting('citations_ask_again', true),
 				updateSetting('persistent_dir', '')
 			]);
 			toastSuccess('Conversation defaults reset');
@@ -262,6 +277,45 @@
 		</SettingsGroup>
 	{/if}
 
+	{#if shows('conversation-answers')}
+		<SettingsGroup
+			id="conversation-answers"
+			title="Code and checks in answers"
+			description="What may run for an answer, and what is asked again before you rely on it."
+			onReset={resetAnswers}
+		>
+			{#if loading}
+				<p class="oo-conv-muted">Loading settings...</p>
+			{:else}
+				<Switch
+					label="Code execution"
+					description="Let code blocks run in the sandbox when you run them. Off, no code of an answer runs."
+					bind:checked={codeExecutionEnabled}
+					on:change={() => saveSetting('code_execution', codeExecutionEnabled, 'Code execution')}
+				/>
+				<Switch
+					label="Check code in answers"
+					description="Also run the Python and R blocks of each answer in the sandbox, and ask the model to fix the ones that fail. This spends model calls."
+					bind:checked={codeAutoVerifyEnabled}
+					disabled={!codeExecutionEnabled}
+					on:change={() => saveSetting('code_auto_verify', codeAutoVerifyEnabled, 'Check code in answers')}
+				/>
+				<Switch
+					label="Work answers out with a program"
+					description="For a question with numbers, dates or clues, the model writes a small program, runs it in a throwaway sandbox with no network and none of your files, and answers from what it printed. This spends one to four model calls."
+					bind:checked={workedAnswers}
+					on:change={() => saveSetting('worked_answers', workedAnswers, 'Work answers out with a program')}
+				/>
+				<Switch
+					label="Ask again for missing quotations"
+					description="When an answer cites a file without its complete sentence, ask the model for it once more. This spends one model call."
+					bind:checked={citationsAskAgain}
+					on:change={() => saveSetting('citations_ask_again', citationsAskAgain, 'Ask again for missing quotations')}
+				/>
+			{/if}
+		</SettingsGroup>
+	{/if}
+
 	{#if shows('conversation-defaults')}
 		<SettingsGroup
 			id="conversation-defaults"
@@ -287,29 +341,10 @@
 					on:change={() => saveSetting('temperature', defaultTemperature, 'Default temperature')}
 				/>
 				<Switch
-					label="Code execution"
-					description="Let code blocks run in the sandbox when you run them. Off, no code runs."
-					bind:checked={codeExecutionEnabled}
-					on:change={() => saveSetting('code_execution', codeExecutionEnabled, 'Code execution')}
-				/>
-				<Switch
-					label="Check code in answers"
-					description="Also run the Python and R blocks of each answer in the sandbox, and ask the model to fix the ones that fail. This spends model calls."
-					bind:checked={codeAutoVerifyEnabled}
-					disabled={!codeExecutionEnabled}
-					on:change={() => saveSetting('code_auto_verify', codeAutoVerifyEnabled, 'Check code in answers')}
-				/>
-				<Switch
 					label="Memory injection"
 					description="Inject relevant memory into the prompt by default."
 					bind:checked={memoryInjectionEnabled}
 					on:change={() => saveSetting('memory_injection', memoryInjectionEnabled, 'Memory injection')}
-				/>
-				<Switch
-					label="Ask again for missing quotations"
-					description="When an answer cites a file without its complete sentence, ask the model for it once more. This spends one model call."
-					bind:checked={citationsAskAgain}
-					on:change={() => saveSetting('citations_ask_again', citationsAskAgain, 'Ask again for missing quotations')}
 				/>
 				<Input
 					label="Persistent directory"

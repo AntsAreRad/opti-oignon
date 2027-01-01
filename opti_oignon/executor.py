@@ -456,6 +456,7 @@ try:
     from .agent.untrusted_context import SOURCE_FILE as _UNTRUSTED_SOURCE_FILE
     from .agent.untrusted_context import SOURCE_MEMORY as _UNTRUSTED_SOURCE_MEMORY
     from .agent.untrusted_context import SOURCE_RETRIEVED as _UNTRUSTED_SOURCE_RETRIEVED
+    from .agent.untrusted_context import SOURCE_TOOL as _UNTRUSTED_SOURCE_TOOL
     from .agent.untrusted_context import SOURCE_WEB as _UNTRUSTED_SOURCE_WEB
     from .agent.untrusted_context import coalesce_user_turns as _coalesce_user_turns
     from .agent.untrusted_context import is_summary_message as _is_summary_block
@@ -471,6 +472,7 @@ except ImportError:
     _is_summary_block = None
     _coalesce_user_turns = None
     _UNTRUSTED_SOURCE_MEMORY = "memory"
+    _UNTRUSTED_SOURCE_TOOL = "tool"
     _UNTRUSTED_SOURCE_WEB = "web"
     _UNTRUSTED_SOURCE_FILE = "file"
     _UNTRUSTED_SOURCE_RETRIEVED = "retrieved"
@@ -561,6 +563,12 @@ try:
     from . import web_sources as _web_sources
 except ImportError:
     _web_sources = None
+
+# What a program worked out for a question, and the line that says what it is for.
+try:
+    from . import worked_answers as _worked_answers
+except ImportError:
+    _worked_answers = None
 
 # What an answer quotes of its project's files, found again by rules.
 try:
@@ -1169,6 +1177,26 @@ class ToolLoop:
     draft: Callable | None = None
 
 
+def standing_context(conversation_id: str | None) -> int:
+    """The context of the last window laid for a conversation, 0 when none was or the onion is off: what its next turn
+    is likely to ask, so a side question before it loads the model once."""
+    try:
+        from .memory.librarian import last_rung
+
+        return int(last_rung(conversation_id)) if conversation_id and _onion_enabled() else 0
+    except Exception:  # noqa: BLE001 - it only spares a load
+        return 0
+
+
+def _worked_part(run: Any, holds: Any = None) -> str | None:
+    """What a turn's window holds of the program that worked its answer out (``worked_answers``): the most of it that
+    ``holds`` says has its room, everything when None. None when there is none, or no envelope to lay it in."""
+    worked = getattr(run, "worked", None)
+    if worked is None or _worked_answers is None or not UNTRUSTED_WRAP_AVAILABLE or _wrap_untrusted is None:
+        return None
+    return worked.laid(holds)
+
+
 def _tool_label(result: Any) -> tuple[list, list]:
     """The label a tool's result carries wherever the journal lays it -- its own turn's transcript, a later tool
     turn's tail: ``tool``, and the lineage entry the withdrawal grammar names a tool's output by
@@ -1389,6 +1417,25 @@ try:
 except ImportError:
     NETWORK_MANAGER_AVAILABLE = False
     _network_manager = None
+
+# The engines of this machine that run a model file themselves: Ollama being away is nothing to them.
+_FILE_ENGINES = ("llama_server", "llama_cpp")
+
+
+def _out_of_reach(model: str) -> bool:
+    """Whether the engine that runs ``model`` cannot be asked: the network's check, which asks Ollama alone, unless
+    another engine of this machine knows the model."""
+    if not NETWORK_MANAGER_AVAILABLE or _network_manager is None or _network_manager.is_online:
+        return False
+    if not (INFERENCE_BACKEND_AVAILABLE and get_backend_registry):
+        return True
+    try:
+        backend = get_backend_registry().resolve_backend(model)
+        return getattr(backend, "name", "") not in _FILE_ENGINES or backend.model_info(model) is None
+    except Exception as e:  # noqa: BLE001 - an engine that cannot be looked up is not within reach
+        logger.debug(f"Engine of {model} not looked up: {e}")
+        return True
+
 
 # What a turn is told when the engine cannot be reached. The offline queue is
 # never given the turn: nothing sends a queued turn again, and its words would
@@ -3264,9 +3311,11 @@ class Executor:
                 backend = get_backend_registry().resolve_backend(model)
                 name = getattr(backend, "name", "")
                 if name == "llama_server":
-                    # The server started here says the room of the file asked, loaded or not; another one, its slots'.
-                    room = getattr(backend, "context_for", None)
-                    given = room(model) if callable(room) else None
+                    # The server started here is started again with the context a turn is admitted at: its bound is what
+                    # the file was made for, never what it starts with. Another one says its slots'.
+                    given = None
+                    for room in (getattr(backend, "context_most", None), getattr(backend, "context_for", None)):
+                        given = room(model) if given is None and callable(room) else given
                     reader = getattr(backend, "slots", None)
                     listing = [{"n_ctx": given}] if type(given) is int else reader() if callable(reader) else []
                     contexts = [entry.get("n_ctx") for entry in listing if isinstance(entry, dict)]
@@ -3351,11 +3400,11 @@ class Executor:
             def count(text: str) -> int:
                 return self._estimate_tokens(text, model)
 
-            def planned(system: tuple, room: int | None) -> Any:
+            def planned(system: tuple, room: int | None, **how: Any) -> Any:
                 return _onion_plan_window(
                     conversation_id, model=model, count=count,
                     system=system, turn=turn, wrap=_wrap_untrusted, tail=list(tail), model_window=room,
-                    messages=messages, withdrawn=_withdrawn_sources(),
+                    messages=messages, withdrawn=_withdrawn_sources(), **how,
                     **({"tools": tuple(tools)} if tools is not None else {}),
                     **({"index": _index} if (_index := _turn_index_for(conversation_id)) is not None else {}),
                 )
@@ -3382,7 +3431,7 @@ class Executor:
                                   figures=getattr(refusal, "figures", ()), plan=plan)
             if stop.is_set():
                 return _OnionTurn("cancelled", plan=plan)
-            if NETWORK_MANAGER_AVAILABLE and _network_manager is not None and not _network_manager.is_online:
+            if _out_of_reach(model):
                 # A queued turn would run again without its tools: a tool turn is refused instead.
                 if tools is not None:
                     return _OnionTurn("refused", motive="offline", plan=plan)
@@ -3409,9 +3458,16 @@ class Executor:
             shorter = within(system, refusal)
             if shorter is not None and num_ctx is not None:
                 # Admitted under the plan's rung, the head had room there only.
-                again = planned(shorter, num_ctx)
+                again = planned(shorter, num_ctx, settle=False)
                 if getattr(again, "refusal", None) is None:
                     plan, shortened = again, True
+                    window = _onion_compose_window(plan, num_ctx=num_ctx)
+                    refusal = getattr(window, "refusal", None)
+            if refusal is not None and num_ctx is not None and num_ctx < plan.rung:
+                # Given less than it asked, what was read for the longer window does not fit: read again for this one.
+                again = planned(system, num_ctx, settle=False)
+                if getattr(again, "refusal", None) is None:
+                    plan = again
                     window = _onion_compose_window(plan, num_ctx=num_ctx)
                     refusal = getattr(window, "refusal", None)
             if refusal is not None:
@@ -4246,9 +4302,25 @@ class Executor:
         _onion_web_items: list[tuple] = []
         _rag_text = ""
         _onion_bound: tuple = (None, None, True, None)
+        _worked_laid: str | None = None
         if _journal:
             _onion_bound = self._onion_model_window(routing.model)
-            _onion_room = _onion_tail_room(_onion_bound[0]) or {}
+            # The project's passages share the room of the kinds this turn is not to bring.
+            _brought = {"rag", *(["web"] if web_search else []), *(["document"] if _attachments else []),
+                        *(["tool"] if _tooled and tool_loop.prior or getattr(run, "worked", None) else [])}
+            _onion_room = _onion_tail_room(_onion_bound[0], brought=_brought) or {}
+            if getattr(run, "worked", None) is not None:
+                # What a program printed is laid whole or not at all: it is cut to half of the sources' room at most,
+                # and the passages to what it leaves.
+                def _weighs(text: str) -> int:
+                    return self._estimate_tokens(
+                        _wrap_untrusted(text, source=_UNTRUSTED_SOURCE_TOOL) + _worked_answers.TOLD + "x" * 400,
+                        routing.model) * 11 // 10
+
+                _half = sum(_onion_room.get(kind, 0) for kind in ("rag", "web", "tool")) // 2
+                _worked_laid = _worked_part(run, lambda text: _weighs(text) <= _half)
+                if _worked_laid is not None:
+                    _onion_room = _onion_tail_room(_onion_bound[0], brought=_brought, whole=_weighs(_worked_laid)) or {}
             # The builder counts four characters a token and no envelope: the
             # room is handed in its units, the envelope and a heavier count set
             # aside, so what it fills fits the share once wrapped.
@@ -4399,6 +4471,21 @@ class Executor:
         if _journal and (_onion_web_items or _told):
             _onion_tail.append({"kind": "web", "items": _onion_web_items or [], "suffix": "\n\n".join(
                 line for line in (_told, _WEB_CITATION if _onion_web_items else "") if line)})
+        # What a program worked out for this question is a tool's output before it, and the line that says what it is for
+        # stands outside its envelope.
+        if not _journal:
+            _worked_laid = _worked_part(run)
+        if _worked_laid is not None:
+            _volatile_parts.append("\n\n" + _wrap_untrusted(_worked_laid, source=_UNTRUSTED_SOURCE_TOOL) + "\n\n"
+                                   + _worked_answers.TOLD)
+            _volatile_labels.append(_tool_label(_worked_laid))
+            if _journal:
+                _onion_tail.append({"kind": "tool", "items": [(_worked_laid, _tool_label(_worked_laid))]})
+                _line = next((part for part in _onion_tail if part["kind"] == "web"), None)
+                if _line is None:
+                    _onion_tail.append({"kind": "web", "items": [], "suffix": _worked_answers.TOLD})
+                else:
+                    _line["suffix"] += "\n\n" + _worked_answers.TOLD
         # A tool turn's earlier calls ride its tail as the journal's tool kind,
         # data among the sources the turn brings: never replayed as calls of
         # this turn.
@@ -4780,7 +4867,9 @@ class Executor:
         )
         # An answer flagged web carries the web kind even when the window
         # let the results go: adding a kind only ever lowers.
-        _answer_context = sorted({*_turn_label[0], *(["web"] if _web_injected else [])})
+        _answer_context = sorted({*_turn_label[0], *(["web"] if _web_injected else []), *(["tool"] if _worked_laid is not None else [])})
+
+        _worked_flags = [*(["tool"] if _worked_laid is not None else []), *(["web"] if _web_injected else [])]
 
         # From here on, ``system_prompt`` is the identity view again: the
         # head plus the relocated tail, the composed context every cache
@@ -4997,7 +5086,7 @@ class Executor:
                             _said = _rows.add_message(
                                 conversation_id, "assistant", cached.response,
                                 model=routing.model,
-                                origin="assistant+web" if _web_injected else "assistant",
+                                origin="+".join(["assistant", *_worked_flags]),
                                 context=_answer_context, lineage=_turn_label[1],
                                 metadata=_kept,
                             )
@@ -5005,7 +5094,7 @@ class Executor:
                             _said = _rows.add_message(
                                 conversation_id, "assistant", cached.response,
                                 model=routing.model,
-                                origin="assistant+web" if _web_injected else "assistant",
+                                origin="+".join(["assistant", *_worked_flags]),
                                 context=_answer_context, lineage=_turn_label[1],
                             )
                         note_stored(_run_results, _asked, _said)
@@ -5038,12 +5127,7 @@ class Executor:
         # Offline check -- if Ollama is unreachable, the turn ends here, said;
         # nothing keeps it for later. The journal read the network before its
         # admission.
-        if (
-            not _journal
-            and NETWORK_MANAGER_AVAILABLE
-            and _network_manager is not None
-            and not _network_manager.is_online
-        ):
+        if not _journal and _out_of_reach(routing.model):
             offline_msg = _OFFLINE_NOTICE
 
             status("[!] Ollama offline -- request not sent")
@@ -5541,13 +5625,19 @@ class Executor:
 
         # The answer's flags and label: a tool turn's carry every request its
         # rounds sent, and the tool flag only when a result was among them.
-        _answer_flags = ["web"] if _web_injected else []
+        _answer_flags = list(_worked_flags)
         _answer_lineage = _turn_label[1]
         if _tool_rounds is not None:
             _answer_context = sorted({*_answer_context, *_tool_rounds.sent_label[0]})
             _answer_lineage = _join_labels([([], _turn_label[1]), _tool_rounds.sent_label])[1]
             if _tool_rounds.sent_results:
                 _answer_flags = sorted({*_answer_flags, "tool"})
+
+        if _worked_laid is not None and full_response and not _thread_error and _ledger_outcome == "completed":
+            _piece = _worked_answers.correction(run.worked, question, full_response)
+            if _piece:
+                full_response += _piece
+                yield _piece
 
         if full_response and not _thread_error and _answered:
             _held = passages_read(_run_results, messages, getattr(run, "passages", None))

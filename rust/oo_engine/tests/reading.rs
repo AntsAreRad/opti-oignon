@@ -11,6 +11,13 @@
 //!  * RD10 -- what a save would take is asked before it is made, through whatever holds the reading: one past the room is never
 //!    made, and room is made first for one that fits.
 //!  * RD11 -- what is kept aside is at most half of what the memory granted leaves beside the text, and 4 GB.
+//!  * RD12 -- a question laid with what is looked up for it, which the next one does not repeat, costs its last message and
+//!    what was said since, no more; and the texts before it stay within reach whatever else is saved.
+//!  * RD13 -- where one save alone has room, it is where the last message begins, unless most of the text is in that message.
+//!  * RD14 -- the places where earlier questions began make room before anything else does: a talk laid with nothing looked
+//!    up costs its last exchange, in any room for two saves.
+//!  * RD15 -- a side question takes the room of the least useful save, never of the one place the next question starts from.
+//!  * RD16 -- a place a few words from the start, or from the other one, is not saved as well.
 //!  * RD5 -- a long reading that is no more wanted ends between two pieces; what was read is not read again.
 use oo_engine::ahead::Ahead;
 use oo_engine::reading::{Reading, Reads, aside};
@@ -165,6 +172,109 @@ fn rd8_many_short_questions_that_start_alike() {
         assert!(awaited == number(&words) && (new || cost.held >= 120), "{turn}: {cost:?}");
     }
     assert_eq!(asked.get(), (22, 0), "readings and saves of the last 22 questions");
+}
+
+/// A conversation of so many words, then a last message: what was looked up for the question, which changes, and the question.
+fn with_looked_up(talk: &[u32], turn: u32, looked: u32) -> Vec<u32> {
+    talk.iter().copied().chain((0..looked).map(|word| if word < 30 * (turn % 3) { word } else { 50_000 + 1000 * turn + word })).chain([7, 7, 7]).collect()
+}
+
+#[test]
+fn rd12_what_is_looked_up_for_a_question_is_all_that_is_read_for_it() {
+    // Room for many saves, then for two of them.
+    for room in [1 << 20, 4 * 2600] {
+        let (mut reading, given) = made(false, (false, false), room);
+        let mut talk: Vec<u32> = (100..1100).collect();
+        for turn in 0..12u32 {
+            let words = with_looked_up(&talk, turn, 200);
+            given.set(0);
+            reading.begins = talk.len();
+            let (awaited, _) = reading.reach(&words, words.len() - 3, &mut |_| true).unwrap().unwrap();
+            assert_eq!(awaited, number(&words));
+            // The last message; and, where the conversation went on, the question and the answer before it.
+            let due = if turn % 2 == 0 { 203 + 40 } else { 203 };
+            assert!(turn == 0 || given.get() <= due, "{room}, turn {turn}: {} words for {due}", given.get());
+            (0..50).for_each(|word| { reading.next(&[9000 + word], 0, 0).unwrap(); });
+            // Asked twice, then it goes on without what was looked up.
+            if turn % 2 == 1 {
+                talk.extend((0..40).map(|word| 20_000 + 100 * turn + word));
+            }
+        }
+    }
+}
+
+#[test]
+fn rd13_the_one_save_there_is_room_for() {
+    for (before, last, due) in [(900, 90, 900), (100, 890, 987)] {
+        let (mut reading, given) = made(false, (false, false), 4 * 1000);
+        let talk: Vec<u32> = (100..100 + before).collect();
+        let words = with_looked_up(&talk, 0, last - 3);
+        reading.begins = talk.len();
+        reading.reach(&words, words.len() - 3, &mut |_| true).unwrap().unwrap();
+        assert_eq!(reading.saved(), 4 * due as usize, "one save");
+        // The next one keeps the whole question where it is not laid otherwise, and the texts before it in any case.
+        let next = [&words[..if due == before { before as usize } else { words.len() - 3 }], &[8; 20]].concat();
+        given.set(0);
+        reading.reach(&next, 0, &mut |_| true).unwrap().unwrap();
+        assert_eq!(given.get(), 20);
+    }
+    // No other text is forgotten for a save that is not made after all.
+    let (mut reading, _) = made(false, (false, false), 4 * 1400);
+    let (other, talk): (Vec<u32>, Vec<u32>) = ((90_000..90_300).collect(), (100..1000).collect());
+    reading.reach(&other, 299, &mut |_| true).unwrap().unwrap();
+    reading.begins = talk.len();
+    reading.reach(&with_looked_up(&talk, 0, 87), 987, &mut |_| true).unwrap().unwrap();
+    assert_eq!(reading.saved(), 4 * (299 + 900));
+}
+
+#[test]
+fn rd14_the_places_of_earlier_turns_make_room_first() {
+    // A long talk, questions laid with nothing, room for a few saves: each turn costs its question and the answer before.
+    for room in [4 * 4000, 4 * 5000, 4 * 7500] {
+        let (mut reading, given) = made(false, (false, false), room);
+        let mut talk: Vec<u32> = (100..1600).collect();
+        for turn in 0..14u32 {
+            let begins = talk.len();
+            talk.extend((0..200).map(|word| 30_000 + 300 * turn + word));
+            given.set(0);
+            reading.begins = begins;
+            reading.reach(&[&talk[..], &[7, 7, 7]].concat(), talk.len(), &mut |_| true).unwrap().unwrap();
+            assert!(turn == 0 || given.get() <= 243 || talk.len() * 2 > room / 4, "{room}, turn {turn}: {} words", given.get());
+            (0..50).for_each(|word| { reading.next(&[9000 + word], 0, 0).unwrap(); });
+            talk.extend((0..40).map(|word| 20_000 + 100 * turn + word));
+        }
+    }
+}
+
+#[test]
+fn rd15_a_side_question_costs_the_least_useful_save() {
+    // Room for the conversation's place, its question, and little else.
+    let (mut reading, given) = made(false, (false, false), 4 * 2600);
+    let mut talk: Vec<u32> = (100..1100).collect();
+    for turn in 0..8u32 {
+        let words = with_looked_up(&talk, turn, 200);
+        given.set(0);
+        reading.begins = talk.len();
+        reading.reach(&words, words.len() - 3, &mut |_| true).unwrap().unwrap();
+        assert!(turn == 0 || given.get() <= 243, "turn {turn}: {} words", given.get());
+        let side: Vec<u32> = (0..600).map(|word| 70_000 + 1000 * turn + word).collect();
+        reading.begins = 40;
+        reading.reach(&side, 590, &mut |_| true).unwrap().unwrap();
+        talk.extend((0..40).map(|word| 20_000 + 100 * turn + word));
+    }
+}
+
+#[test]
+fn rd16_two_places_a_few_words_apart_cost_one_save() {
+    let asked = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+    for (begins, turn, due) in [(4, 300, 1), (290, 300, 1), (200, 300, 2)] {
+        let mut reading = Reading::new(Sum { asked: asked.clone(), ..Sum::default() }, 1 << 20);
+        let words: Vec<u32> = (0..303).collect();
+        asked.set((0, 0));
+        reading.begins = begins;
+        reading.reach(&words, turn, &mut |_| true).unwrap().unwrap();
+        assert_eq!(asked.get().1, due, "{begins}, {turn}");
+    }
 }
 
 #[test]

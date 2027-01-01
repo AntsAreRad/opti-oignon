@@ -722,6 +722,19 @@ def load_config(path=None):
     return config
 
 
+def _run_config(conversation_id):
+    """The configuration of a run over one conversation: where the machine names no model for its librarian, the model
+    the conversation's last turn was sent to, which is there and loaded; the shipped name stands for a conversation
+    no turn of which was counted here."""
+    config = load_config()
+    if _local_onion(_CONFIG)[1] is None:
+        with _lock:
+            model = (_counters.get(conversation_id) or (None, None))[1]
+        if isinstance(model, str) and model.strip():
+            config = replace(config, model=model)
+    return config
+
+
 def onion_enabled(path=None):
     """True only when the file says so and can be read; anything else is off."""
     try:
@@ -822,6 +835,9 @@ class OnionState:
         # The record of the last window a journal laid for the conversation,
         # what the next one is compared with: in memory, never persisted.
         self.journal = None
+        # What the machine last gave a turn that asked more (``_Given``), None once one was given all it asked. In
+        # memory, never persisted.
+        self.most = None
         # What the probe reader read of each turn the turn index's excerpt
         # may show (``probes.Readings``), for the next turn's excerpt: in
         # memory, never persisted; a state read again keeps it (``_current``).
@@ -2230,7 +2246,7 @@ def _curation_burst(conversation_id, *, config=None, summarize=None, gate=None, 
     call of its own has failed, been refused or spent the run, and saves the
     state when a span was read.
     """
-    config = config or load_config()
+    config = config or _run_config(conversation_id)
     said = None
     if summarize is None:
         run = run if run is not None else _Run(config)
@@ -2249,18 +2265,27 @@ def _curation_burst(conversation_id, *, config=None, summarize=None, gate=None, 
         _counted("burst", "model_less")
     # Once a journal laid the conversation, the burst aims at its mark of the Flesh's cap at the conversation's
     # rung, read at the cost the journal lays a turn at; a budget handed in wins.
-    cost, record = None, state.journal
+    cost, record, room = None, state.journal, None
     if budget is None and record is not None and record.burst is not None:
-        from .composer import at_mark
+        from .composer import at_mark, layer_cap
+        from .peels import load_gate
 
         sticky, mark, cost = record.burst
-        budget = at_mark(sticky, mark)
+        budget, room, gate = at_mark(sticky, mark), layer_cap(sticky, "flesh"), gate or load_gate()
     if run is not None:
         run.hold()
     try:
         steps = 0
         while steps < config.max_steps_per_burst:
-            outcome = curate(state, summarize, gate=gate, budget=budget, ladder=ladder, reask=reask, cost=cost)
+            span = gate
+            if room is not None:
+                # The newest exchange stays past the mark while the cap itself holds it: what was just said is what
+                # the next question is about.
+                costs = [cost(turn) for turn in state.flesh.turns()]
+                if len(costs) <= 2 and sum(costs) <= room:
+                    break
+                span = _sparing(gate, costs, room)
+            outcome = curate(state, summarize, gate=span, budget=budget, ladder=ladder, reask=reask, cost=cost)
             summarize, reask = broken(outcome, summarize, reask)
             if not outcome.evicted:
                 break
@@ -2808,23 +2833,64 @@ def _reduced_documents(pieces, room, counted, wrap, query):
     return tuple(merged), documents, tuple(excerpts)
 
 
-def _shown_again(state, before, sticky, shares, counted, wrap):
+# What is kept bare of each end of a long message laid again in excerpts, in characters at most: what it asks is there.
+_ENDS = 800
+
+
+def _words_again(pieces, room, counted, wrap, question):
+    """A turn's pieces with the longest of the user's own words reduced to what ``room`` holds of the turn: both its
+    ends as written, and between them the excerpts the current ``question`` finds best, as data. None when the turn
+    holds ``room`` as it is, or when its words are not what is long."""
+    from .composer import _part, _rendered
+    from .peels import anchor_ranker, choose_excerpts, excerpt_body, excerpt_line
+
+    def cost(laid):
+        return sum(_part("tail", text, "tail", counted)[2] for _kind, text in _rendered(laid, wrap))
+
+    words = [place for place, (kind, _text) in enumerate(pieces) if kind != "file"]
+    if not words or cost(pieces) <= room:
+        return None
+    place = max(words, key=lambda at: len(pieces[at][1]))
+    text = pieces[place][1]
+    ends = min(_ENDS, room * 3 // 8)
+    if len(text) < 4 * ends:
+        return None
+    opened = max(text.rfind("\n", 0, ends), text.rfind(" ", 0, ends)) + 1 or ends
+    closed = text.find(" ", len(text) - ends) + 1 or len(text) - ends
+    middle = text[opened:closed]
+
+    def laid(chosen, parts):
+        shown = excerpt_line("this message", len(chosen), len(parts)) + "\n" + excerpt_body(middle, parts, chosen)
+        return (*pieces[:place], ("bare", text[:opened]), ("file", shown), ("bare", text[closed:]), *pieces[place + 1:])
+
+    chosen, parts, _fell = choose_excerpts(middle, question, lambda chosen, parts: cost(laid(chosen, parts)) <= room,
+                                           anchor_ranker())
+    return laid(chosen, parts)
+
+
+def _shown_again(state, before, sticky, shares, counted, wrap, mark=None, question=""):
     """The user turns the mirror took into the Flesh without the form they were shown in -- a process that restarted
     between their plan and their mirror, or a conversation older than 279b -- whose text documents pass what the
     conversation's own rung lends them: reduced by the same rule, at that rung, the room of a turn that brings no
-    retrieval, no web and no tool, by their own words typed. Held under the state's lock."""
+    retrieval, no web and no tool, by their own words typed. Where a conversation may grow, ``sticky`` is the longest
+    window it may have and ``mark`` the burst's: the room is the one a turn's documents have there, alone -- and the
+    user's own words past it are laid in excerpts too, chosen by the current ``question`` (``_words_again``): laid
+    whole for their own turn, they would otherwise leave with their answer at the next. Held under the state's
+    lock."""
     from .composer import TAIL_KINDS
 
-    room = int((shares.get("document", 0) + sum(shares.get(kind, 0) for kind in TAIL_KINDS[1:])) * sticky.tail)
+    share = shares.get("document", 0) + sum(shares.get(kind, 0) for kind in TAIL_KINDS[1:])
+    room = int(share * sticky.tail) if mark is None else _document_room(sticky, share, mark, 0, 0)
     for turn in state.flesh.turns():
         if str(turn.get("turn_id", "")) in before or turn.get("role") != "user" or "shown" in turn:
             continue
         pieces = _turn_pieces(turn)
-        if not any(kind == "file" for kind, _text in pieces):
-            continue
-        reduced, _documents, excerpts = _reduced_documents(pieces, room, counted, wrap, _typed_words(turn))
-        if excerpts:
-            state.flesh.show(turn.get("turn_id"), [[kind, piece] for kind, piece in reduced])
+        reduced, excerpts = pieces, ()
+        if any(kind == "file" for kind, _text in pieces):
+            reduced, _documents, excerpts = _reduced_documents(pieces, room, counted, wrap, _typed_words(turn))
+        again = _words_again(reduced, room, counted, wrap, question) if mark is not None else None
+        if excerpts or again is not None:
+            state.flesh.show(turn.get("turn_id"), [[kind, piece] for kind, piece in again or reduced])
 
 
 def _index_turns(state, asked, lineage):
@@ -2966,6 +3032,19 @@ def _index_excerpt(state, asked, memory, cap, lineage, counted):
     return None
 
 
+def _document_room(budget, share, mark, charge, before):
+    """What a turn's documents may take at ``budget``'s rung: ``share`` of the tail's cap, and what ``before`` tokens of
+    conversation leave of the Flesh's -- but no more than the Flesh keeps of them at the next turn, under the burst's
+    mark, with room for the answer: a document laid whole once and gone at the next question helps no one."""
+    own = int(share * budget.tail)
+    kept = int(mark * budget.flesh) - _BESIDE_A_DOCUMENT
+    return max(own, min(own + max(budget.flesh - charge - before, 0), kept))
+
+
+# What the Flesh keeps free beside a document it lends its room to, in tokens: the words with it and the answer.
+_BESIDE_A_DOCUMENT = 1024
+
+
 def _documents_rung(asked, system, pinned, charge, shares, counted, held):
     """``((rung, refusal), turn, documents, document share, kinds borrowed, excerpts)`` for a turn and its
     documents (279b).
@@ -2983,7 +3062,13 @@ def _documents_rung(asked, system, pinned, charge, shares, counted, held):
     rung holds is refused as before: images over every rung are still
     refused ``document``. The kinds whose shares the documents borrow are
     the memory's as if the turn brought them: it borrows none of them
-    again. Not measured.
+    again.
+
+    Where a conversation may grow (``asked.reach``), what the user hands over
+    is not cut while there is room for it: its documents also take what the
+    conversation leaves of the Flesh's room (``_document_room``), at the first
+    rung up to that one that holds them whole. They are reduced only past the
+    last, to what it lends.
     """
     from .composer import _CORE_HEADER, TAIL_KINDS, _defang, _part, at_rung, prompt_cap
 
@@ -3018,6 +3103,24 @@ def _documents_rung(asked, system, pinned, charge, shares, counted, held):
         cap = prompt_cap(budget, rung - at_rung(tool_room, rung, asked.budgets.home), margin, floor)
         room = min(room, cap - (system + core + asked.words + charge + asked.tools + overhead))
     pieces, label = asked.turn
+    if asked.reach:
+        root, text = pinned
+        core = _part("core", f"{_CORE_HEADER.format(root=str(root)[:16])}\n{_defang(text)}", "core", counted)[2] \
+            if str(text) else 0
+        never = system + core + asked.words + charge + asked.tools + asked.journal.message_overhead * 2
+        for step, table in asked.budgets.tables:
+            if step < rung or step > max(rung, asked.reach):
+                continue
+            kept_back = at_rung(held[0], step, asked.budgets.home) if held is not None else 0
+            cap = prompt_cap(table, step - kept_back, asked.journal.margin, asked.journal.answer_floor)
+            lent = min(_document_room(table, share, asked.journal.burst_mark, charge + asked.tools, asked.said_before),
+                       cap - never - table.receipts - min(asked.said_before, table.flesh))
+            if lent > room or step > rung:
+                rung, budget, room = step, table, max(room, lent)
+            if asked.documents <= room:
+                break
+        # A share of the tail's cap, past the whole of it when the Flesh lends: the composer reads it back.
+        share = max(share, (room + 0.5) / budget.tail) if budget.tail else share
     reduced, documents, excerpts = _reduced_documents(pieces, max(room, 0), counted, asked.wrap, asked.typed)
     return (rung_of(documents, only=rung, document_share=share), (reduced, label), documents, share, borrowed,
             excerpts)
@@ -3031,7 +3134,7 @@ def _digest_text(*parts):
 
 def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), model_window=None, messages=None,
                 withdrawn=(), recalled=(), config=None, budgets=None, journal=None, ladder=None, gate=None, tools=(),
-                index=None):
+                index=None, settle=True):
     """Plan the turn's window before it is admitted: the rung to ask the governor for, or why none. Never raises.
 
     ``count`` is the counter of the turn, for ``model``: every part is
@@ -3078,7 +3181,8 @@ def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), m
     sources the turn brings, a
     sequence of mappings, each ``{"kind": "rag", "items": [(text, label),
     ...]}`` or ``{"kind": "web", "items": [...], "suffix": sentence}``, the
-    suffix the bare sentence laid after the web's envelope (its citation),
+    suffix the bare sentence laid after the web's envelope (its citation), or
+    after the last of the turn's other sources where it brings no web item,
     or ``{"kind": "tool", "items": [...]}``, the calls a tool turn's earlier
     turns made, newest first, each one item; ``label`` is ``(context,
     lineage)``, two sequences of strings, or None for the kind's own
@@ -3095,6 +3199,10 @@ def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), m
     every rung within the model's window, as is a text that is no string or
     an empty one. Its window is composed holding back the journal's
     ``tool_room`` for the transcript its rounds append.
+
+    ``settle`` False plans the turn again for a context it was given short:
+    nothing is evicted for one turn's shortage, the overflow is laid over a
+    shadow.
     """
     try:
         from .composer import BudgetError
@@ -3105,7 +3213,7 @@ def plan_window(conversation_id, *, model, count, system, turn, wrap, tail=(), m
     try:
         plan = _plan(conversation_id, model=model, count=count, system=system, turn=turn, wrap=wrap, tail=tail,
                      model_window=model_window, messages=messages, withdrawn=withdrawn, recalled=recalled,
-                     index=index,
+                     index=index, settle=settle,
                      config=config, budgets=budgets, journal=journal, ladder=ladder, gate=gate, tools=tools)
     except BudgetError as exc:
         plan = Plan(refusal=_refusal_of(exc))
@@ -3148,8 +3256,16 @@ def _tail_sources(tail):
 
 
 def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_window, messages, withdrawn, recalled,
-          config, budgets, journal, ladder, gate, tools=(), index=None):
-    from .composer import _part, _rendered, _whole, load_budgets, load_journal
+          config, budgets, journal, ladder, gate, tools=(), index=None, settle=True):
+    from .composer import (
+        _part,
+        _rendered,
+        _whole,
+        load_budgets,
+        load_journal,
+        standing,
+        turn_tables,
+    )
     from .peels import CUT, join_labels, load_gate, load_ladder, turn_label
 
     # Read once: an iterator handed over is read whole, then by both the test of an empty conversation and the mirror.
@@ -3203,30 +3319,54 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
     # whatever the state still mirrors: the mirror's own test, and the mirror leaves the state as it is.
     unheld = messages is not None and not any(
         isinstance(m, dict) and str(m.get("content", "") or "").strip() for m in messages)
+    spoken = _part("turn", words, "turn", counted)[2] if words else 0
+    # What the user writes comes first: past its cap it takes the room of what was said before.
+    by_turn, laid_by = turn_tables(budgets, spoken, model_window, journal.margin, journal.answer_floor)
     asked = _Asked(
         system=tuple(str(text) for text in system if str(text)),
         turn=(pieces, tuple(tuple(part) for part in label)),
         question=current["text"],
-        words=_part("turn", words, "turn", counted)[2] if words else 0, images=images,
+        words=spoken, images=images,
         documents=sum(_part("tail", text, "tail", counted)[2] for kind, text in rendered if kind == "file"),
         withdrawn=frozenset(withdrawn or ()), recalled=tuple(recalled or ()), model_window=model_window,
-        counted=counted, wrap=wrap, budgets=budgets, journal=journal, ladder=ladder, unheld=unheld,
+        counted=counted, wrap=wrap, budgets=by_turn, journal=journal, ladder=ladder, unheld=unheld,
         tooled=bool(schemas), tools=max((_part("tools", text, "tools", counted)[2] for text in schemas), default=0),
         gate=gate, brought=frozenset(source[0] for source in sources), typed=_typed_words(current), index=index,
     )
     cost = _turn_cost(counted, wrap, journal.message_overhead)
     sticky = _sticky(budgets, model_window)
+    reach, grows = sticky, sticky is not None and budgets.grow > budgets.home
     caught = (0, 0)
     if state is None:
-        read = _read(None, asked)
+        read = _read(None, replace(asked, reach=_reach(budgets, model_window).window) if grows else asked)
     else:
         with state.lock:
             before = {str(turn.get("turn_id", "")) for turn in state.flesh.turns()}
             mirrored = state.mirror(messages) if messages else 0
+            most = _most(state, model) if grows else None
             if mirrored and sticky is not None:
-                _shown_again(state, before, sticky, journal.shares(), counted, wrap)
-            if sticky is not None and not unheld:
-                caught = _catch_up_if_free(state, sticky, cost, journal, gate, ladder)
+                _shown_again(state, before, _reach(budgets, model_window) if grows else sticky,
+                             journal.shares(), counted, wrap, journal.burst_mark if grows else None,
+                             current["text"])
+            if sticky is not None:
+                # The window grows with the conversation before the conversation is cut to the window.
+                reach = _reach(budgets, model_window, most)
+                if not unheld and reach.window > sticky.window:
+                    rung = standing(by_turn, sum(cost(turn) for turn in state.flesh.turns()), reach.window, journal,
+                                    fixed=sum(_part("system", text, "system", counted)[2] for text in asked.system)
+                                    + spoken + asked.documents, charge=images * journal.image_tokens + asked.tools,
+                                    tool_room=journal.tool_room if asked.tooled else 0)
+                    sticky = budgets.at(rung)
+                    asked = replace(asked, budgets=replace(by_turn, stand=rung))
+            if sticky is not None and not unheld and settle:
+                # What the machine gave less of is laid over a shadow, and left to the burst: a turn evicts only what
+                # the longest window of this model could not hold.
+                caught = _catch_up_if_free(state, _reach(budgets, model_window) if grows else sticky, cost, journal,
+                                           gate, ladder)
+            if grows and not unheld:
+                asked = replace(asked, said_before=sum(cost(turn) for turn in state.flesh.turns()))
+            if grows:
+                asked = replace(asked, reach=reach.window)
             read = _read(state, asked)
             if not isinstance(read, Refusal) and read["excerpts"]:
                 state.note_shown(current["text"], read["turn"][0])
@@ -3246,8 +3386,8 @@ def _plan(conversation_id, *, model, count, system, turn, wrap, tail, model_wind
         laid_turns=read["laid_turns"],
         tail=tuple(read["memory"]) + tuple(sources), trimmed=read["trimmed"], copies=read["copies"], turn=read["turn"],
         causes=read["causes"],
-        raw=read["raw"], budgets=budgets, digests=read["digests"], gate=gate, ladder=ladder, cost=cost,
-        sticky=sticky, mark=journal.burst_mark, catch_up=(journal.catch_up_reach, journal.catch_up_steps),
+        raw=read["raw"], budgets=laid_by, digests=read["digests"], gate=gate, ladder=ladder, cost=cost,
+        sticky=reach, mark=journal.burst_mark, catch_up=(journal.catch_up_reach, journal.catch_up_steps),
         lineage=read["lineage"], withdrawn=asked.withdrawn, tooled=asked.tooled, tools=asked.tools,
         tool_room=journal.tool_room if asked.tooled else 0, result_cap=journal.tool_result_cap if asked.tooled else 0,
         document_share=read["document_share"], borrowed=read["borrowed"]))
@@ -3283,6 +3423,10 @@ class _Asked:
     # The turn index (block 280): called with the words typed, the seeds in rank order and each part's day; None, no
     # excerpt.
     index: object = None
+    # The longest window the conversation may grow to, and what its Flesh counts: what lends a turn's documents room.
+    # 0 where a conversation stays at home: they are held to their share.
+    reach: int = 0
+    said_before: int = 0
 
 
 def _read(state, asked):
@@ -3443,8 +3587,8 @@ def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents,
           defang, tools=0, held=None, only=None, document_share=None):
     """The rung a turn is planned at, or the refusal of the first layer no rung within the model's window holds.
 
-    The sticky rung is the largest within ``home_rung`` and the model's
-    window; a larger one only when the system prompt, the Core, the turn's
+    The sticky rung is the largest within the one the conversation stands at
+    (``home_rung`` until it grows) and the model's window; a larger one only when the system prompt, the Core, the turn's
     words or its documents need it, or its images when even the whole
     Flesh cap cannot hold their charge, or a tool turn's schemas when even
     what the images leave of it cannot hold theirs, or -- ``held``, a tool
@@ -3461,7 +3605,7 @@ def _rung(budgets, model_window, system_tokens, pinned, words_tokens, documents,
     """
     from .composer import _part, at_rung, over_cap, prompt_cap
 
-    bound = min(budgets.home, model_window) if model_window else budgets.home
+    bound = min(budgets.stand or budgets.home, model_window or budgets.stand or budgets.home)
     sticky = [rung for rung in budgets.rungs if rung <= bound]
     if not sticky:
         return 0, Refusal("model", (model_window,) if type(model_window) is int else ())
@@ -3510,6 +3654,64 @@ def _sticky(budgets, model_window):
     bound = min(budgets.home, model_window) if model_window else budgets.home
     rungs = [rung for rung in budgets.rungs if rung <= bound]
     return budgets.at(rungs[-1]) if rungs else None
+
+
+@dataclass
+class _Given:
+    """What the machine gave a turn that asked more: the model, the rung, how many turns in a row, and the plans held
+    to it since. One turn given less is the machine busy for a moment, and changes nothing for the next; a second in
+    a row is what it has to give, held to until ``_ASK_AGAIN`` turns have passed."""
+
+    model: str
+    rung: int
+    times: int = 1
+    held: int = 0
+
+
+_ASK_AGAIN = 8
+
+
+def _most(state, model):
+    """The rung this turn is not to ask past, None when nothing says so; held under the state's lock."""
+    given = state.most
+    if given is None or given.model != model or given.times < 2 or given.held >= _ASK_AGAIN:
+        return None
+    given.held += 1
+    return given.rung
+
+
+def _note_given(state, model, asked, rung):
+    """What the machine gave, kept with the state, under its lock."""
+    given = state.most
+    if rung < asked:
+        again = given is not None and given.model == model
+        state.most = _Given(model, rung, given.times + 1 if again else 1)
+    elif given is not None and given.model == model and rung > given.rung:
+        state.most = None
+
+
+def last_rung(conversation_id):
+    """The rung of the last window laid for a conversation, 0 when none was: what its next turn will ask at least."""
+    with _lock:
+        state = _states.get(conversation_id)
+    record = state.journal if state is not None else None
+    return record.rung if record is not None else 0
+
+
+def _reach(budgets, model_window, most=None):
+    """The budget of the longest window a conversation may grow to: ``grow_rung``, within the model's window and what
+    the machine last gave when it gave less than asked (``most``), and never under ``home_rung``."""
+    grow = max(budgets.home, budgets.grow if most is None else min(budgets.grow, most))
+    return _sticky(replace(budgets, home=grow), model_window)
+
+
+def _sparing(gate, costs, cap):
+    """``gate`` with a span that stops short of the newest exchange -- the last message and its answer -- when older
+    turns can leave in its place and ``cap`` holds it: a question on what was just said finds it in the window."""
+    older = len(costs) - 2
+    if older < 1 or older >= int(gate.span_turns) or sum(costs[-2:]) > cap:
+        return gate
+    return replace(gate, span_turns=older)
 
 
 def _catch_up_if_free(state, sticky, cost, journal, gate, ladder):
@@ -3569,14 +3771,14 @@ def _catch_up(state, sticky, cost, journal, gate, ladder):
         state.flesh.evict_span(n, state.cellar, state.ledger, kind="bare")
         total, costs, bare = total - sum(costs[:n]), costs[n:], bare + 1
     while total > cap and costs and steps < journal.catch_up_steps:
-        outcome = curate(state, None, gate=gate, budget=sticky, ladder=ladder, cost=cost)
+        outcome = curate(state, None, gate=_sparing(gate, costs, cap), budget=sticky, ladder=ladder, cost=cost)
         if not outcome.evicted:
             break
         steps += 1
         gone = len(costs) - len(state.flesh.turns())
         total, costs = total - sum(costs[:gone]), costs[gone:]
     while total > cap and costs:
-        n = min(span, len(costs))
+        n = min(span, len(costs), int(_sparing(gate, costs, cap).span_turns))
         state.flesh.evict_span(n, state.cellar, state.ledger, kind="bare")
         total, costs, bare = total - sum(costs[:n]), costs[n:], bare + 1
     return bare, steps
@@ -3605,14 +3807,14 @@ def _shadow(turns, room, cost, gate, ladder, reach, most):
         total, costs = total - sum(costs[:n]), costs[n:]
     while total > room and costs and steps < most:
         outcome = advance(flesh=shadow.flesh, cellar=shadow.cellar, ledger=shadow.ledger, tree=shadow.tree,
-                          gate=gate, ladder=ladder)
+                          gate=_sparing(gate, costs, room), ladder=ladder)
         steps += 1
         if not outcome.evicted:
             break
         gone = len(costs) - len(shadow.flesh.turns())
         total, costs = total - sum(costs[:gone]), costs[gone:]
     while total > room and costs:
-        n = min(span, len(costs))
+        n = min(span, len(costs), int(_sparing(gate, costs, room).span_turns))
         shadow.flesh.evict_span(n, shadow.cellar, shadow.ledger, kind="bare")
         total, costs = total - sum(costs[:n]), costs[n:]
     return shadow
@@ -3665,13 +3867,15 @@ def _shadowed(held, costs, room):
     return turns, fold, peels, fold_cost(fold, held.wrap, held.count) if fold is not None else 0
 
 
-def tail_room(model_window=None, *, budgets=None, journal=None):
+def tail_room(model_window=None, *, budgets=None, journal=None, brought=(), whole=0):
     """What each kind of source a turn brings may take, in tokens, at the conversation's own rung -- the largest
     within ``home_rung`` and the model's window -- by kind (``memory``, ``rag``, ``web``, ``tool``, ``document``):
     the caps a window cuts them to, so a caller fetches no more than fits -- for the memory its own share, which it
-    may pass on room the turn's other kinds, the region and the parts laid whole leave (``memory_cap``). Empty when
-    no rung is within the model's window or a configuration does not read. Never raises."""
-    from .composer import layer_cap, load_budgets, load_journal
+    may pass on room the turn's other kinds, the region and the parts laid whole leave (``memory_cap``). ``brought``
+    is the kinds the turn may bring, which share what the others leave (``source_shares``), ``whole`` the tokens of a
+    tool's item that is laid whole or not at all. Empty when no rung is
+    within the model's window or a configuration does not read. Never raises."""
+    from .composer import layer_cap, load_budgets, load_journal, source_shares
 
     try:
         budgets = budgets or load_budgets()
@@ -3680,7 +3884,8 @@ def tail_room(model_window=None, *, budgets=None, journal=None):
         if sticky is None:
             return {}
         tail = layer_cap(sticky, "tail")
-        return {kind: int(share * tail) for kind, share in journal.shares().items()}
+        return {kind: int(share * tail) for kind, share in source_shares(
+            journal.shares(), brought, whole=whole / tail if tail > 0 else 0).items()}
     except Exception:  # noqa: BLE001 - a room that cannot be read is none
         return {}
 
@@ -3791,6 +3996,14 @@ def _compose_window(plan, num_ctx):
         _counted("journal", "descent")
     else:
         sent, rung = num_ctx, held.rung
+    settled = False
+    if held.conversation:
+        with _lock:
+            state = _states.get(held.conversation)
+        if state is not None:
+            with state.lock:
+                _note_given(state, held.model, held.rung, rung)
+                settled = state.most is not None and state.most.times > 1
     budget = held.budgets.at(rung)
     # A tool turn holds back its transcript's room at composition, at the rung it is composed under: the window is
     # laid under the count that leaves the room and the answer's floor past the margin, the Flesh giving first.
@@ -3830,14 +4043,24 @@ def _compose_window(plan, num_ctx):
         chain = hashlib.sha256(bytes.fromhex(prev.chain)
                                + hashlib.sha256(data[prev.stable_end:journal.stable_end]).digest()).hexdigest()
         epoch = prev.epoch
+    descended = num_ctx is not None and num_ctx < plan._held.rung
+    if descended and settled and held.sticky is not None and held.sticky.window > max(rung, held.budgets.home):
+        # Given less than it asked, and not for the first time: the burst brings the Flesh within what was given.
+        held = replace(held, sticky=held.budgets.at(max(rung, held.budgets.home)))
     burst = (held.sticky, held.mark, held.cost) if held.sticky is not None else None
     if burst is not None and held.tooled:
         # A tool turn's record names the Flesh room its schemas and its transcript's room leave -- the Flesh's cap
         # less the turn's charges, held to what the cap leaves it beside every other part laid -- so the burst
         # evicts ahead of it, and the next tool turn need not lay a shadow.
         # The room the memory borrowed is no part of what the cap leaves the Flesh: it gives way before it.
-        left = min(layer_cap(budget, "flesh", held.images * held.image_tokens + held.tools),
-                   cap - (journal.tokens - dict(journal.layers)["flesh"] - journal.lent))
+        # A conversation that may still grow is held to the room it would have once grown.
+        ahead, room_cap = budget, cap
+        if held.sticky.window > rung:
+            ahead = held.sticky
+            room_cap = prompt_cap(ahead, ahead.window - at_rung(held.tool_room, ahead.window, held.budgets.home),
+                                  held.margin, held.floor)
+        left = min(layer_cap(ahead, "flesh", held.images * held.image_tokens + held.tools),
+                   room_cap - (journal.tokens - dict(journal.layers)["flesh"] - journal.lent))
         burst = (replace(held.sticky, flesh=max(min(held.sticky.flesh, left), 0)), held.mark, held.cost)
     record = _JournalRecord(model=held.model, rung=held.rung, pieces=pieces, stable_end=journal.stable_end,
                             chain=chain, epoch=epoch, causes=held.causes, burst=burst)
@@ -4475,7 +4698,7 @@ def close_onion(conversation_id, *, config=None, summarize=None, gate=None, ladd
     """
     from .peels import advance, load_gate, load_ladder
 
-    config = config or load_config()
+    config = config or _run_config(conversation_id)
     state = _existing_state(conversation_id, config)
     if state is None:
         raise LibrarianError(f"conversation {conversation_id!r} has no onion state: nothing to close")

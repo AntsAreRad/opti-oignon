@@ -97,6 +97,18 @@ The pipeline is shown in the response header. The pipelines themselves
 are managed in the chat's **Pipelines** panel.
 
 
+## Questions with something to compute
+
+Models count badly, small ones most of all. When a message gives figures
+and asks for a result, the model first writes a short program from them;
+it runs in a sandbox with no network and none of your files, and the
+answer is written with its output in view. The card **Worked out by a
+program** shows the program and what it printed. If the answer still
+gives other figures, what was printed is added under it. This adds a
+few seconds to such a question, and none to the others; turn it off with
+**Work answers out with a program** in Preferences, under Chats.
+
+
 ## Smart routing
 
 The smart router selects which model handles each query. It considers:
@@ -227,6 +239,14 @@ comes back from it. A fact that store kept out of service lands in the
 trash, unless that store also kept it in service, or you confirmed it as
 yours since.
 
+
+Within a conversation, the onion memory keeps the thread. What was said
+stays word for word in the model's window while there is room, and the
+window grows with the conversation, up to 32768 tokens; past that, the
+oldest turns are summed up, and looked up again when a question needs
+them. A document you attach or paste is given whole when it fits, and so
+is a long message; past that, the model is shown the parts your question
+is about, and told so. To turn it off, write `onion: {enabled: false}` in `opti_oignon/config/local.yaml`.
 
 ## Conversation branches
 

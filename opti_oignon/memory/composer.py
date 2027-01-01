@@ -192,12 +192,15 @@ class Budget:
 
 @dataclass(frozen=True)
 class Budgets:
-    """One budget per rung of the context ladder, one reserve for all, and the rung whose table a caller that
-    names none composes under."""
+    """One budget per rung of the context ladder, one reserve for all, the rung whose table a caller that names
+    none composes under, where a conversation starts (``home``), the last one it may grow to (``grow``; 0 when it
+    stays at home), and the one it stands at (``stand``; 0 for home)."""
 
     reserve: int
     home: int
     tables: tuple
+    grow: int = 0
+    stand: int = 0
 
     @property
     def rungs(self):
@@ -459,9 +462,12 @@ def load_budgets(path=None, *, governor_path=None):
     home = raw.get("home_rung")
     if not (_whole(home) and home in rows and (ladder is None or home in ladder)):
         errors.append(f"home_rung {home!r} is no rung with a table")
+    grow = raw.get("grow_rung", home)
+    if not (_whole(grow) and grow in rows and (ladder is None or grow in ladder) and _whole(home) and grow >= home):
+        errors.append(f"grow_rung {grow!r} is no rung with a table at or past home_rung")
     if errors:
         raise BudgetError("; ".join(errors), motive="config")
-    return Budgets(reserve=reserve, home=home, tables=tuple(ordered))
+    return Budgets(reserve=reserve, home=home, tables=tuple(ordered), grow=grow)
 
 
 def load_budget(path=None, *, rung=None, governor_path=None):
@@ -787,9 +793,31 @@ def idle_room(budget, system, pinned, turn, count, wrap):
             + max(0, budget.turn - (_part("turn", words, "turn", count)[2] if words else 0)))
 
 
+def source_shares(shares, brought, borrowed=(), whole=0.0):
+    """The share of the tail's cap each kind of source may take in a turn that brings ``brought`` (of ``rag``, ``web``,
+    ``tool`` and ``document``): its own, and its part, in the proportion of theirs, of the shares of the kinds the turn
+    brings nothing of. A share held for what is not there would only cut what is. The documents keep to theirs, and
+    where they borrowed the others' themselves (``borrowed``, 279b) nothing is left to lend. ``whole`` is the share the
+    first of the tool's items needs, laid whole or not at all: where its own is less it takes the rest of the web's and
+    the passages', which are cut to what they have, up to half of all three."""
+    kinds = [kind for kind in TAIL_KINDS[1:] if kind in brought]
+    own = sum(shares.get(kind, 0) for kind in kinds)
+    if borrowed or not own > 0:
+        return dict(shares)
+    free = sum(shares.get(kind, 0) for kind in (*TAIL_KINDS[1:], "document") if kind not in brought)
+    given = {**shares, **{kind: shares.get(kind, 0) * (1 + free / own) for kind in kinds}}
+    others = sum(given[kind] for kind in kinds if kind != "tool")
+    if "tool" in kinds and others > 0 and whole > given["tool"]:
+        taken = min(whole, max((given["tool"] + others) / 2, given["tool"])) - given["tool"]
+        given.update({kind: given[kind] * (1 - taken / others) for kind in kinds if kind != "tool"})
+        given["tool"] += taken
+    return given
+
+
 def memory_cap(budget, shares, brought, region_tokens, idle=0):
     """``(own, whole)``: the memory's caps in the tail. ``own`` is its share of the tail's cap; ``whole`` adds the
-    shares of the kinds after it the turn brings nothing of (``brought``, the kinds it brings), the room the
+    shares of the kinds after it in a turn that brings none of them (``brought``, the kinds it brings; where it brings
+    one, the others' shares are that one's, ``source_shares``), the room the
     region leaves of the peels' cap (``region_tokens``, what the region lays) and the room the parts a window lays
     whole leave of theirs (``idle``, ``idle_room``). Both none when its own share or the tail's cap is none: a
     configuration that gives the memory no room keeps it out.
@@ -805,7 +833,7 @@ def memory_cap(budget, shares, brought, region_tokens, idle=0):
     if not (shares.get("memory", 0) > 0 and budget.tail > 0):
         return 0, 0
     own = int(shares["memory"] * budget.tail)
-    lent = sum(shares.get(kind, 0) for kind in TAIL_KINDS[1:] if kind not in brought)
+    lent = 0 if brought else sum(shares.get(kind, 0) for kind in TAIL_KINDS[1:])
     return own, int((shares["memory"] + lent) * budget.tail) + max(0, budget.peels - region_tokens) + max(0, idle)
 
 
@@ -1073,8 +1101,9 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
     label, the memory framed as data, an item of it saying where it stands
     in time, a sixth part, laid in that order) -- memory, retrieval, web, a tool
     turn's earlier calls, each cut to whole items within its share of the
-    tail's cap (``shares``), the memory's holding the shares of the other
-    kinds the turn brings nothing of, the room the region leaves of the
+    tail's cap (``shares``, and its part of those of the kinds the turn
+    brings nothing of, ``source_shares``), the memory's holding them all in
+    a turn that brings none, the room the region leaves of the
     peels' cap and the room the system prompt, the Core and the turn leave
     of theirs (``memory_cap``, ``idle_room``), the tail's cap raised by the
     last two -- what it lays past its own share is
@@ -1204,7 +1233,6 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
         text = laid.joined(str(role), turn_text(pieces, wrap))
         flesh_parts.append((text, f"flesh:{key}", counted("flesh", text) + overhead))
         laid.enter(str(role), [("flesh", str(key), text, "")], [label])
-    tail_text, tail_tokens, tail_labels = [], 0, []
     by_kind = {kind: [item for item in tail if item[0] == kind] for kind in TAIL_KINDS + ("citation",)}
     own, whole = memory_cap(budget, shares, {kind for kind in TAIL_KINDS[1:] if by_kind[kind]} | set(borrowed),
                             sum(peel_tokens),
@@ -1212,32 +1240,54 @@ def compose_journal(*, system, pinned, region, digest, flesh, tail, turn, budget
     # The memory borrows what ``lend`` allows of the room past its own share, all of it when None; under a tail's
     # room -- a window past its cap with none borrowed (``_laid``) -- none.
     room = own if tail_room is not None else whole if lend is None else min(whole, own + max(lend, 0))
-    lent = 0
-    for kind in TAIL_KINDS:
-        cap = room if kind == "memory" else int(shares.get(kind, 0) * budget.tail)
-        if tail_room is not None:
-            cap = min(cap, max(tail_room - tail_tokens, 0))
-        seed = ()
-        if kind == "memory" and fold_item is not None:
-            # The fold first, never cut, on the room its eviction freed: the share holds what follows it.
-            seed = ((fold_item, fold[4]),)
-            cap = cap + charge if tail_room is None else min(cap + charge, tail_room)
-        citation = _bare(by_kind["citation"][0][2]) if kind == "web" and by_kind["citation"] else ""
-        taken, kept, placed, dropped = fit_kind(kind, by_kind[kind], cap, wrap, lambda text: counted("tail", text),
-                                               seed=seed, citation=citation)
-        if kind == "memory" and placed:
-            lent = max(0, counted("tail", placed) - own - charge)
-        if kind == "memory":
-            # A copy of a peel the region lays or of a turn the Flesh lays, left out of the tail, is not cut: the
-            # window shows it already.
-            shown = {provenance for _key, _text, provenance, _label in held}
-            shown |= {f"flesh:{key}" for key, _role, _pieces, _label in flesh}
-            dropped = sum(1 for index, item in enumerate(by_kind[kind]) if index not in taken and item[1] not in shown)
-        cut[kind] = dropped
-        if placed:
-            tail_text.append((kind, placed))
-            tail_tokens += counted("tail", placed)
-            tail_labels.extend(label for _item, label in kept if label is not None)
+    # The line that says how to use the sources closes the web's, or the last kind the turn brings where it brings none
+    # of those: a turn on a project's passages alone is told how to cite them too.
+    closers = [kind for kind in ("web", *(kind for kind in reversed(TAIL_KINDS[1:]) if kind != "web")) if by_kind[kind]]
+    closes = _bare(by_kind["citation"][0][2]) if by_kind["citation"] else ""
+    first = 0
+    if by_kind["tool"] and not tools and budget.tail > 0:
+        first = fit_kind("tool", by_kind["tool"][:1], budget.tail, wrap, lambda text: counted("tail", text),
+                         citation=closes if closers[0] == "tool" else "")[2]
+        first = (counted("tail", first) + 1) / budget.tail if first else 0
+    given = source_shares(shares, {kind for kind in TAIL_KINDS[1:] if by_kind[kind]}
+                          | ({"document"} if any(kind == "file" for kind, _text in turn[0]) else set()), borrowed, first)
+
+    def sources(closing):
+        """The tail laid with the line after its ``closing`` kind: its texts, count, labels, what was cut and lent."""
+        tail_text, tail_tokens, tail_labels, left, lent = [], 0, [], {}, 0
+        for kind in TAIL_KINDS:
+            cap = room if kind == "memory" else int(given.get(kind, 0) * budget.tail)
+            if tail_room is not None:
+                cap = min(cap, max(tail_room - tail_tokens, 0))
+            seed = ()
+            if kind == "memory" and fold_item is not None:
+                # The fold first, never cut, on the room its eviction freed: the share holds what follows it.
+                seed = ((fold_item, fold[4]),)
+                cap = cap + charge if tail_room is None else min(cap + charge, tail_room)
+            citation = closes if kind == closing else ""
+            taken, kept, placed, dropped = fit_kind(kind, by_kind[kind], cap, wrap, lambda text: counted("tail", text),
+                                                   seed=seed, citation=citation)
+            if kind == "memory" and placed:
+                lent = max(0, counted("tail", placed) - own - charge)
+            if kind == "memory":
+                # A copy of a peel the region lays or of a turn the Flesh lays, left out of the tail, is not cut: the
+                # window shows it already.
+                shown = {provenance for _key, _text, provenance, _label in held}
+                shown |= {f"flesh:{key}" for key, _role, _pieces, _label in flesh}
+                dropped = sum(1 for index, item in enumerate(by_kind[kind]) if index not in taken and item[1] not in shown)
+            left[kind] = dropped
+            if placed:
+                tail_text.append((kind, placed))
+                tail_tokens += counted("tail", placed)
+                tail_labels.extend(label for _item, label in kept if label is not None)
+        return tail_text, tail_tokens, tail_labels, left, lent
+
+    tail_text, tail_tokens, tail_labels, left, lent = sources(closers[0] if closers else "")
+    laid_kinds = [kind for kind in closers if any(kind == placed for placed, _text in tail_text)]
+    if closes and laid_kinds and laid_kinds[0] != closers[0]:
+        # The kind that would have carried the line found no room: the last one laid does.
+        tail_text, tail_tokens, tail_labels, left, lent = sources(laid_kinds[0])
+    cut.update(left)
     pieces, turn_label = turn
     rendered = _rendered(pieces, wrap)
     if rendered and not tail_text:
@@ -1386,6 +1436,58 @@ def over_cap(budget, counts, document_share=0.0, image_charge=0):
 def layer_cap(budget, layer, image_charge=0):
     """What ``budget`` holds of ``layer``, the Flesh less what a turn's images take of it (``image_charge``)."""
     return getattr(budget, layer) - (image_charge if layer == "flesh" else 0)
+
+
+# What a shadow's fold may cost, in tokens: one line in its envelope.
+_FOLD_ROOM = 320
+
+
+def turn_tables(budgets, words, model_window, margin, answer_floor):
+    """``(to plan by, to compose by)``: ``budgets`` with the room the current turn's ``words`` take past their cap.
+
+    What the user writes comes first, as an image does: a turn over its cap is never refused while something else can
+    give. At a rung whose Flesh can lend the rest with half of it kept, it does, and the turn climbs no rung for it. A
+    turn no rung holds that way has the largest within the model's window, where the Flesh, then the peels and the
+    tail give all it needs; so has a window composed under a smaller rung than planned. What a rung cannot hold with
+    the system prompt, the Core, the receipts and the answer's floor keeps its table, by which the turn is refused.
+    """
+    within = [rung for rung in budgets.rungs if not model_window or rung <= model_window]
+    planned, laid = [], []
+    for rung, table in budgets.tables:
+        extra = words - table.turn
+        easy = whole = table
+        if 0 < extra <= table.flesh // 2:
+            easy = whole = replace(table, turn=words, flesh=table.flesh - extra)
+        elif extra > 0 and words <= answer_limit(rung, margin, answer_floor) - table.system - table.core - table.receipts:
+            given = {}
+            for layer in ("flesh", "peels", "tail"):
+                # The Flesh keeps the room of the line that names the turns set aside for it: none leaves untraced.
+                kept = min(_FOLD_ROOM, table.flesh) if layer == "flesh" else 0
+                given[layer] = getattr(table, layer) - min(extra, getattr(table, layer) - kept)
+                extra -= getattr(table, layer) - given[layer]
+            if extra <= 0:
+                whole = replace(table, turn=words, **given)
+        planned.append((rung, whole if within and rung == within[-1] else easy))
+        laid.append((rung, whole))
+    return replace(budgets, tables=tuple(planned)), replace(budgets, tables=tuple(laid))
+
+
+def standing(budgets, tokens, reach, journal, fixed=0, charge=0, tool_room=0):
+    """The rung a conversation whose Flesh counts ``tokens`` stands at: the first from ``home`` to ``reach`` that
+    holds it under ``burst_mark`` of its room there, else ``reach``.
+
+    A longer conversation is given a longer window before anything of it leaves the window: what was just said is
+    worth more than a summary of it. The room is the Flesh's cap less ``charge`` (a turn's images and a tool turn's
+    schemas), and no more than the prompt's cap leaves beside ``fixed``, what the turn lays and never gives, the
+    Core's and the receipts' caps and the room a tool turn holds back.
+    """
+    for rung, table in budgets.tables:
+        if not min(budgets.home, reach) <= rung < reach:
+            continue
+        cap = prompt_cap(table, rung - at_rung(tool_room, rung, budgets.home), journal.margin, journal.answer_floor)
+        if tokens <= journal.burst_mark * min(table.flesh - charge, cap - fixed - charge - table.core - table.receipts):
+            return rung
+    return reach
 
 
 def at_mark(budget, mark):

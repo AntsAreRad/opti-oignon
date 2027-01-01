@@ -1524,6 +1524,11 @@ fail_under = 0
 # tests/test_tell_ended_contracts.py keeps its assertions with it. It stays in
 # the tree word for word.
 #
+# wk9 of tests/test_workshop_six_contracts.py counted 60 groups; what may run and
+# be checked for an answer is the 61st, and as2 of
+# tests/test_answer_settings_contracts.py keeps its assertions with it. It stays
+# in the tree word for word.
+#
 # vk1 of tests/test_factcheck_vocabulary_contracts.py held that nothing of the
 # application imports the fact-check core. The application now reads one module
 # of it under an answer's quotations: vx7 of
@@ -1566,6 +1571,18 @@ fail_under = 0
 # gp4 of the garden's page held a page with no sky by day. The light page has one,
 # on charcoal; gm10 of the garden's room holds it, and all that gp4 held beside.
 
+# The onion is on as shipped, its window grows with the conversation, and a long
+# message takes room instead of being refused. Contracts that described the onion
+# off by default (ch1, ch2, ch7, ch8, ch9, ch12, ch13, ch14, ap19, ap20, ap22,
+# ls1, ls4, ls5, lm1, jw32c, dl19, dl20, jw13c, jw13d, la16) gave way to
+# tests/test_onion_shipped_on_contracts.py. Those of a conversation that stays at
+# home, its documents held to their share (jw9, jw17, jw20, jw22, jw24, px1, px2,
+# px3, px7, px9, px13 to px17, px19, px20, px24, px25), run as they are written
+# under gr8 of tests/test_growing_window_contracts.py, with no growth. px6, px18,
+# px22 and px23 refused words typed over their cap: lg3, lg6, lg7 and lg8 of
+# tests/test_long_message_contracts.py hold the rest of them. They stay in the
+# tree word for word.
+#
 # tests/life is not a deselection: it is the life tier, ten-year lives of the
 # componion on the native core, owed where the core is not built. The sweep
 # ignores the directory; bash scripts/ladder.sh life runs it by path, which
@@ -2159,6 +2176,7 @@ addopts = """
     --deselect=tests/test_garden_doors_contracts.py::test_gd2_the_prerender_and_the_theme_path_agree_on_the_accent
     --deselect=tests/test_markdown_render_contracts.py::test_mk6b_code_this_machine_can_run_is_offered_to_the_code_panel
     --deselect=tests/test_tell_ended_contracts.py::test_te4_its_place_in_the_preferences
+    --deselect=tests/test_workshop_six_contracts.py::test_wk9_every_group_has_its_new_page
     --deselect=tests/test_plugin_digest_and_closed_registration_contracts.py::test_dk4_who_registers
     --deselect=tests/test_oo_code_contracts.py::test_co23_a_folder_too_large_says_what_weighs_and_which_projects_it_holds
     --deselect=tests/test_mycelium_query_contracts.py::test_mq2_each_search_keeps_its_own_silences
@@ -2180,4 +2198,53 @@ addopts = """
     --deselect=tests/test_llama_server_counts_contracts.py::test_jw31_the_llama_server_streams_last_chunk_carries_the_servers_counts_and_the_request_is_unchanged
     --deselect=tests/test_garden_room_contracts.py::test_gm6_the_views_stand_clear_of_the_trees
     --deselect=tests/test_own_theme_contracts.py::test_ot6_its_editor_shows_where_it_is_worn
+    --deselect=tests/test_memory_room_contracts.py::test_mr1_the_memorys_caps_take_the_shares_and_the_room_nothing_else_claims
+    --deselect=tests/test_memory_room_contracts.py::test_mr5_the_composer_lends_the_shares_the_cap_says
+    --deselect=tests/test_memory_idle_room_contracts.py::test_ir5_the_room_is_the_memorys_alone
+    --deselect=tests/test_executor_onion_window_contracts.py::test_jw27_the_retrieval_is_asked_for_in_the_builders_units_and_lands_whole_or_is_said_left_out
+    --deselect=tests/test_project_facts_journal_contracts.py::test_pjr2_a_retrieval_the_window_lets_go_is_kept_left_out
+    --deselect=tests/test_onion_journal_contracts.py::test_jw22_a_turns_images_take_their_room_from_the_flesh_and_are_refused_by_name_past_every_rung
+    --deselect=tests/test_onion_journal_shadow_contracts.py::test_jw9_a_conversation_unseen_is_caught_up_at_its_plan_with_no_model
+    --deselect=tests/test_onion_journal_shadow_contracts.py::test_jw17_a_plan_shares_the_writer_with_the_burst
+    --deselect=tests/test_onion_journal_shadow_contracts.py::test_jw20_a_burst_fires_at_the_journals_mark_and_evicts_down_to_it
+    --deselect=tests/test_onion_journal_shadow_contracts.py::test_jw24_a_flesh_that_does_not_fit_is_laid_over_a_shadow_or_caught_up
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px1_a_paste_over_its_share_is_admitted_as_excerpts_within_its_room
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px2_the_parts_the_words_typed_find_best_in_the_pastes_order
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px3_the_line_word_for_word
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px6_words_typed_over_their_cap_are_still_refused
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px7_no_word_typed_or_none_in_common_the_first_parts_and_the_last
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px9_the_label_kept_and_no_typed_unit
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px13_an_attached_document_follows_the_same_rule
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px14_the_turn_after_lays_and_counts_the_excerpts_as_shown
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px15_the_same_paste_and_words_give_the_same_excerpts
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px16_the_check_again_at_the_same_rung
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px17_several_documents_fill_the_room_smallest_first
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px18_the_rung_the_turn_takes_without_the_document
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px19_the_shares_borrowed_are_those_the_turn_does_not_bring
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px20_the_status_line_and_the_loaders_words
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px22_jw8a_a_plan_and_a_composition_refuse_by_value_and_never_raise
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px23_jw4_each_event_begins_one_epoch_with_its_motive_and_an_append_begins_none
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px24_the_memory_never_claims_the_shares_the_documents_borrowed
+    --deselect=tests/test_pasted_excerpts_contracts.py::test_px25_a_turn_mirrored_without_its_shown_form_is_reduced_at_the_mirror
+    --deselect=tests/test_chat_session_contracts.py::test_ch1_a_line_is_a_turn_streamed_through_the_executor_under_one_conversation
+    --deselect=tests/test_chat_session_contracts.py::test_ch2_a_published_skill_rides_the_system_prompt_and_every_other_is_refused
+    --deselect=tests/test_chat_session_contracts.py::test_ch7_skill_refuses_bytes_received_by_sync_and_never_adopted_here
+    --deselect=tests/test_chat_session_contracts.py::test_ch8_adopt_shows_the_bytes_and_adopts_those_and_no_others
+    --deselect=tests/test_chat_session_contracts.py::test_ch9_pin_close_open_recall_and_resolve_act_on_the_real_onion
+    --deselect=tests/test_chat_session_contracts.py::test_ch12_every_refusal_is_an_event_and_a_close_the_gate_refuses_still_empties_the_flesh
+    --deselect=tests/test_chat_session_contracts.py::test_ch13_a_close_that_ended_without_the_model_says_so
+    --deselect=tests/test_chat_session_contracts.py::test_ch14_oo_chat_drives_the_session_at_the_keyboard_and_refuses_a_command_read_from_a_pipe
+    --deselect=tests/test_approval_shows_contracts.py::test_ap19_skill_runs_hand_written_and_accepted_text_and_refuses_the_agents_unadopted_text
+    --deselect=tests/test_approval_shows_contracts.py::test_ap20_skill_runs_the_bytes_it_judged_whatever_is_written_between_two_reads
+    --deselect=tests/test_approval_shows_contracts.py::test_ap22_the_agents_old_text_is_adopted_only_by_the_digest_of_the_bytes_shown
+    --deselect=tests/test_local_switches_contracts.py::test_ls1_the_onions_switch_gives_way_to_the_machines_own
+    --deselect=tests/test_local_switches_contracts.py::test_ls4_the_readings_switch_gives_way_to_the_machines_own
+    --deselect=tests/test_local_switches_contracts.py::test_ls5_the_onions_file_is_the_machines_to_name_under_the_data_directory
+    --deselect=tests/test_librarian_machine_contracts.py::test_lm1_the_machine_names_its_librarians_model_in_its_own_file
+    --deselect=tests/test_onion_journal_config_contracts.py::test_jw32c_an_edit_that_does_not_read_is_refused_by_name_as_before_and_the_file_restored_reads_again
+    --deselect=tests/test_deletion_leaves_nothing_contracts.py::test_dl19_the_isolated_window_sends_the_v2_golden_requests
+    --deselect=tests/test_deletion_leaves_nothing_contracts.py::test_dl20_the_integrated_window_sends_the_v2_golden_requests
+    --deselect=tests/test_executor_onion_off_golden_contracts.py::test_jw13c_a_turn_reaches_the_cache_the_network_the_admission_and_the_stream_in_that_order
+    --deselect=tests/test_executor_onion_off_golden_contracts.py::test_jw13d_the_two_hash_seeds_capture_the_same_bytes
+    --deselect=tests/test_librarian_call_contracts.py::test_la16_the_configuration_is_the_yamls_the_onion_is_off_and_the_model_resident_for_a_run
 """

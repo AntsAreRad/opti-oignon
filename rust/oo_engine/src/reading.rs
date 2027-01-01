@@ -2,8 +2,9 @@
 //!
 //! Reading is what a long conversation costs. A question that starts as the last one did goes on from there. A family
 //! that keeps a summary of what it read cannot go back to the middle of it: its state is saved where the next question
-//! is likely to start from, and taken up again. A long text left for another, which any family does when a second
-//! conversation, a title or a search's question comes in between, is saved whole before it is forgotten.
+//! is likely to start from, and taken up again: where the last message begins, for what is looked up for a question is laid
+//! in it and not repeated, and where it ends, for one laid with nothing. A long text left for another, which any family
+//! does when a second conversation, a title or a search's question comes in between, is saved whole before it is forgotten.
 use std::time::Instant;
 
 use crate::ahead::Ahead;
@@ -41,6 +42,8 @@ struct Saved {
     words: Vec<u32>,
     bytes: Vec<u8>,
     used: u64,
+    /// Where a last message begins: every later question of the conversation starts with these words.
+    sure: bool,
 }
 
 /// The most bytes of readings to keep aside, of the `granted` that may be written to, beside a text that takes `text`: half
@@ -70,6 +73,8 @@ pub struct Reading<R> {
     parted: usize,
     /// See `LEFT`.
     pub left: usize,
+    /// Where the last message of the text about to be read begins, told before each `reach` (0: not said).
+    pub begins: usize,
     /// The last texts read, the latest at the end.
     last: Vec<Vec<u32>>,
     clock: u64,
@@ -102,11 +107,16 @@ fn shared(one: &[u32], two: &[u32]) -> usize {
 
 impl<R: Reads> Reading<R> {
     pub fn new(reads: R, room: usize) -> Reading<R> {
-        Reading { goes_back: reads.goes_back(), reads, saved: Vec::new(), room, parted: 0, left: LEFT, last: Vec::new(), clock: 0, guess: None, ahead: Ahead::default(), spared: 0 }
+        Reading { goes_back: reads.goes_back(), reads, saved: Vec::new(), room, parted: 0, left: LEFT, begins: 0, last: Vec::new(), clock: 0, guess: None, ahead: Ahead::default(), spared: 0 }
     }
 
     pub fn words(&self) -> &[u32] {
         self.reads.words()
+    }
+
+    /// Whether it goes back to the middle of what it read, as far as is known: it has no use for `begins` then.
+    pub fn goes_back(&self) -> bool {
+        self.goes_back
     }
 
     /// The bytes saved.
@@ -124,19 +134,23 @@ impl<R: Reads> Reading<R> {
         self.settled()?;
         self.ahead.forget();
         self.spared = 0;
+        let begins = std::mem::take(&mut self.begins);
         let held = self.go_back(words, most);
         if self.last.len() == LAST {
             self.last.remove(0);
         }
         self.last.push(words.to_vec());
-        let mut marks: Vec<usize> = [self.parted, turn].into_iter().map(|mark| self.reads.whole(words, mark.min(words.len())).0).filter(|mark| (held + 1..=most).contains(mark)).collect();
+        // Two places a few words apart are one: the first, which the next question keeps whatever it is laid with.
+        let begins = if begins < held + APART && begins != held { 0 } else { begins };
+        let turn = if begins > 0 && (begins..begins + APART).contains(&turn) { 0 } else { turn };
+        let mut marks: Vec<usize> = [begins, self.parted, turn].into_iter().map(|mark| self.reads.whole(words, mark.min(words.len())).0).filter(|mark| (held + 1..=most).contains(mark)).collect();
         marks.sort_unstable();
         marks.dedup();
         for mark in marks {
             if self.pieces(words, mark, go)?.is_none() {
                 return Ok(None);
             }
-            self.hold();
+            self.hold(mark == begins);
         }
         let awaited = self.pieces(words, words.len(), go)?;
         Ok(awaited.map(|awaited| (awaited, Cost { words: words.len(), held, seconds: began.elapsed().as_secs_f64() })))
@@ -264,19 +278,20 @@ impl<R: Reads> Reading<R> {
         let words = self.reads.words();
         let held = self.saved.iter().chain(taken).map(|saved| self.serves(&saved.words, words, words.len())).max().unwrap_or(0);
         if words.len() - held.max(stay) >= self.left {
-            self.store(taken.map_or(0, |taken| taken.bytes.len()));
+            self.store(taken.map_or(0, |taken| taken.bytes.len()), false);
         }
     }
 
     /// Save what is held, for a family that cannot go back to it.
-    fn hold(&mut self) {
+    fn hold(&mut self, sure: bool) {
         if !self.goes_back {
-            self.store(0);
+            self.store(0, sure);
         }
     }
 
-    /// Save what is held, where `beside` bytes are held besides. A save that fails costs a reading later, no more.
-    fn store(&mut self, beside: usize) {
+    /// Save what is held, where `beside` bytes are held besides; `sure` where a last message begins there. A save that fails
+    /// costs a reading later, no more.
+    fn store(&mut self, beside: usize, sure: bool) {
         let words = self.reads.words();
         let room = self.room.saturating_sub(beside);
         if words.is_empty() || self.reads.weighs() > room as u64 {
@@ -284,7 +299,7 @@ impl<R: Reads> Reading<R> {
         }
         self.clock += 1;
         if let Some(saved) = self.saved.iter_mut().find(|saved| saved.words == words) {
-            saved.used = self.clock;
+            (saved.used, saved.sure) = (self.clock, saved.sure || sure);
             return;
         }
         let words = words.to_vec();
@@ -293,25 +308,38 @@ impl<R: Reads> Reading<R> {
             self.saved.retain(|saved| !words.starts_with(&saved.words));
         }
         // Room is made before there are two of them in memory, where it is known how much.
-        self.fit(room.saturating_sub(self.reads.weighs() as usize), &words);
+        if !self.fit(room.saturating_sub(self.reads.weighs() as usize), &words, sure) {
+            return;
+        }
         let Ok(bytes) = self.reads.save() else { return };
         if bytes.len() > room {
             return;
         }
-        self.fit(room - bytes.len(), &words);
-        self.saved.push(Saved { words, bytes, used: self.clock });
+        if self.fit(room - bytes.len(), &words, sure) {
+            self.saved.push(Saved { words, bytes, used: self.clock, sure });
+        }
     }
 
-    /// Forget until so many bytes are left at most: first what a longer one goes on from and mostly is, then the least used.
-    fn fit(&mut self, most: usize, words: &[u32]) {
+    /// Forget until so many bytes are left at most, to save `words`: first what a longer one goes on from and mostly is, then
+    /// the least used. Where a last message begins, only another such place is a longer one: whether the next question goes
+    /// on from the others is not known. It was used when one that starts with it was, and the last of them is not forgotten
+    /// for one that is mostly the same: then nothing is, and no is the answer.
+    fn fit(&mut self, most: usize, words: &[u32], sure: bool) -> bool {
+        let from = |held: &[u32], longer: &[u32]| longer.len() > held.len() && longer.len() / 2 < held.len() && longer.starts_with(held);
+        let place = self.saved.iter().filter(|saved| !sure && saved.sure && from(&saved.words, words)).max_by_key(|saved| saved.words.len());
+        let (stays, its) = place.map_or((0, 0), |place| (place.words.len(), place.bytes.len()));
+        if its > most {
+            return false;
+        }
         while self.saved() > most {
-            let goes_on = |at: usize| {
-                let held = &self.saved[at].words;
-                let from = |longer: &[u32]| longer.len() > held.len() && longer.len() / 2 < held.len() && longer.starts_with(held);
-                from(words) || self.saved.iter().any(|saved| from(&saved.words))
-            };
-            let Some(first) = (0..self.saved.len()).min_by_key(|at| (!goes_on(*at), self.saved[*at].used)) else { return };
+            let goes_on = |held: &Saved| (sure || !held.sure) && from(&held.words, words)
+                || self.saved.iter().any(|saved| (saved.sure || !held.sure) && from(&held.words, &saved.words));
+            let used = |held: &Saved| self.saved.iter().filter(|saved| held.sure && saved.words.starts_with(&held.words)).map(|saved| saved.used).fold(held.used, u64::max);
+            let first = self.saved.iter().enumerate().filter(|(_, saved)| !(saved.sure && saved.words.len() == stays && words.starts_with(&saved.words)))
+                .min_by_key(|(_, saved)| (!goes_on(saved), used(saved), saved.sure)).map(|(at, _)| at);
+            let Some(first) = first else { return false };
             self.saved.remove(first);
         }
+        true
     }
 }
