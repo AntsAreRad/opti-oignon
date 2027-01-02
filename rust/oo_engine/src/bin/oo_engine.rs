@@ -37,6 +37,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let served = say(&mut out, &opened(&model)).and_then(|()| Talk::new(&model, templates, model.aside()).serve(&asked, &mut out));
+    let (mut talk, mut said) = (Talk::new(&model, templates, model.aside()), opened(&model));
+    said["opened"]["replays"] = talk.replays().into();
+    let served = say(&mut out, &said).and_then(|()| talk.serve(&asked, &mut out));
     if served.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

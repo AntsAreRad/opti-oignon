@@ -8,13 +8,14 @@
  *
  * Two failures stay apart. `reachable` is false when the API itself did not
  * answer (the server is down, or the network between); it is true when the
- * server answered, and then `backend` is the active backend with its own
- * health, so a server that answers while its backend is down reads as that
- * backend unavailable. `reachable` is null before the first answer.
+ * server answered, and then `backend` is the one that answers now (see
+ * `answering`) with its own health, so a server that answers while no
+ * backend does reads as the active one unavailable. `reachable` is null before the first answer.
  */
 
 import { derived, writable } from 'svelte/store';
 import { apiGet } from '$lib/api/client';
+import { answering } from './answering';
 
 export interface ActiveBackend {
 	name: string;
@@ -27,7 +28,7 @@ export interface ActiveBackend {
 export interface BackendState {
 	/** Null before the first answer, false when the API itself failed. */
 	reachable: boolean | null;
-	/** The active backend, or null when none is active. */
+	/** The backend that answers, else the active one; null when none is active. */
 	backend: ActiveBackend | null;
 }
 
@@ -84,11 +85,7 @@ export async function refreshBackendStatus(): Promise<void> {
 	try {
 		const list = await apiGet<BackendList>('/api/backends');
 		const backends = Array.isArray(list.backends) ? list.backends : [];
-		const active =
-			backends.find((backend) => backend.name === list.active_backend) ??
-			backends.find((backend) => backend.active) ??
-			null;
-		backendStatus.set({ reachable: true, backend: active });
+		backendStatus.set({ reachable: true, backend: answering(backends, list.active_backend) });
 	} catch {
 		backendStatus.update((state) => ({ ...state, reachable: false }));
 	} finally {

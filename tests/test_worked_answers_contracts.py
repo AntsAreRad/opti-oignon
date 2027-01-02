@@ -14,6 +14,8 @@
   * WA8 -- a side question is asked in the context the turn will use;
   * WA9 -- a figure of the message the program does not hold, or one it holds of its own, is asked about, in a table's
     message as in another;
+  * WA12 -- a value the message leaves out is not counted as nothing: the program is dropped and the turn asked as usual,
+    which says what is missing; a sum is printed without the dust of its last digits;
   * WA10 -- an answer is held to the digits it shows, read in hundreds, in hours and as a fraction; what was printed is
     laid as code;
   * WA11 -- what it printed has its room beside a project's passages, in every window, and the line on sources follows
@@ -48,6 +50,8 @@ BUDGET_S = {
     "test_wa7b_it_is_on_until_it_is_turned_off": 2.0,
     "test_wa8_a_side_question_keeps_the_turns_context": 2.0,
     "test_wa9_no_figure_is_lost_or_guessed_in_silence": 2.0,
+    "test_wa12_what_is_not_given_is_not_counted_as_nothing": 2.0,
+    "test_wa12b_a_sum_is_printed_without_its_dust": 2.0,
     "test_wa10_an_answer_is_held_to_what_was_printed": 2.0,
     "test_wa11_the_window_has_room_for_it_beside_the_passages": 5.0,
 }
@@ -153,6 +157,32 @@ def test_wa9_no_figure_is_lost_or_guessed_in_silence():
     assert W.rows_of(prose) == [], "sentences with a comma each are no table"
     for follows in ("Then add 20 to the 15 above", "So what about 12 and 14?", "Now with 3 and 4?"):
         assert not W.worth_asking(follows), follows
+
+
+def test_wa12_what_is_not_given_is_not_counted_as_nothing():
+    months = "January 210 euros, February 185 euros, March to fill in. How much in all?"
+    for empty in ("march = 0  # not given", "march = 0.0", "march = None", "march_total: float = 0", "x, march = 210, 0", "spent = {'march': 0, 'january': 210}"):
+        code = f"january, february = 210, 185\n{empty}\nprint(january + february)"
+        ran, model = [], _Model("A", _block(code))
+        assert W.find(months, model, lambda code, ran=ran: (ran.append(code), (True, "395"))[1]) is None and ran == [], empty
+        assert len(model.asked) == 2, "nothing more is asked"
+        assert len(W.left_at_nothing(code, months)) == 1 and W.left_at_nothing(code, "mars : a completer"), empty
+        for given in ("March: 0 euros", "March was free", "mars : offert", "mars : gratuit"):
+            assert W.left_at_nothing(code, given) == [], given
+    for code in ("march = 0\nfor x in (210, 185): march += x\nprint(march)", "march = None\nmarch = max(210, 185)\nprint(march)", "x = (",
+                 "march = False\nfebruary = ''\nprint(210 + 185)", "start_m = 0\nempty = 0\nprint(210 + 185)",
+                 "n = {'march': 0}\nfor x in (1, 2): n['march'] += x\nprint(n)"):
+        assert W.left_at_nothing(code, months) == [], code
+
+
+def test_wa12b_a_sum_is_printed_without_its_dust():
+    for printed, due in (("3.5999999999999996", "3.6"), ("0.30000000000000004 and -346.67999999999995", "0.3 and -346.68"), ("2.9999999999999996", "3"),
+                         ("v1.2.3000000000000000", None), ("3.25", None), ("3.141592653589793", None), ("1.414213562373095048801688724210", None),
+                         ("0.000000000123", None), ("1234567890123456.123456789012", None), ("1.0000001", None), ("0.1000000000001", None),
+                         # Read in a time that follows its length: this one took seconds.
+                         ("1." + "0" * 20000 + "x", "1." + "0" * 1998)):
+        found = W.find(ASKED, _Model("A", _block(CODE)), lambda code, printed=printed: (True, printed))
+        assert found.printed == (due or printed)
 
 
 def test_wa10_an_answer_is_held_to_what_was_printed():

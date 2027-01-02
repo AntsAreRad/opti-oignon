@@ -17,6 +17,9 @@
 //!  * TK14 -- the chances of the answers asked after are those the model gives, whatever it would have said itself.
 //!  * TK15 -- a thought longer than it may be ends where a paragraph does, or soon after, with what it is told to say; the
 //!    answer comes after it in the same breath, and one that is short enough is left as it is.
+//!  * TK21 -- a model whose messages say whom they are for writes none to itself where nothing is to be thought, and says that
+//!    it knows the word for it.
+//!  * TK22 -- it says whether a model's template writes the calls of a turn and their results again, which some refuse.
 //!  * TK10 -- as many layers go on a card as it has room for, with what they keep of a text and what sees.
 //!
 //! They run on the libraries that Ollama ships, and say so where there are none.
@@ -220,9 +223,9 @@ fn tk20_what_is_looked_up_for_a_question_is_read_alone() {
             let mut laid = messages.clone();
             laid.push(json!({"role": "user", "content": format!("{looked}777")}));
             let asked = json!({"messages": laid, "temperature": 0, "most": 20});
-            let (said, read, _) = engine.write(asked.clone());
-            let (fresh, _, _) = Engine::open(endless("qwen35"), more.clone()).unwrap().write(asked);
-            assert_eq!(said, fresh, "{way}, turn {turn}");
+            let (said, read, end) = engine.write(asked.clone());
+            let (fresh, whole, last) = Engine::open(endless("qwen35"), more.clone()).unwrap().write(asked);
+            assert_eq!(said, fresh, "{way}, turn {turn}: {read} {end}, {whole} {last}");
             let left = read["words"].as_u64().unwrap() - read["held"].as_u64().unwrap();
             assert!(turn == 0 || left < 190, "{way}, turn {turn}: {left} words, {read}");
             messages.push(json!({"role": "user", "content": "777"}));
@@ -721,5 +724,57 @@ fn tk13_an_answer_ends_as_without_guesses_where_they_have_no_room() {
             same += 1;
         }
         assert!(same > 3, "{family}: {same}");
+    }
+}
+
+#[test]
+fn tk21_nothing_is_thought_where_nothing_is_to_be() {
+    let words: Vec<String> = ["self", "user", "ok", "stop", "\u{120}to=", "\u{120}to=self", "\u{120}to=user"].map(String::from).to_vec();
+    let (made, mut tensors) = of_words("qwen3", &words, &["<|start|>", "<|who|>", "<|text|>", "<|end|>", "<|done|>"]);
+    tensors[0].2[3 * WIDTH..4 * WIDTH].fill(0.0);
+    // Its bytes say nothing, and its words the same: each is as likely as the others after one of them.
+    tensors[1].2.fill(1.0);
+    let (one, rows) = (tensors[0].2[..WIDTH].to_vec(), &mut tensors[0].2);
+    rows[12 * WIDTH..].fill(0.0);
+    (0..12).filter(|word| *word != 3).for_each(|word| rows[word * WIDTH..(word + 1) * WIDTH].iter_mut().zip(&one).for_each(|(to, of)| *to = of * 4.0));
+    let template = "{% for m in messages %}{% if m.role == 'assistant' and m.thinking %}<|start|><|who|> to=self<|text|>{{ m.thinking }}<|end|>{% endif %}<|start|><|who|>{% if m.role == 'assistant' %} to=user{% endif %}<|text|>{{ m.content }}<|done|>{% endfor %}\
+{% if add_generation_prompt %}<|start|><|who|>{% endif %}";
+    let file = made.with("tokenizer.chat_template", 8, &text(template.as_bytes())).model(&tensors, |_| 0);
+    let Some(mut engine) = Engine::open(file, json!({"room": 4096})) else { return };
+    assert!(engine.opened["opened"]["knows"].as_array().unwrap().contains(&json!("still")), "{}", engine.opened);
+    let mut thinks = |still: bool| {
+        (0..600u32).filter(|seed| {
+            engine.ask(json!({"id": 1, "write": {"messages": [{"role": "user", "content": "ok"}], "temperature": 1.0, "seed": seed, "most": 12, "still": still}}));
+            let mut thought = false;
+            loop {
+                let one = engine.next();
+                assert!(one["refused"].is_null(), "{one}");
+                thought |= one["thought"].is_string();
+                if one["written"].is_object() {
+                    return thought;
+                }
+            }
+        }).count()
+    };
+    let (free, still) = (thinks(false), thinks(true));
+    assert!(free > 3 && still == 0, "{free} thoughts where it may, {still} where it may not");
+}
+
+#[test]
+fn tk22_whether_its_calls_can_be_read_again() {
+    let each = |tool: &str, call: &str, first: &str| format!("{{% for m in messages %}}{first}<|im_start|>{{{{ m.role }}}}\n{{{{ m.content }}}}{{% if m.role == 'tool' %}}{tool}{{% endif %}}\
+{{% for c in m.tool_calls %}}{call}<tool_call>\n{{\"name\": \"{{{{ c.function.name }}}}\", \"arguments\": {{{{ c.function.arguments|tojson }}}}}}\n</tool_call>{{% endfor %}}<|im_end|>\n{{% endfor %}}{{% if add_generation_prompt %}}<|im_start|>assistant\n{{% endif %}}");
+    let long = "{% if c.id|length != 9 %}{{ raise_exception('an id of nine letters') }}{% endif %}";
+    let turns = "{% if m.role == 'user' and not loop.first and messages[loop.index0 - 1].role == 'tool' %}{{ raise_exception('in turn') }}{% endif %}";
+    let silent = "{% for m in messages %}{% if m.role != 'tool' %}<|im_start|>{{ m.role }}\n{{ m.content }}{% for c in m.tool_calls %}{{ c.function.name }}{{ c.function.arguments|tojson }}{% endfor %}<|im_end|>{% endif %}{% endfor %}";
+    let none = "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}";
+    for (what, template, due) in [
+        ("as they are", each("", "", ""), true), ("an id of its own", each("", long, ""), false), ("a person after a result", each("", "", turns), false),
+        ("a result twice", each("{{ m.content }}", "", ""), false), ("no result", silent.into(), false), ("no call", none.into(), false), ("a mistake", "{{ raise_exception('no') }}".into(), false),
+    ] {
+        let (made, tensors) = of_words("qwen3", &[], &["<|im_start|>", "<|im_end|>"]);
+        let file = made.with("tokenizer.chat_template", 8, &text(template.as_bytes())).model(&tensors, |_| 0);
+        let Some(engine) = Engine::open(file, json!({})) else { return };
+        assert_eq!(engine.opened["opened"]["replays"], due, "{what}: {}", engine.opened);
     }
 }

@@ -69,6 +69,8 @@ _NOT_OF_NAME = re.compile(r"-\d{5}-of-\d{5}(?=\.gguf$)|[-_.]i?q\d+(_(k|m|s|l|xs|
 USUAL = {"temperature": 0.8, "top_k": 40, "top_p": 0.95, "min_p": 0.05}
 _NAMES = {"max_tokens": "most", "temperature": "temperature", "top_k": "top_k", "top_p": "top_p", "min_p": "min_p", "seed": "seed",
           "repeat_penalty": "repeat_penalty", "presence_penalty": "presence_penalty", "frequency_penalty": "frequency_penalty"}
+# In a request of ours: nothing is to be thought.
+_STILL = "still"
 # Why the engine stopped, in the words of the others.
 _WHY = {"room": "length", "no word": "length"}
 # How long a model of Ollama's that this engine refused is left to Ollama before it is tried here again.
@@ -387,6 +389,13 @@ class OwnEngineBackend(GgufServerBackend):
         """An engine built before this was known answers an unfinished message as a closed one."""
         return "on" in (self._opened.get("knows") or [])
 
+    def replays_calls(self, model: str) -> bool:
+        """Whether the template of ``model``, which this engine runs, writes its calls and their results again: the
+        engine tried it when it opened the file, and one built before this says nothing of it."""
+        place = self._place_of(model)
+        up = place._process()
+        return up is not None and up[1] == place._file(model) and place._opened.get("replays") is True
+
     def capabilities(self, model: str) -> tuple | None:
         known = super().capabilities(model)
         path = self._file(model)
@@ -478,6 +487,9 @@ class OwnEngineBackend(GgufServerBackend):
             asked["bytes"] = takes
         asked.update(room=context, threads=self._threads or min(8, max(1, (os.cpu_count() or 2) // 2)))
         logger.info("Starting the engine on %s (%d tokens)", path.name, context)
+        if built is not None and not any(any((built / kept).iterdir()) for kept in ("own", "over")):
+            # The card's driver kept nothing for this file yet: what it has to build can take a minute, once.
+            self._told("building")
         process, heard = self._held(command, built)
         self._as, self._heard, self._opened = name or path.name, heard, {}
         self._up = (process, path, context, "http://127.0.0.1")
@@ -622,6 +634,10 @@ class OwnEngineBackend(GgufServerBackend):
             logger.warning("The engine did not stop when it was asked to: it is ended")
             self._end(up)
 
+    def _more(self, model: str, options: dict | None, think: bool | None) -> dict:
+        more = super()._more(model, options, think)
+        return {**more, _STILL: True} if think is False and self._process() is not None else more
+
     def _asked(self, payload: dict) -> dict[str, Any]:
         """A request in the shape of the other servers, as the engine reads it."""
         given = {**USUAL, **(self._opened.get("settings") or {}), **payload}
@@ -648,6 +664,11 @@ class OwnEngineBackend(GgufServerBackend):
         for theirs, ours in (("tools", "tools"), ("chat_template_kwargs", "sets")):
             if payload.get(theirs):
                 asked[ours] = payload[theirs]
+        # Nothing to think: a family whose messages each say whom they are for is kept from one to itself. Its template
+        # cannot ask for that, only for little. Not where tools are offered: its few words of thought are what makes it
+        # take one, and without them it made an answer up.
+        if payload.get(_STILL) and not payload.get("tools") and "still" in (self._opened.get("knows") or []):
+            asked["still"] = True
         schema = (payload.get("response_format") or {}).get("schema")
         if schema is not None:
             asked["schema"] = schema

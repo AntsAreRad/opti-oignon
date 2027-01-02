@@ -2,6 +2,8 @@
 
   * OE1 -- an answer is read as it is written: thoughts, words and calls apart, what it cost, why it ended; the request
     says how words are chosen, else the model's file does, else what is usual;
+  * OE22 -- where no thought was asked for and no tool is offered, the engine is told that there is none, if it knows how;
+  * OE23 -- a model's calls are read again in its own words where the engine that runs it found that they can be;
   * OE2 -- the engine is shut in: it sees its libraries and the file it runs, read only, no other file of the person's,
     no network, no variable of the application;
   * OE3 -- a turn that is stopped, or an answer nobody reads any more, ends in the engine, which serves the next one;
@@ -58,6 +60,8 @@ BUDGET_S = {
     "test_oe5b_what_is_missing_is_said": 2.0,
     "test_oe6_vectors": 3.0,
     "test_oe7_a_server_started_elsewhere": 3.0,
+    "test_oe22_nothing_is_thought_where_no_thought_was_asked_for": 4.0,
+    "test_oe23_it_says_whether_a_models_calls_are_read_again": 5.0,
     "test_oe8_the_built_engine": 5.0,
     "test_oe18_what_it_took_of_the_card_is_its_own": 4.0,
     "test_oe21_a_search_asks_beside_the_one_that_writes": 6.0,
@@ -92,7 +96,7 @@ model = first["model"]
 if "broken" in model: say(refused="the file has no output_norm.weight"); sys.exit(1)
 if "crash" in model: print("ggml: abort", file=sys.stderr, flush=True); os.abort()
 if "slow" in model: time.sleep(30)
-say(opened={"family": "qwen3", "way": "own", "settings": {"temperature": 0.6, "top_k": 7} if "set" in model else {}})
+say(opened={"family": "qwen3", "way": "own", "settings": {"temperature": 0.6, "top_k": 7} if "set" in model else {}, **({"knows": ["still"]} if "still" in model else {}), **({"replays": "again" in model} if "gain" in model else {})})
 def reach(path, how):
     try:
         with open(path, how): return True
@@ -216,6 +220,31 @@ def test_oe1_an_answer_read_as_it_is_written(world):
     with pytest.raises(RuntimeError, match="refused the request: 0 words to read"):
         held.generate("set.gguf", _say("refuse"))
     assert held.opened()["way"] == "own" and [m.name for m in held.loaded_models()] == ["set.gguf"]
+
+
+def test_oe22_nothing_is_thought_where_no_thought_was_asked_for(world):
+    held = world.backend()
+    def asked(name, more=None, **how):
+        return json.loads(held.generate(name, _say("asked"), more, **how).content)
+    _gguf(world.folder / "still.gguf")
+    for name in ("still.gguf", "a.gguf"):
+        due = name == "still.gguf"
+        assert ("still" in asked(name, think=False)) is due, "one built before is not asked what it does not know"
+        assert "still" not in asked(name) and "still" not in asked(name, think=True)
+        assert "still" not in asked(name, {"tools": [{"x": 1}]}, think=False), "a tool is taken after a few words of thought"
+    heard = list(held.stream("still.gguf", _say("asked"), think=False))
+    assert json.loads("".join(piece.content or "" for piece in heard))["still"] is True
+
+
+def test_oe23_it_says_whether_a_models_calls_are_read_again(world):
+    held = world.backend()
+    for name, due in (("again.gguf", True), ("gain.gguf", False), ("a.gguf", False)):
+        _gguf(world.folder / name)
+        assert held.replays_calls(name) is False, "not before it runs: nobody tried it"
+        held.generate(name, _say("asked"))
+        assert held.replays_calls(name) is due and held.replays_calls("absent.gguf") is False, name
+    held.unload_all()
+    assert held.replays_calls("again.gguf") is False
 
 
 def test_oe2_the_engine_is_shut_in(world, monkeypatch):

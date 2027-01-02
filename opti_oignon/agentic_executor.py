@@ -771,6 +771,10 @@ def _consensus_progress(steps) -> Callable | None:
 # AGENTIC EXECUTOR
 # =============================================================================
 
+# What is said while a card's driver builds what it runs of a model it never ran.
+_BUILDING = "[>] First use of this model on this graphics card: it is made ready, which can take a minute, once"
+
+
 class _Turn:
     """One execute() call: its stop, its results, its steps and its hooks.
 
@@ -786,7 +790,7 @@ class _Turn:
     """
 
     __slots__ = ("stop", "results", "steps", "user_turn", "demand", "draft", "on_tool_call", "on_reasoning_step",
-                 "on_consensus_model", "on_correction_step", "_marks", "rows", "passages", "laid", "worked")
+                 "on_consensus_model", "on_correction_step", "on_status", "_marks", "rows", "passages", "laid", "worked")
 
     def __init__(
         self,
@@ -796,6 +800,7 @@ class _Turn:
         on_reasoning_step: Callable | None = None,
         on_consensus_model: Callable | None = None,
         on_correction_step: Callable | None = None,
+        on_status: Callable | None = None,
     ) -> None:
         stop = getattr(run, "stop", None)
         results = getattr(run, "results", None)
@@ -823,6 +828,7 @@ class _Turn:
         self.on_reasoning_step = on_reasoning_step
         self.on_consensus_model = on_consensus_model
         self.on_correction_step = on_correction_step
+        self.on_status = on_status
 
     def stopped(self) -> bool:
         """Whether this turn has been stopped."""
@@ -852,14 +858,20 @@ class _Turn:
         shown as they are written unless ``draft`` is False -- where the engine hears it (``turn_call``)."""
         if _turn_call is None:
             return nullcontext()
-        return _turn_call(think=False, stopped=self.stopped, draft=self.emit_draft if draft and self.draft else None)
+        return _turn_call(think=False, stopped=self.stopped, draft=self.emit_draft if draft and self.draft else None,
+                          heard=self.hears)
+
+    def hears(self, what: str, _data: dict) -> None:
+        """What the engine tells of its work that a person waits for: shown among the turn's statuses."""
+        if what == "building" and self.on_status is not None:
+            self.on_status(_BUILDING)
 
     def within(self, produced: Iterable) -> Generator:
         """What an engine produces, the model calls it makes for it closed at this turn's stop (``turn_call``)."""
         items = iter(produced)
         try:
             while True:
-                with _turn_call(stopped=self.stopped) if _turn_call is not None else nullcontext():
+                with _turn_call(stopped=self.stopped, heard=self.hears) if _turn_call is not None else nullcontext():
                     try:
                         item = next(items)
                     except StopIteration:
@@ -1513,6 +1525,7 @@ class AgenticExecutor:
             on_reasoning_step=on_reasoning_step,
             on_consensus_model=on_consensus_model,
             on_correction_step=on_correction_step,
+            on_status=on_status,
         )
         # The caches mark the turn now, before any of its passes draws on a store: each executor call it makes takes
         # the turn's marks, so the answer of a later pass -- the self-correction's, a second phase -- is judged by the

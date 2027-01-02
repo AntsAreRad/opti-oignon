@@ -36,8 +36,8 @@
 			: !status.available
 				? 'The network watch is off on this server'
 				: status.online
-					? 'The inference server is reachable'
-					: 'The inference server is not reachable';
+					? 'Ollama is reachable'
+					: 'Ollama is not reachable: models that are GGUF files still answer';
 
 	onMount(() => {
 		void read(false);

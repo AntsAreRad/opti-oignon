@@ -22,6 +22,7 @@ export const WORDS: Record<string, string> = {
 	web_none: 'Web search: no results',
 	web_failed: 'Web search failed',
 	web_off: 'Web search skipped: the search kill switch is on',
+	building: 'First use of this model on this card: this can take a minute, once',
 	project_reading: 'Reading project context',
 	project_passages: 'Project context: {n} passages',
 	project_passages_mycelium: 'Project context: {passages} from its Mycelium store',
@@ -280,6 +281,7 @@ const STATUSES: readonly [RegExp, string, ((match: RegExpMatchArray) => Values)?
 	[/^\[!\] Web search returned no results/, 'web_none'],
 	[/^\[!\] Web search failed/, 'web_failed'],
 	[/^\[!\] Web search skipped \(kill switch engaged\)/, 'web_off'],
+	[/^\[>\] First use of this model on this graphics card:/, 'building'],
 	[/^\[>\] Project context:/, 'project_reading'],
 	[
 		/^\[OK\] Project context injected: (\d+) chunks, ~\d+ tokens, from the project's Mycelium store$/,

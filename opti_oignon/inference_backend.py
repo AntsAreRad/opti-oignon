@@ -839,7 +839,8 @@ def turn_call(think: bool | None = None, stopped: Callable[[], bool] | None = No
     request: the answer itself still comes whole, once the caller has read whether the model called a tool.
     ``enough`` is handed each piece of the thinking that comes before any answer; the request is closed once it
     says yes, and what was thought so far is the response's.
-    ``heard`` is told, with a name and what goes with it, how an answer comes along: the ``engine`` that makes it, how
+    ``heard`` is told, with a name and what goes with it, how an answer comes along: that the card is ``building`` what
+    it runs of a model it never ran, the ``engine`` that makes it, how
     far its ``reading`` is and what it ``read``, each ``piece`` it writes, and the counts it ``ended`` with.
     """
     token = _TURN_CALL.set(_TurnCall(think, stopped, draft, enough, heard))

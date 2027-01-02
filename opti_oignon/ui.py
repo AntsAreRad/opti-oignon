@@ -588,11 +588,11 @@ def launch(port: int = 8000, share: bool = False, debug: bool = False) -> None:
     # -- Prerequisites --
     print(f"{YELLOW}[>] Checking prerequisites...{NC}")
 
-    if not _check_ollama():
-        print(f"{RED}[ERR] Ollama not reachable on localhost:11434{NC}")
-        print("      Start Ollama with: ollama serve")
-        sys.exit(1)
-    print(f"    Ollama: {GREEN}running{NC}")
+    if _check_ollama():
+        print(f"    Ollama: {GREEN}running{NC}")
+    else:
+        # The application's own engine runs GGUF files without it, and the rest of the interface needs no model.
+        print(f"    Ollama: {YELLOW}not reachable on localhost:11434{NC}; GGUF files still run. To start it: ollama serve")
 
     if not frontend_dir.is_dir():
         print(f"{RED}[ERR] Frontend directory not found: {frontend_dir}{NC}")

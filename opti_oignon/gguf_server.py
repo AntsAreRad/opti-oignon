@@ -451,6 +451,12 @@ class GgufServerBackend(LlamaServerBackend):
         info.quantization_level = header.get("quantization") or info.quantization_level
         return info
 
+    def talks(self, model: str) -> bool:
+        """Whether the file says how a conversation is written: one of pictures, of sounds or of vectors does not."""
+        path = self._file(model)
+        header = self._header(path) if path is not None else {}
+        return bool(header.get("template")) and not header.get("pooled")
+
     def capabilities(self, model: str) -> tuple | None:
         """What the file says the model does, in Ollama's words; None when it cannot be read or is not one here."""
         path = self._file(model)

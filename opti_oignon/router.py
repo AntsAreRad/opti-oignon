@@ -16,6 +16,7 @@ The Router takes Analyzer results and determines:
 """
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -31,6 +32,9 @@ except ImportError:
     profile_manager = None
 
 logger = logging.getLogger(__name__)
+
+# The part of this machine's memory a file chosen for the person may weigh: one they did not name leaves room for the rest.
+_MEMORY_SHARE = 0.25
 
 
 class ToolCapableModelUnavailable(RuntimeError):
@@ -126,6 +130,9 @@ class ModelRouter:
         print(result.model)  # qwen3-coder:30b
     """
 
+    # Whether the active engine said what it has when it was last asked.
+    _said = True
+
     def __init__(self):
         """Initialize the router."""
         self._available_models: list[str] = []
@@ -157,7 +164,10 @@ class ModelRouter:
             from .registry_clients import installed_model_names
 
             models = installed_model_names()
+            self._said = models is not None
             if models is None:
+                # Asked again at the next choice: it may be back.
+                self._last_check = 0
                 logger.debug("No inference backend is registered; keeping the last model list")
                 return self._available_models
 
@@ -167,8 +177,35 @@ class ModelRouter:
             return models
 
         except Exception as e:
+            self._said, self._last_check = False, 0
             logger.error(f"Model listing error: {e}")
             return self._available_models
+
+    def _listed(self) -> list[str]:
+        """What the automatic choice picks from: what the active engine lists, or the files this machine can run where
+        it lists nothing or does not answer -- the last list of an engine that is away would only name what it no
+        longer serves. The file being served comes first, then those that leave most of the memory free, the largest
+        before the others; the rest after, the smallest first."""
+        available = self.get_available_models()
+        if available and self._said:
+            return available
+        try:
+            from .gguf_server import gguf_backend
+
+            files = gguf_backend()
+            found = files.list_models() if files is not None else None
+            weighs = {one.name: (one.extra or {}).get("size_bytes") or 0 for one in found or [] if files.talks(one.name)}
+            served = files.served_path() if weighs else None
+            light = _MEMORY_SHARE * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        except Exception as exc:  # noqa: BLE001 - what cannot be read is not chosen
+            logger.debug("GGUF files unreadable: %s", exc)
+            return available
+
+        def order(name: str) -> tuple:
+            fits = weighs[name] <= light
+            return (not (served and os.path.basename(served) == os.path.basename(name)), not fits, -weighs[name] if fits else weighs[name], name)
+
+        return sorted(weighs, key=order) or available
 
     def is_model_available(self, model: str) -> bool:
         """Whether a model can answer when it is chosen: the active engine has it, or it is a GGUF file here. The
@@ -195,7 +232,7 @@ class ModelRouter:
         Returns:
             (selected_model, reason)
         """
-        available = self.get_available_models()
+        available = self._listed()
 
         if preferred in available:
             return preferred, "primary"
@@ -319,7 +356,7 @@ class ModelRouter:
         if not vision_only:
             return None
 
-        available = self.get_available_models()
+        available = self._listed()
         alternatives = [p.name for p in vision_only]  # noqa: F841
 
         tool_verdict = None
@@ -583,7 +620,7 @@ class ModelRouter:
                     )
 
                 if best_profiles:
-                    available = self.get_available_models()
+                    available = self._listed()
                     alternatives = [p.name for p in best_profiles]  # noqa: F841
 
                     for profile in best_profiles:

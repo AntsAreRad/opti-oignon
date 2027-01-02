@@ -19,7 +19,7 @@ package costs.
   that gives other figures than the program is followed by what was printed. It shows as a
   card in the conversation. It runs under bubblewrap alone, whatever `code_execution`
   says, and **Work answers out with a program**, in Preferences under Chats, turns it off (contracts
-  WA1-WA11).
+  WA1-WA12).
 - The onion memory is on as shipped; `onion: {enabled: false}` in `config/local.yaml` turns
   it off. Where the machine names no model for its summaries, they are asked of the model the
   conversation is already talking to (contracts ON1-ON4).
@@ -5291,6 +5291,27 @@ package costs.
 - A GGUF file whose name is not one of a few known families was asked first for a tool, then
   for its answer, at every message, even when the file says it calls tools itself. The file
   is believed: one request, in the form the model learned (contracts FT1, FT2).
+- A model file reads its own tool calls again as it writes them. They were laid before it in
+  the application's notation, which it then imitated: the imitation, or the half of a
+  sentence before it, was taken for its answer and the turn ended there. The local engine
+  tries the file's template when it opens it, and where that writes calls and their results
+  again, they are replayed in it. `tool_transcript`, where it is set, still decides. A 9B
+  model answered five of nine questions to compute in the real application; it answers
+  those nine, and sixteen of eighteen others drawn since (contracts FT3-FT5, OE23, TK22).
+- Nothing is thought where no thought is asked for and no tool is offered, by a family whose
+  messages say whom they are for and whose template can only ask for little (Muse Glimmer):
+  the few words a question is sorted in went to its thought, and no program ever worked an
+  answer out for it. With tools at hand it keeps its thought, without which it made an
+  answer up (contracts FM10, TK21, OE22).
+- The application starts and answers without Ollama: the automatic choice takes a GGUF file
+  of this machine where the active engine is away or has no model -- the one being served,
+  else the largest that leaves room in memory, never one that holds no conversation -- and
+  the status line names the engine that answers (contracts WO1-WO3).
+- A value the message names and does not give is not counted as nothing by the program that
+  works its answer out: the program is dropped and the model asked as usual, which says what
+  is missing; what is printed loses the dust of its last digits (contract WA12).
+- The first time a model runs on a graphics card, its driver gets it ready for up to a
+  minute without a word: the conversation now says so (contracts FR1, FR2).
 - Code execution, the check of the code in answers and the second ask for a missing
   quotation were on no page: they are in Preferences, under Chats (contracts AS1, AS2).
 - R did not start in the sandbox of a machine with many cores, nor did a program using

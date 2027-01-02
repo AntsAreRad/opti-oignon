@@ -18,7 +18,7 @@ use oo_llama::{Any, Llama, Part, Picture, Place, Session as AnySession, Want, NA
 use crate::flow::{Flow, Piece};
 use crate::reading::{Reads, aside};
 use crate::rule::Walk;
-use crate::shape::Bit;
+use crate::shape::{marked, Bit};
 
 /// Which way a model is run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,6 +576,12 @@ impl Model {
             (Words::Any, Runs::Own(_)) => Default::default(),
         };
         if plain.is_empty() { (plain, whole) } else { (plain, Vec::new()) }
+    }
+
+    /// A word as `flat` writes it.
+    pub fn flat(&self, word: u32) -> String {
+        let (plain, name) = self.letters(word);
+        if name.is_empty() { String::from_utf8_lossy(&plain).replace('\0', "") } else { marked(&String::from_utf8_lossy(&name)) }
     }
 
     /// A text of the program's own as this model writes it: where it is a control word, and where it is letters.

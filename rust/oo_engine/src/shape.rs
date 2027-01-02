@@ -179,7 +179,7 @@ fn last_mark(text: &str) -> Option<&str> {
     line.rfind(['<', '[']).map(|at| &line[at..])
 }
 
-fn shared(one: &str, two: &str) -> usize {
+pub(crate) fn shared(one: &str, two: &str) -> usize {
     one.char_indices().zip(two.chars()).find(|((_, one), two)| one != two).map_or(one.len().min(two.len()), |((at, _), _)| at)
 }
 

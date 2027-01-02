@@ -10,6 +10,8 @@
 //!  * FM8 -- a model whose thoughts, answers and calls are messages of their own is learned, held and heard as the others.
 //!  * FM9 -- so is one whose messages say whom they are for, end otherwise within a turn than after it, and name the tool
 //!    twice: before the message, and in it.
+//!  * FM10 -- where nothing is to be thought, such a model is kept from a message to itself from the first letter that says so,
+//!    and from nothing else: whom it answers, a tool whose name begins that way, what is said within a message.
 use oo_engine::flow::Piece;
 use oo_engine::rule::{of, Part, Rules, Walk};
 use oo_engine::said::{Listener, Said, State};
@@ -432,4 +434,40 @@ fn fm9_messages_that_say_whom_they_are_for() {
 {% if add_generation_prompt %}<|start|>assistant<|text|><|kind|>think<|text|>{% endif %}");
     assert!(opened.heads.is_none() && opened.thought.is_some(), "{opened:?}");
     assert!(!write(&mut kit.walk(), "delete\"") && !write(&mut kit.walk(), "read\">\n<arg name=\"from"));
+}
+
+#[test]
+fn fm10_nothing_is_thought_where_nothing_is_to_be() {
+    let bits = |text: &str| flat(&spell(text).unwrap());
+    let heads = Heads { between: bits("<|end|><|start|>assistant"), thought: bits("to=self<|text|>"), answer: bits(" to=user<|text|>"), body: bits("<|text|>") };
+    let listener = |names: &[&str]| Listener::new(None, None, false).headed(Some(heads.clone())).still(names.iter().map(|name| name.to_string()).collect());
+    let tell = |listener: &mut Listener, told: &str| for bit in spell(told).unwrap() {
+        listener.hear(&match bit { Bit::Word(_, name) => Piece::Mark(name), Bit::Letters(text) => Piece::Text(text) });
+    };
+    let after = |told: &str, names: &[&str]| {
+        let mut listener = listener(names);
+        tell(&mut listener, told);
+        listener
+    };
+    for (told, next, names, strays) in [
+        ("", " to", &[][..], false), ("", " to=", &[], false), (" to=", "u", &[], false), (" to=", "user", &[], false), (" to=", "commentary", &[], false),
+        (" to=", "s", &[], true), (" to=", "self", &[], true), (" to", "=self", &[], true), ("", " to=self<|text|>", &[], true), ("", "to=self", &[], true),
+        (" to=", "s", &["search"], false), (" to=", "se", &["read", "search"], false), (" to=se", "arch", &["search"], false), (" to=se", "l", &["search"], true),
+        (" to=", "self", &["self_test"], false), (" to=self", "_test", &["self_test"], false), (" to=self", "<|text|>", &["self_test"], true), (" to=", "s", &["read"], true),
+    ] {
+        assert_eq!(after(told, names).strays(&bits(next)), strays, "{told:?} then {next:?}, {names:?}");
+    }
+    // Within a message nobody is addressed; after it somebody is.
+    let mut said = after(" to=user<|text|>I say to=", &[]);
+    assert!(!said.still_heads() && !said.strays("self"));
+    tell(&mut said, "<|end|><|start|>assistant to=");
+    assert!(said.still_heads() && said.strays("self") && !said.strays("user"));
+    // A model that writes no head, or that may think, is left alone.
+    assert!(!Listener::new(None, None, false).still(Vec::new()).still_heads());
+    let free = Listener::new(None, None, false).headed(Some(heads.clone()));
+    assert!(!free.still_heads() && !free.strays(" to=self"));
+    // So is one whose messages are of a kind and not for someone: it would say its thought under another kind, and aloud.
+    let kinds = Heads { between: bits("<|end|><|start|>assistant"), thought: bits("<|kind|>inner<|text|>"), answer: bits("<|kind|>last<|text|>"), body: bits("<|text|>") };
+    let kind = Listener::new(None, None, false).headed(Some(kinds)).still(Vec::new());
+    assert!(!kind.still_heads() && !kind.strays(&bits("<|kind|>inner")));
 }

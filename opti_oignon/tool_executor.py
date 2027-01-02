@@ -284,6 +284,22 @@ def _resolve_tool_transcript() -> str:
     return TOOL_TRANSCRIPT_FLAT
 
 
+def _replays_calls(model: str | None) -> bool:
+    """Whether ``model`` is run by this application's engine from a file whose own template writes its calls and their
+    results again, where no setting chose how they are replayed. Read again in this application's notation, its calls were imitated instead of made:
+    the imitation ended the turn in place of an answer."""
+    try:
+        from .config import config
+
+        if not model or config.get_user_preference("tool_transcript", None) is not None:
+            return False
+        backend = _resolve_backend(model)
+        return getattr(backend, "name", "") == "llama_server" and backend.replays_calls(model) is True
+    except Exception as exc:  # noqa: BLE001 - what cannot be read keeps the flat replay
+        logger.debug("How %s replays its calls could not be read: %s", model, exc)
+        return False
+
+
 def _allowed_transcript_models() -> tuple[str, ...] | None:
     """The per-model native-transcript allowlist, or None when unusable.
 
@@ -1402,7 +1418,7 @@ class ToolExecutor:
         native = bool(available) and ROBUST_TOOLCALLING_AVAILABLE and _calls_tools(model)
         offer = {"tools": native_tool_schemas(available)} if native else {}
         instruction = self._decision_instruction(available)
-        echoes = self._effective_transcript(model) == TOOL_TRANSCRIPT_NATIVE
+        echoes: bool | None = None
         rounds.reserve(_ANSWER_NOW)
         tool_calls: list[ToolCallResult] = []
         recent: deque[str] = deque(maxlen=3)
@@ -1420,6 +1436,9 @@ class ToolExecutor:
                 ended = "stopped"
                 break
             calls, text, full = self._round_decision(model, backend, rounds, offer, instruction, native)
+            if echoes is None:
+                # Asked once the model has answered: its engine, which runs by now, tried its template.
+                echoes = self._effective_transcript(model) == TOOL_TRANSCRIPT_NATIVE
             if stop():
                 ended = "stopped"
                 break
@@ -1852,10 +1871,13 @@ class ToolExecutor:
         measurable. A native mode coming from the configuration is honored
         only for a model the allowlist names: an absent, malformed or
         unreadable allowlist, and any model it does not name, keep the flat
-        reconstruction. The shipped default (no allowlist at all) is
-        therefore flat everywhere.
+        reconstruction. Where nothing was set, a model run from a file whose
+        template writes calls and their results is replayed in it
+        (``_replays_calls``), and every other one is flat.
         """
         if self.tool_transcript != TOOL_TRANSCRIPT_NATIVE:
+            if not self._transcript_explicit and _replays_calls(model):
+                return TOOL_TRANSCRIPT_NATIVE
             return self.tool_transcript
         if self._transcript_explicit:
             return TOOL_TRANSCRIPT_NATIVE

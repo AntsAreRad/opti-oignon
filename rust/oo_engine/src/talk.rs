@@ -25,7 +25,7 @@ use crate::schema::Schemas;
 use crate::shape::{flat, learn, Bit, Heads, Kit, Shape};
 
 /// What can be asked of it that one built before did not know, and would have left aside without a word.
-const KNOWS: [&str; 2] = ["thought", "on"];
+const KNOWS: [&str; 3] = ["thought", "on", "still"];
 /// The longest line that is read.
 const LONGEST: u64 = 1 << 26;
 /// An answer of so few words is a verdict: no talk goes on from it, and where it starts is not saved.
@@ -153,6 +153,33 @@ impl Reads for Box<dyn Reads + '_> {
 impl<'m> Talk<'m> {
     pub fn new(model: &'m Model, templates: Apart, aside: usize) -> Talk<'m> {
         Talk { model, templates, reading: None, aside, shape: None, alphabet: None }
+    }
+
+    /// Whether the model's own template writes again the calls of a turn and what they gave back, each once and in order:
+    /// two in a message, one after its result, then a line of the caller's. Some refuse a call's name they did not
+    /// give, or a person who speaks after a result.
+    pub fn replays(&mut self) -> bool {
+        let Some(source) = self.model.template.clone() else { return false };
+        let as_text = self.shape(&source).calls.as_ref().is_some_and(|calls| calls.as_text);
+        let call = |id: &str, name: &str, place: &str| json!({"id": id, "type": "function", "function": {"name": name, "arguments": json!({"place": place}).to_string()}});
+        let gave = |id: &str, said: &str| json!({"role": "tool", "tool_call_id": id, "content": said});
+        let messages = [
+            json!({"role": "system", "content": "oosys"}), json!({"role": "user", "content": "ooask"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [call("call_1", "oolook", "ooone"), call("call_2", "oolook", "ootwo")]}),
+            gave("call_1", "oogot"), gave("call_2", "oohad"),
+            json!({"role": "assistant", "content": "", "tool_calls": [call("call_3", "ooread", "oothree")]}), gave("call_3", "ooend"),
+            json!({"role": "user", "content": "oonow"}),
+        ];
+        let of = |name: &str| json!({"type": "function", "function": {"name": name, "description": "oo", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": []}}});
+        let asked = json!({"tools": [of("oolook"), of("ooread")], "now": [2026, 1, 1, 0, 0, 0]});
+        let written = ["ooask", "oolook", "ooone", "oolook", "ootwo", "oogot", "oohad", "ooread", "oothree", "ooend", "oonow"];
+        // After a result, after two, and after the caller's line: wherever an answer is asked for.
+        [(5, 7), (7, 10), (8, 11)].into_iter().all(|(upto, due)| {
+            let Ok(made) = self.rendered(&source, &fitted(&json!(messages[..upto]), as_text), &asked, true) else { return false };
+            let mut rest = made.text.as_str();
+            written[..due].iter().all(|word| rest.find(word).map(|at| rest = &rest[at + word.len()..]).is_some())
+                && written[1..due].iter().filter(|word| !word.starts_with("oolook") && !word.starts_with("ooread")).all(|word| made.text.matches(word).count() == 1)
+        })
     }
 
     /// Answer what is asked until no one asks any more.
@@ -321,6 +348,12 @@ impl<'m> Talk<'m> {
             None => None,
         };
         let listener = Listener::new(thought, kit.as_ref(), opened).headed(heads);
+        let listener = if asked["still"] == true {
+            let names = asked["tools"].as_array().into_iter().flatten().filter_map(|tool| tool["function"]["name"].as_str());
+            listener.still(names.map(str::to_string).collect())
+        } else {
+            listener
+        };
         Ok(Form { listener: if question.on { listener.answering() } else { listener }, enough, kit, answer })
     }
 
@@ -417,6 +450,7 @@ impl<'m> Talk<'m> {
                     let ends = walk.whole();
                     picker.pick(&awaited, &said, Some(&mut |word| alphabet.may(walk, word) || ends && model.ends(word)))
                 }
+                _ if listener.still_heads() => picker.pick(&awaited, &said, Some(&mut |word| !listener.strays(&model.flat(word)))),
                 _ => picker.pick(&awaited, &said, None),
             };
             let Some(picked) = picked else {

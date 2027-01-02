@@ -2,7 +2,7 @@
 use serde_json::Value as Json;
 
 use crate::flow::Piece;
-use crate::shape::{marked, Heads, Kit};
+use crate::shape::{marked, shared, Heads, Kit};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -37,6 +37,8 @@ pub struct Listener {
     shows: bool,
     /// Nothing of this thought was told yet: the room it opens with is not of it.
     fresh: bool,
+    /// Where nothing is to be thought: whom else a message may be for.
+    still: Option<Vec<String>>,
     pub state: State,
     held: String,
 }
@@ -48,7 +50,7 @@ impl Listener {
     /// `thought`: the marks of a thought as `flat` writes them; `opened`: whether the question already opened one.
     pub fn new(thought: Option<[String; 2]>, kit: Option<&Kit>, opened: bool) -> Listener {
         let state = if opened && thought.is_some() { State::Thought } else { State::Start };
-        Listener { thought, head: kit.map(|kit| kit.head.clone()), inside: kit.is_some_and(|kit| kit.inside), heads: None, spoke: [false; 2], apart: [false; 2], shows: false, fresh: true, state, held: String::new() }
+        Listener { thought, head: kit.map(|kit| kit.head.clone()), inside: kit.is_some_and(|kit| kit.inside), heads: None, spoke: [false; 2], apart: [false; 2], shows: false, fresh: true, still: None, state, held: String::new() }
     }
 
     /// The same, for a model whose messages each say what they are; the first head is for it to write.
@@ -63,6 +65,29 @@ impl Listener {
     pub fn answering(mut self) -> Listener {
         (self.state, self.shows, self.spoke[1]) = (State::Answer, self.heads.is_some(), true);
         self
+    }
+
+    /// The same, where nothing is to be thought; `names`: those of the tools, which a head may begin as it does a thought.
+    pub fn still(mut self, names: Vec<String>) -> Listener {
+        self.still = Some(names);
+        self
+    }
+
+    /// Whether a head is being written where nothing is to be thought, by a model whose heads name whom a message is for:
+    /// what another kind writes in place of its thought would be shown as its answer.
+    pub fn still_heads(&self) -> bool {
+        self.still.is_some() && self.state == State::Head && self.heads.as_ref().is_some_and(|heads| heads.thought.trim_start().starts_with("to="))
+    }
+
+    /// Whether this, next, has the message be a thought where none is to be: from the first letter of its head that no
+    /// answer's has, unless a tool's name still goes on that way.
+    pub fn strays(&self, next: &str) -> bool {
+        let (true, Some(heads), Some(names)) = (self.still_heads(), &self.heads, &self.still) else { return false };
+        let head = format!("{}{next}", self.held.strip_prefix(heads.between.as_str()).unwrap_or(&self.held));
+        let (head, thought) = (head.trim_start(), heads.thought.trim_start());
+        let alike = shared(thought, heads.answer.trim_start());
+        let may = || names.iter().any(|name| format!("{}{name}", &thought[..alike]).starts_with(head));
+        head.starts_with(thought) || head.len() > alike && thought.starts_with(head) && !may()
     }
 
     /// One more piece. In a call it is kept until `call`.

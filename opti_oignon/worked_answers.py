@@ -19,8 +19,10 @@ from __future__ import annotations
 import ast
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +205,61 @@ def made_up(code: str, question: str, most: float = _SMALL) -> list[str]:
     return sorted(x for x in _figures(bare) - given - _UNITS if float(x) > most or not float(x).is_integer())
 
 
+# A message that says one of these gives something for nothing.
+_FREE = re.compile(r"(?i)\b(?:free|nothing|none|zero|gratuite?s?|offerte?s?|rien|aucune?|nul(?:le)?|z\u00e9ro)\b")
+
+
+def _stems(text: str) -> set[str]:
+    """The first letters of each word of a text or a name, without accents: March, mars and march_total meet."""
+    bare = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return {word[:3] for word in re.findall(r"[a-z]{3,}", bare)}
+
+
+def left_at_nothing(code: str, question: str) -> list[str]:
+    """What a program gives nothing, 0 or None, and never changes, where the message names it and gives no 0: each
+    stands for a value that was not given, and would be counted as free in silence."""
+    if "0" in _figures(question) or _FREE.search(question):
+        return []
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return []
+
+    def nothing(value: ast.AST | None) -> bool:
+        return isinstance(value, ast.Constant) and not isinstance(value.value, (str, bytes, bool)) and not value.value
+
+    nodes = list(ast.walk(tree))
+    empty: set[str] = set()
+    for node in nodes:
+        pairs = []
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                several = isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple) and len(target.elts) == len(node.value.elts)
+                pairs += zip(target.elts, node.value.elts) if several else [(target, node.value)]
+        elif isinstance(node, ast.AnnAssign):
+            pairs = [(node.target, node.value)]
+        empty |= {target.id for target, value in pairs if isinstance(target, ast.Name) and nothing(value)}
+    written = [node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)]
+    empty = {name for name in empty if written.count(name) == 1}
+    # A dictionary that is filled later begins at nothing.
+    if not any(isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) for node in nodes):
+        empty |= {str(key.value) for node in nodes if isinstance(node, ast.Dict) for key, value in zip(node.keys, node.values)
+                  if isinstance(key, ast.Constant) and isinstance(key.value, str) and nothing(value)}
+    said = _stems(question)
+    return sorted(name for name in empty if _stems(name) & said)
+
+
+def _plain(printed: str) -> str:
+    """What was printed without the dust of a computer's sums: 3.5999999999999996 is 3.6. A number of sixteen digits or
+    more whose last ones follow a long run of 0 or of 9; any other keeps every digit it has."""
+    def swept(found: re.Match) -> str:
+        if not 16 <= len((found[1] + found[2] + found[3]).lstrip("0")) + len(found[4]) <= 18:
+            return found[0]
+        return str(Decimal(found[0]).quantize(Decimal(1).scaleb(-len(found[2]))))
+
+    return re.sub(r"(?<![\w.])(\d{1,20})\.(\d{0,18}?)(0{6,18}|9{6,18})(\d{1,3})(?![\w.])", swept, printed)
+
+
 def _without_rows(code: str) -> str:
     """The program without its own copy of ROWS: the one handed over stands."""
     try:
@@ -248,6 +305,10 @@ def find(question: str, ask: Callable[[list, int], str], run: Callable[[str], tu
         if "NOT ENOUGH" in code and len(code.splitlines()) < 4:
             # It says it has not what it needs: what it leaves out is no mistake.
             return None
+        if missing := left_at_nothing(code, question):
+            # The turn goes on without a program: the model is asked as usual, and says what it lacks.
+            logger.debug("a program had nothing for: %s", missing)
+            return None
         if not why:
             guessed = made_up(code, question, _BOUNDS if letter[0] == "E" else _SMALL)
             if guessed and turn == TRIES:
@@ -261,7 +322,7 @@ def find(question: str, ask: Callable[[list, int], str], run: Callable[[str], tu
             if well and "NOT ENOUGH" in said:
                 return None
             if well and re.search(r"\w", said) and not _NOTHING.search(said):
-                return Worked(code, said.strip()[:MAX_PRINTED], turn)
+                return Worked(code, _plain(said.strip())[:MAX_PRINTED], turn)
             why = said.strip()[-600:] or "It printed nothing."
         talk += [{"role": "assistant", "content": reply}, {"role": "user", "content": _AGAIN.format(why=why)}]
     return None
